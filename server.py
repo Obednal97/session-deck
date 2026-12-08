@@ -1884,6 +1884,7 @@ def aiva_api(h, path, body=None):
             q = [(k, v) for k, v in urllib.parse.parse_qsl(urllib.parse.urlparse(h.path).query) if k == "status"]
             if any(v not in ("open", "yes", "no", "always", "never", "expired", "all") for k, v in q): return h.send(400, {"error": "bad status"}) or True
         ap = path[9:] + ("?" + urllib.parse.urlencode(q) if q else "")
+        if path == "/api/aiva/qbo-signin": data = b'{"frame": true}'  # the look is a signed POST: only a signed look may start Aiva's sign-in
     elif body is not None and re.fullmatch(r"/api/aiva/approvals/[\w-]{1,64}/nonce", path, re.A):  # Tier 3: only a passkey session can answer it
         se = h.via_ts() and h.session()
         if not se: return h.send(403, {"error": "This needs Face ID: open the deck at its https address."}) or True

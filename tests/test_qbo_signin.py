@@ -14,9 +14,9 @@ class QboProxy(unittest.TestCase):
     setUpClass, tearDownClass = (classmethod(f.__func__) for f in (tp.AivaProxy.setUpClass, tp.AivaProxy.tearDownClass))
     setUp, verify = tp.AivaProxy.setUp, tp.AivaProxy.verify
 
-    def test_get_forwarded(self):
+    def test_get_forwarded_as_a_signed_look(self):  # only a signed look may start Aiva's sign-in (Aiva audit Low)
         h = Stub("/api/aiva/qbo-signin?x=1"); self.assertTrue(server.aiva_api(h, "/api/aiva/qbo-signin"))
-        self.assertEqual((GOT[-1]["method"], GOT[-1]["path"], h.out[0]), ("GET", "/qbo-signin", 200))
+        g = GOT[-1]; self.assertEqual((g["method"], g["path"], json.loads(g["body"]), h.out[0]), ("POST", "/qbo-signin", {"frame": True}, 200)); self.verify(g)
 
     def test_good_inputs_signed(self):
         for b, want in (({"tap": [0, 1]}, {"tap": [0.0, 1.0]}), ({"tap": [0.25, 0.5]}, {"tap": [0.25, 0.5]}), ({"text": "a" * 200}, None), ({"text": " x "}, None),
