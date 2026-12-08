@@ -1,5 +1,5 @@
 """Aiva's rich chat: the page draws Aiva's messages without parsing HTML, and the proxy passes `parts` through untouched."""
-import json, os, re, shutil, socketserver, subprocess, sys, tempfile, threading, unittest
+import hashlib, json, os, re, shutil, socketserver, subprocess, sys, tempfile, threading, unittest
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -13,7 +13,8 @@ AP0 = {"id": "ap_1a2b3c4d", "task_id": "t_1", "persona": "household", "action": 
        "title": "Email to quotes@insurer.example", "subtitle": "Household · Personal · Tier 2", "context": "You asked for three home insurance quotes.",
        "grounding": [{"label": "To", "value": "quotes@insurer.example", "href": ""}, {"label": "Site", "value": "Insurer", "href": "https://insurer.example/quotes"}],
        "draft": "Hello,\nPlease send a quote.", "decision": "Should Household send this email?", "recommendation": {"answer": "yes", "text": "Yes: it only asks for a quote."},
-       "answers": ["yes", "no", "always", "never", "answer"], "always_covers": "quote emails to insurer.example", "never_covers": "aiva_mail.send proposals from household", "message_id": 812}
+       "answers": ["yes", "no", "always", "never", "answer"], "always_covers": "quote emails to insurer.example", "never_covers": "aiva_mail.send proposals from household", "message_id": 812,
+       "card": "c" * 64}
 
 FORBIDDEN = [r"innerHTML", r"outerHTML", r"insertAdjacentHTML", r"DOMParser", r"createElement\(\s*['\"`]template", r"document\.write", r"\beval\(", r"new\s+Function\b",
              r"createContextualFragment", r"srcdoc", r"\bmarked\b", r"DOMPurify"]
@@ -226,10 +227,10 @@ class RichHelpersInNode(unittest.TestCase):
         got = self.run_js(r"""api=async(p,b)=>{CALLS.push([p,b]);return{status:'failed'}};await btn(avApCard(AP0),'Yes').onclick();return TOASTS""")
         self.assertEqual(got, ["Approved, but it failed: see the chat"])
 
-    def test_tier_3_without_a_passkey(self):  # No, Never and Send still work; Yes and Always wait for Face ID
+    def test_tier_3_without_a_passkey(self):  # every decision waits for Face ID (H9); only Send, an answer in his words, still works
         got = self.run_js(r"""TS=false;const c=avApCard({...AP0,tier:3});TS=true;const d=avApCard({...AP0,tier:3});
           return [c.querySelectorAll('button,textarea').map(b=>b.textContent+':'+b.disabled),c.text.includes('Needs a passkey sign-in'),d.querySelectorAll('button').some(b=>b.disabled)]""")
-        self.assertEqual(got, [["Yes:true", "No:false", "Always:true", "Never:false", ":false", "Send:false"], True, False])
+        self.assertEqual(got, [["Yes:true", "No:true", "Always:true", "Never:true", ":false", "Send:false"], True, False])
 
     def test_passkey_sign_in_unlocks_a_kept_card(self):  # the lock follows TS on each sync, on the same node, leaving the text box alone
         got = self.run_js(r"""TS=false;AV.ap=[{...AP0,tier:3}];avApSync();const c=AP.c.get(AP0.id),t=c.querySelectorAll('textarea')[0],no=c.all().find(n=>n.textContent=='Needs a passkey sign-in');
@@ -254,11 +255,31 @@ class RichHelpersInNode(unittest.TestCase):
           o.push(CALLS,TOASTS,f.querySelectorAll('button').map(b=>b.disabled));return o""")
         self.assertEqual(got[:2], [["Confirm", "Cancel", "Send"], True])
         self.assertEqual(got[2][:4], ["Yes", "No", "Always", "Never"]); self.assertTrue(got[3])
-        u = "/api/aiva/approvals/ap_1a2b3c4d"
-        self.assertEqual(got[4], [[u, {"decision": "reject_never"}], [u, {"decision": "approve_always"}], [u, {"decision": "answer", "text": "Ask for a monthly price instead"}],
-                                  [u, {"decision": "approve"}], [u, {"decision": "reject"}], [u, {"decision": "reject"}]])  # an empty box sends nothing
+        u, c = "/api/aiva/approvals/ap_1a2b3c4d", "c" * 64  # a decision carries the card it was made on; an answer doesn't
+        self.assertEqual(got[4], [[u, {"decision": "reject_never", "card": c}], [u, {"decision": "approve_always", "card": c}], [u, {"decision": "answer", "text": "Ask for a monthly price instead"}],
+                                  [u, {"decision": "approve", "card": c}], [u, {"decision": "reject", "card": c}], [u + "/nonce", {}]])  # an empty box sends nothing
         self.assertEqual(got[5], ["Never again", "Always on", "Sent to Aiva", "Approved", "Rejected", "Aiva isn't running"])
-        self.assertEqual(got[6], [True, False, True, False, False])  # back after the error, but Yes and Always stay locked
+        self.assertEqual(got[6], [True, True, True, True, False])  # back after the error, but a tier 3 card's decisions stay locked
+
+    FACE = r"""globalThis.b64u=b=>Buffer.from(b).toString('base64url');globalThis.ub64=s=>Buffer.from(s,'base64url');let NONCE_CARD=AP0.card;
+      Object.defineProperty(globalThis,'navigator',{value:{credentials:{get:async o=>{globalThis.PK=o.publicKey;const u=n=>new Uint8Array([n]).buffer;
+        return{rawId:u(1),response:{clientDataJSON:u(2),authenticatorData:u(3),signature:u(4)}}}}}});
+      api=async(p,b)=>{CALLS.push([p,b]);return p.endsWith('/nonce')?{nonce:'n0',card:NONCE_CARD,rpId:'deck.example',allow:[{id:'AQ'}]}:{status:'approved'}};"""
+
+    def test_tier_3_decision_takes_face_id_on_the_card(self):  # H9: a nonce from Aiva, Face ID with the challenge over the card, the assertion sent on
+        got = self.run_js(self.FACE + r"""await btn(avApCard({...AP0,tier:3}),'Yes').onclick();
+          return [CALLS,Buffer.from(PK.challenge).toString('hex'),PK.userVerification,PK.rpId,TOASTS]""")
+        u, c = "/api/aiva/approvals/ap_1a2b3c4d", "c" * 64
+        self.assertEqual(got[0], [[u + "/nonce", {}], [u, {"decision": "approve", "card": c, "passkey": {
+            "nonce": "n0", "id": "AQ", "clientDataJSON": "Ag", "authenticatorData": "Aw", "signature": "BA"}}]])
+        self.assertEqual(got[1], hashlib.sha256(f"aiva-tier3-v1\nap_1a2b3c4d\napprove\n{c}\nn0".encode()).hexdigest())
+        self.assertEqual(got[2:], ["required", "deck.example", ["Approved"]])
+
+    def test_tier_3_card_changed_before_face_id(self):  # Aiva's card isn't the one on screen: no Face ID, no decision, the card is drawn again
+        got = self.run_js(self.FACE + r"""NONCE_CARD='d'.repeat(64);const c=avApCard({...AP0,tier:3});await btn(c,'No').onclick();
+          AV.ap=[{...AP0,tier:3}];avApSync();const k=AP.c.get(AP0.id);AV.ap=[{...AP0,tier:3,card:NONCE_CARD}];avApSync();
+          return [CALLS.length,typeof PK,TOASTS,AP.c.get(AP0.id)!==k,AP.box.kids.filter(n=>n.dataset&&n.dataset.ap).length]""")
+        self.assertEqual(got, [1, "undefined", ["This approval changed since you saw it. Look at it again"], True, 1])
 
 PARTS = [{"type": "table", "title": "<img src=x onerror=alert(1)>", "columns": ["a", "b"], "rows": [["</table><script>x</script>", 1.5], [{"text": "x", "href": "javascript:alert(1)"}, -2]]},
          {"type": "card", "kind": "trip", "title": "Rome · café ☃", "fields": [{"label": "Seat", "value": "12A"}], "links": [{"label": "Booking", "href": "https://example.com/b?x=1&y=2"}],

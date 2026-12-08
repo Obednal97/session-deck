@@ -47,11 +47,11 @@ class AivaProxy(unittest.TestCase):
     def post(self, path, body, **kw):
         h = Stub(path, **kw); self.assertTrue(server.aiva_api(h, path, body)); return h, GOT[-1]
 
-    def verify(self, g, strong):
+    def verify(self, g):  # signed with the deck key; there is no "strong" any more (H9: Tier 3 takes a passkey assertion Aiva checks)
         hd = g["headers"]
-        self.assertEqual(hd["X-Aiva-Strong"], strong)
+        self.assertNotIn("X-Aiva-Strong", hd)
         self.assertLess(abs(int(hd["X-Aiva-Ts"]) - time.time()), 5)
-        parts = ["POST", g["path"], hd["X-Aiva-Ts"], hashlib.sha256(g["body"]).hexdigest(), strong]
+        parts = ["POST", g["path"], hd["X-Aiva-Ts"], hashlib.sha256(g["body"]).hexdigest()]
         self.assertEqual(hd["X-Aiva-Sig"], hmac.new(KEY.encode(), "|".join(parts).encode(), hashlib.sha256).hexdigest())
 
     def test_get_forwarded(self):
@@ -85,7 +85,7 @@ class AivaProxy(unittest.TestCase):
         srv = ThreadingHTTPServer(("127.0.0.1", 0), server.H); threading.Thread(target=srv.serve_forever, daemon=True).start()
         try:
             with socket.create_connection(srv.server_address, timeout=5) as c:
-                c.sendall(b"POST /api/aiva/approvals/ap_\xe9 HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Deck-Token: " + server.TOK.encode() +
+                c.sendall(b"POST /api/aiva/approvals/ap_\xe9 HTTP/1.1\r\nHost: 127.0.0.1\r\nSec-Fetch-Site: same-origin\r\nX-Deck-Token: " + server.TOK.encode() +
                           b"\r\nContent-Type: application/json\r\nContent-Length: 24\r\n\r\n" + b'{"decision": "approve"} ')
                 r = c.recv(200)
             self.assertRegex(r.split(b"\r\n")[0], rb"^HTTP/1\.[01] (400|404) ")
@@ -94,9 +94,9 @@ class AivaProxy(unittest.TestCase):
 
     def test_offer_answer_signed_by_overridden(self):
         h, g = self.post("/api/aiva/offers/of_1-a", {"answer": "always", "by": "x", "extra": 1}, ts=True, se=("me@example.com", "sid"))
-        self.assertEqual((g["path"], json.loads(g["body"])), ("/offers/of_1-a", {"answer": "always", "by": "me@example.com"})); self.verify(g, "1")
+        self.assertEqual((g["path"], json.loads(g["body"])), ("/offers/of_1-a", {"answer": "always", "by": "me@example.com"})); self.verify(g)
         h, g = self.post("/api/aiva/offers/of_1-a", {"answer": "yes"})
-        self.assertEqual(json.loads(g["body"]), {"answer": "yes", "by": "local"}); self.verify(g, "0")
+        self.assertEqual(json.loads(g["body"]), {"answer": "yes", "by": "local"}); self.verify(g)
 
     def test_offer_bad_answer_or_id_never_reaches_aiva(self):
         n = len(GOT); h = Stub("/x"); self.assertTrue(server.aiva_api(h, "/api/aiva/offers/of_1", {"answer": "maybe"})); self.assertEqual(h.out[0], 400)
@@ -122,30 +122,46 @@ class AivaProxy(unittest.TestCase):
     def test_other_paths_not_ours(self):
         self.assertFalse(server.aiva_api(Stub("/api/sessions"), "/api/sessions"))
 
-    def test_post_signed_not_strong_locally(self):
+    def test_post_signed_locally(self):
         h, g = self.post("/api/aiva/messages", {"text": "hello"})
         self.assertEqual((g["path"], json.loads(g["body"])), ("/messages", {"text": "hello", "device": "unknown"}))
-        self.verify(g, "0"); self.assertEqual(h.out[0], 200)
+        self.verify(g); self.assertEqual(h.out[0], 200)
 
     def test_device_passed_through(self):
         for d, want in (("phone", "phone"), ("laptop", "laptop"), ("tablet", "unknown"), (None, "unknown")):
             self.post("/api/aiva/messages", {"text": "hi", "device": d}); self.assertEqual(json.loads(GOT[-1]["body"])["device"], want)
 
-    def test_post_strong_with_passkey_session(self):
-        h, g = self.post("/api/aiva/approvals/ap_1234abcd", {"decision": "approve", "by": "someone else"}, ts=True, se=("me@example.com", "sid"))
+    def test_approval_by_session_login_with_card_and_passkey(self):  # passed on for Aiva to check; only their known fields
+        pk = {"id": "aWQ", "clientDataJSON": "Y2Q", "authenticatorData": "YWQ", "signature": "c2ln", "nonce": "n0", "extra": "x", "strong": True}
+        h, g = self.post("/api/aiva/approvals/ap_1234abcd", {"decision": "approve", "by": "someone else", "card": "c" * 64, "passkey": pk, "strong": "1"},
+                         ts=True, se=("me@example.com", "sid"))
         self.assertEqual(g["path"], "/approvals/ap_1234abcd")
-        self.assertEqual(json.loads(g["body"]), {"decision": "approve", "by": "me@example.com"})
-        self.verify(g, "1")
+        self.assertEqual(json.loads(g["body"]), {"decision": "approve", "by": "me@example.com", "card": "c" * 64,
+                                                 "passkey": {k: pk[k] for k in ("id", "clientDataJSON", "authenticatorData", "signature", "nonce")}})
+        self.verify(g)
+        for card in ("C" * 64, "c" * 63, 5):  # not a card hash: left out, so Aiva sees no card
+            h, g = self.post("/api/aiva/approvals/ap_1234abcd", {"decision": "reject", "card": card, "passkey": "yes"})
+            self.assertEqual(json.loads(g["body"]), {"decision": "reject", "by": "local"})
+
+    def test_nonce_needs_a_passkey_session(self):  # Face ID only works on the https name, so a local token gets a reason instead
+        n = len(GOT); h = Stub("/x"); self.assertTrue(server.aiva_api(h, "/api/aiva/approvals/ap_1/nonce", {"x": 1}))
+        self.assertEqual((h.out[0], len(GOT)), (403, n))
+        server.DB["me@example.com"] = {"uid": "u", "sessions": {}, "creds": [{"id": "Y3JlZA", "pk": "", "alg": -7, "tr": ["internal"]}]}
+        self.addCleanup(server.DB.pop, "me@example.com", None)
+        h, g = self.post("/api/aiva/approvals/ap_1/nonce", {"x": 1}, ts=True, se=("me@example.com", "sid"))
+        self.assertEqual((g["path"], g["body"]), ("/approvals/ap_1/nonce", b"{}")); self.verify(g)
+        self.assertEqual(h.out, (200, {"ok": True, "path": "/approvals/ap_1/nonce", "rpId": server.RP_ID, "allow": [{"id": "Y3JlZA", "transports": ["internal"]}]}))
+        self.assertFalse(server.aiva_api(Stub("/x"), "/api/aiva/approvals/ap_1/nonce"))  # never a GET
 
     def test_local_approval_by_local(self):
         h, g = self.post("/api/aiva/approvals/ap_1234abcd", {"decision": "reject"})
-        self.assertEqual(json.loads(g["body"]), {"decision": "reject", "by": "local"}); self.verify(g, "0")
+        self.assertEqual(json.loads(g["body"]), {"decision": "reject", "by": "local"}); self.verify(g)
 
     def test_approval_answer_always_and_never_forwarded(self):  # the panel's free-text answer, Yes always and Never
         h, g = self.post("/api/aiva/approvals/ap_1234abcd", {"decision": "answer", "text": "  Ask for a 12 month quote instead \n", "by": "x"}, ts=True, se=("me@example.com", "sid"))
-        self.assertEqual(json.loads(g["body"]), {"decision": "answer", "text": "Ask for a 12 month quote instead", "by": "me@example.com"}); self.verify(g, "1")
+        self.assertEqual(json.loads(g["body"]), {"decision": "answer", "text": "Ask for a 12 month quote instead", "by": "me@example.com"}); self.verify(g)
         h, g = self.post("/api/aiva/approvals/ap_1234abcd", {"decision": "answer", "text": "x" * 2000})
-        self.assertEqual(json.loads(g["body"]), {"decision": "answer", "text": "x" * 2000, "by": "local"}); self.verify(g, "0")
+        self.assertEqual(json.loads(g["body"]), {"decision": "answer", "text": "x" * 2000, "by": "local"}); self.verify(g)
         for d in ("reject_never", "approve_always"):
             h, g = self.post("/api/aiva/approvals/ap_1234abcd", {"decision": d, "text": "only an answer carries text"})
             self.assertEqual(json.loads(g["body"]), {"decision": d, "by": "local"})
@@ -163,6 +179,65 @@ class AivaProxy(unittest.TestCase):
             h = Stub(path); self.assertTrue(server.aiva_api(h, path, body))
             self.assertEqual(h.out, (503, {"error": "Aiva isn't running"}))
 
+
+
+class SameOrigin(unittest.TestCase):  # H12: through the real handler, a POST that changes something is the deck page's own and JSON
+    @classmethod
+    def setUpClass(cls):
+        AivaProxy.setUpClass.__func__(cls)
+        cls.http = ThreadingHTTPServer(("127.0.0.1", 0), server.H); threading.Thread(target=cls.http.serve_forever, daemon=True).start()
+    @classmethod
+    def tearDownClass(cls): cls.http.shutdown(); cls.http.server_close(); cls.srv.shutdown(); cls.srv.server_close()
+    def setUp(self): GOT.clear(); server.AIVA_SOCK = self.sock
+
+    def req(self, path, body=b'{"text": "hi"}', ctype="application/json", extra=(), token=True):
+        h = [f"POST {path} HTTP/1.1", "Host: 127.0.0.1", f"Content-Length: {len(body)}", *extra] + ([f"Content-Type: {ctype}"] if ctype else [])
+        h += ["X-Deck-Token: " + server.TOK] if token else []
+        with socket.create_connection(self.http.server_address, timeout=5) as c:
+            c.sendall(("\r\n".join(h) + "\r\n\r\n").encode() + body); return int(c.recv(300).split()[1])
+
+    def test_cross_site_refused(self):
+        for extra in ((), ("Sec-Fetch-Site: cross-site",), ("Sec-Fetch-Site: same-site",), ("Sec-Fetch-Site: none",), ("Origin: http://evil.example",),
+                      (f"Origin: http://127.0.0.1:{server.PORT + 1}",), ("Sec-Fetch-Site: cross-site", f"Origin: http://127.0.0.1:{server.PORT}")):
+            for path in ("/api/aiva/messages", "/api/new", "/api/send", "/api/auth/logout", "/api/upload?aiva=1&name=x.txt"):
+                self.assertEqual(self.req(path, extra=extra), 403, (path, extra))
+        self.assertEqual(GOT, [])
+
+    def test_own_page_accepted_and_json_required(self):
+        self.assertEqual(self.req("/api/aiva/messages", extra=("Sec-Fetch-Site: same-origin",)), 200); self.assertEqual(GOT[-1]["path"], "/messages")
+        self.assertEqual(self.req("/api/aiva/messages", extra=(f"Origin: http://127.0.0.1:{server.PORT}",)), 200)  # a browser without Sec-Fetch-Site
+        GOT.clear()
+        for ct in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data; boundary=x", None):
+            self.assertEqual(self.req("/api/aiva/messages", ctype=ct, extra=("Sec-Fetch-Site: same-origin",)), 415, ct)
+        self.assertEqual(self.req("/api/aiva/messages", ctype="application/json; charset=utf-8", extra=("Sec-Fetch-Site: same-origin",)), 200)
+        self.assertEqual(self.req("/api/upload?aiva=1&name=x.txt", b"hello", "text/plain", ("Sec-Fetch-Site: same-origin",)), 200)  # raw bytes: any type
+
+    def test_siri_and_owntracks_exempt(self):  # no Origin and no JSON: their own keys decide (a wrong one is 401, not 403). Never the token
+        self.assertEqual(self.req("/api/siri/" + "x" * 24, b"hello", "text/plain", token=False), 401)  # here: a right one would start a real Siri chat
+        self.assertEqual(self.req("/api/aiva/location", ctype=None, token=False), 401)
+        server.HITS.pop(("siri-bad",), None); server.HITS.pop(("loc-bad",), None)
+        self.assertEqual(GOT, [])
+
+    def test_page_challenge_matches_aiva(self):  # avSign in node: the Tier 3 challenge is sha256 of Aiva's documented string, Face ID required
+        import shutil, subprocess
+        node = shutil.which("node")
+        if not node: self.skipTest("no node")
+        src = (Path(__file__).resolve().parent.parent / "index.html").read_text()
+        fn = re.search(r"async function avSign\(a,d\)\{.*?\n(?=\S)", src, re.S)[0]
+        card = "c" * 64
+        js = ("const b64u=b=>Buffer.from(b).toString('base64url'),ub64=s=>Buffer.from(s,'base64url');let got,calls=[];"
+              "Object.defineProperty(globalThis,'navigator',{value:{credentials:{get:async o=>{got=o.publicKey;const u=n=>new Uint8Array([n]).buffer;"
+              "return{rawId:u(1),response:{clientDataJSON:u(2),authenticatorData:u(3),signature:u(4)}}}}}});"
+              f"const api=async(p,b)=>{{calls.push(p);return{{nonce:'n0',card:'{card}',rpId:'deck.example',allow:[{{id:'AQ'}}]}}}};\n{fn}\n"
+              f"(async()=>{{const lo=await avSign({{id:'ap_2',tier:2,card:'{card}'}},'approve'),hi=await avSign({{id:'ap_1',tier:3,card:'{card}'}},'reject_never');"
+              "console.log(JSON.stringify({lo,hi,calls,ch:Buffer.from(got.challenge).toString('hex'),uv:got.userVerification,rp:got.rpId,allow:got.allowCredentials.length}))})()")
+        out = json.loads(subprocess.run([node, "-e", js], capture_output=True, text=True).stdout)
+        self.assertEqual(out["lo"], {"decision": "approve", "card": card})
+        self.assertEqual(out["calls"], ["/api/aiva/approvals/ap_1/nonce"])
+        self.assertEqual(out["ch"], hashlib.sha256(f"aiva-tier3-v1\nap_1\nreject_never\n{card}\nn0".encode()).hexdigest())
+        self.assertEqual((out["uv"], out["rp"], out["allow"]), ("required", "deck.example", 1))
+        self.assertEqual(out["hi"], {"decision": "reject_never", "card": card, "passkey": {"nonce": "n0", "id": "AQ", "clientDataJSON": "Ag",
+                                                                                            "authenticatorData": "Aw", "signature": "BA"}})
 
 
 class Location(unittest.TestCase):
@@ -203,8 +278,8 @@ class Location(unittest.TestCase):
         code, out, _ = self.req(body, self.basic(self.SECRET))
         self.assertEqual((code, json.loads(out)), (200, []))
         g = GOT[-1]; self.assertEqual((g["path"], g["body"]), ("/location", body))
-        hd = g["headers"]; self.assertEqual(hd["X-Aiva-Strong"], "0")
-        parts = ["POST", "/location", hd["X-Aiva-Ts"], hashlib.sha256(body).hexdigest(), "0"]
+        hd = g["headers"]; self.assertNotIn("X-Aiva-Strong", hd)
+        parts = ["POST", "/location", hd["X-Aiva-Ts"], hashlib.sha256(body).hexdigest()]
         self.assertEqual(hd["X-Aiva-Sig"], hmac.new(KEY.encode(), "|".join(parts).encode(), hashlib.sha256).hexdigest())
         self.assertNotIn(self.SECRET, json.dumps(hd))
 
@@ -297,9 +372,9 @@ class AivaIntake(unittest.TestCase):
         self.assertEqual((sent["text"], sent["device"]), ("what is this?", "phone"))
         self.assertEqual([f["name"] for f in sent["files"]], ["notice.pdf", "b2.png"])  # the phone's name when the deck has it, else the saved one
         self.assertEqual([base64.b64decode(f["data"]) for f in sent["files"]], [pdf, png])
-        self.verify(g, "0")
+        self.verify(g)
         h, g = self.post("/api/aiva/messages", {"text": "", "files": [a]}, ts=True, se=("me@example.com", "sid"))  # no text is fine with files
-        self.assertEqual((json.loads(g["body"])["text"], json.loads(g["body"])["device"]), ("", "unknown")); self.verify(g, "1")
+        self.assertEqual((json.loads(g["body"])["text"], json.loads(g["body"])["device"]), ("", "unknown")); self.verify(g)
 
     def test_only_aivas_uploads_and_names_get_the_saved_extension(self):
         jpg, png = self.saved("h1.jpg", b"\xff\xd8\xff\xe0" + bytes(32), "IMG_0001.HEIC"), self.saved("p1.png", b"\x89PNG\r\n\x1a\n", "pasted image")
@@ -328,8 +403,8 @@ class AivaIntake(unittest.TestCase):
         self.assertEqual((GOT[-1]["method"], GOT[-1]["path"], h.out[0]), ("GET", "/thread-mode", 200))
         for m in ("chief-of-staff", "all"):
             h, g = self.post("/api/aiva/thread-mode", {"mode": m, "by": "x"})
-            self.assertEqual((g["method"], g["path"], json.loads(g["body"])), ("POST", "/thread-mode", {"mode": m})); self.verify(g, "0")
-        h, g = self.post("/api/aiva/thread-mode", {"mode": "all"}, ts=True, se=("me@example.com", "sid")); self.verify(g, "1")
+            self.assertEqual((g["method"], g["path"], json.loads(g["body"])), ("POST", "/thread-mode", {"mode": m})); self.verify(g)
+        h, g = self.post("/api/aiva/thread-mode", {"mode": "all"}, ts=True, se=("me@example.com", "sid")); self.verify(g)
 
     def test_thread_mode_bad_mode_400(self):
         for b in ({}, {"mode": ""}, {"mode": "everyone"}, {"mode": ["all"]}, {"mode": None}, ["all"]):
@@ -337,7 +412,7 @@ class AivaIntake(unittest.TestCase):
         self.assertEqual(GOT, [])
 
     def upload(self, q, body, length=None):
-        h = ["POST /api/upload?" + q + " HTTP/1.1", "Host: 127.0.0.1", "X-Deck-Token: " + server.TOK, f"Content-Length: {len(body) if length is None else length}"]
+        h = ["POST /api/upload?" + q + " HTTP/1.1", "Host: 127.0.0.1", "Sec-Fetch-Site: same-origin", "X-Deck-Token: " + server.TOK, f"Content-Length: {len(body) if length is None else length}"]
         with socket.create_connection(self.http.server_address, timeout=10) as c:
             c.sendall(("\r\n".join(h) + "\r\n\r\n").encode() + body); buf = b""
             while not (b"\r\n\r\n" in buf and len(buf.partition(b"\r\n\r\n")[2]) >= int(re.search(rb"Content-Length: (\d+)", buf)[1])):

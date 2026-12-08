@@ -1414,9 +1414,9 @@ function avPlain(t,P){const o=[t],c=v=>v&&typeof v=='object'?v.text+(aurl(v.href
  return o.filter(v=>typeof v=='string'&&v).join('\n')}
 // the approvals panel (the header's Approvals button, in the bottom sheet): every approval waiting as a card, kept by its id between polls so a half-typed answer
 // and its focus survive the 3 s refresh. Only the answers Aiva takes are drawn (a.answers: Yes while the action exists, the text box where a note can rework it).
-// Always and Never ask first, as offers do; a tier 3 Yes or Always needs a passkey sign-in, No, Never and an answer never do
+// Always and Never ask first, as offers do; any tier 3 decision needs Face ID on that card (avSign), an answer never does
 const AP={c:new Map(),box:null,none:null},APD={yes:['approve','Approved'],no:['reject','Rejected'],always:['approve_always','Always on'],never:['reject_never','Never again']};
-function avApCard(a){const s=v=>v==null?'':String(v),c=avEl('div','apc'),R=a.recommendation;c.dataset.ap=a.id;c.setAttribute('role','group');c.setAttribute('aria-label',s(a.title));
+function avApCard(a){const s=v=>v==null?'':String(v),c=avEl('div','apc'),R=a.recommendation;c.dataset.ap=a.id;c._a=a;c.setAttribute('role','group');c.setAttribute('aria-label',s(a.title));
  const bt=(k,x,f,off)=>{const b=avEl('button',k,x);b.type='button';b.onclick=f;b.disabled=!!off;return b},say=k=>avApDo(c,{decision:APD[k][0]},APD[k][1]);
  const sub=avEl('small');c.append(avEl('b',0,s(a.title)),sub);if(a.context)c.append(avEl('p',0,s(a.context)));
  const G=Array.isArray(a.grounding)?a.grounding.filter(g=>g&&typeof g=='object'):[];
@@ -1426,9 +1426,9 @@ function avApCard(a){const s=v=>v==null?'':String(v),c=avEl('div','apc'),R=a.rec
  if(R&&R.answer){const r=avEl('div','apr'),w=s(R.answer);r.append(avEl('b',0,'Aiva recommends: '+w[0].toUpperCase()+w.slice(1)));if(R.text)r.append(avEl('p',0,s(R.text)));c.append(r)}
  const row=avEl('div','pgo apa'),ask=k=>{const f=avEl('div','pgo apa');f.append(avEl('small',0,(k=='always'?'Always: '+s(a.always_covers):'Never: '+s(a.never_covers))+'?'),bt('go','Confirm',()=>say(k)),bt('pick','Cancel',()=>f.replaceWith(row)));row.replaceWith(f)};
  const has=k=>Array.isArray(a.answers)&&a.answers.includes(k),L=[],lk=b=>(L.push(b),b),no=avEl('small',0,'Needs a passkey sign-in');
- if(has('yes'))row.append(lk(bt('go','Yes',()=>say('yes'))));row.append(bt('pick','No',()=>say('no')));if(has('always'))row.append(lk(bt('pick','Always',()=>ask('always'))));
- row.append(bt('pick red','Never',()=>ask('never')),no);
- // redrawn on each sync: the age, and the tier 3 lock (a passkey sign-in frees Yes and Always), set only when it changes so a decision in flight keeps its buttons off
+ if(has('yes'))row.append(lk(bt('go','Yes',()=>say('yes'))));row.append(lk(bt('pick','No',()=>say('no'))));if(has('always'))row.append(lk(bt('pick','Always',()=>ask('always'))));
+ row.append(lk(bt('pick red','Never',()=>ask('never'))),no);
+ // redrawn on each sync: the age, and the tier 3 lock (only a passkey sign-in can decide one), set only when it changes so a decision in flight keeps its buttons off
  c._up=()=>{sub.textContent=[s(a.subtitle),avAgo(a.created)].filter(Boolean).join(' · ');const k=+a.tier>=3&&!TS;if(k!==c._k){c._k=k;L.forEach(b=>b.disabled=k);no.hidden=!k}};c._up();
  c.append(row);if(has('answer')){const f=avEl('div','apt'),ta=avEl('textarea');ta.rows=2;ta.maxLength=2000;ta.placeholder='Or tell Aiva what you\'d like instead';ta.setAttribute('aria-label','Your answer');
  f.append(ta,bt('send','Send',()=>{const v=ta.value.trim();return v?avApDo(c,{decision:'answer',text:v},'Sent to Aiva'):ta.focus()}));c.append(f)}
@@ -1437,14 +1437,25 @@ function avApCard(a){const s=v=>v==null?'':String(v),c=avEl('div','apc'),R=a.rec
 // a decision: the card's controls wait for Aiva, then the reload takes the card away; an error gives them back (a locked Yes stays locked).
 // "failed": Aiva took the yes but running it failed, and the chat says why
 async function avApDo(c,b,ok){const bs=[...c.querySelectorAll('button,textarea')].filter(x=>!x.disabled);bs.forEach(x=>x.disabled=true);
- try{const r=await api('/api/aiva/approvals/'+encodeURIComponent(c.dataset.ap),b);toast(r&&r.repeat?'Already decided':r&&r.status=='failed'?'Approved, but it failed: see the chat':ok)}catch(e){bs.forEach(x=>x.disabled=false);toast(e.reason||'That didn\'t work.')}await avLoad()}
+ try{if(b.decision!='answer')b=await avSign(c._a,b.decision);const r=await api('/api/aiva/approvals/'+encodeURIComponent(c.dataset.ap),b);toast(r&&r.repeat?'Already decided':r&&r.status=='failed'?'Approved, but it failed: see the chat':ok)}
+ catch(e){bs.forEach(x=>x.disabled=false);toast(e.reason||(e.name=='NotAllowedError'?why(e):'That didn\'t work.'))}await avLoad()}
+// a decision commits to the card as shown (a.card, Aiva's hash of what would run), so a changed card needs a new one. Tier 3 (H9) also takes Face ID on it:
+// Aiva gives a single-use nonce, the challenge is sha256("aiva-tier3-v1\n<approval id>\n<decision>\n<card>\n<nonce>"), the same as aiva/passkeys.py,
+// and Aiva checks the assertion itself, so neither the deck's key nor a deck session can stand in for it
+async function avSign(a,d){const b={decision:d,card:a.card};if(+a.tier<3)return b;
+ const o=await api('/api/aiva/approvals/'+encodeURIComponent(a.id)+'/nonce',{});
+ if(o.card!==a.card)throw Object.assign(new Error('409'),{reason:'This approval changed since you saw it. Look at it again'});
+ const ch=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(['aiva-tier3-v1',a.id,d,a.card,o.nonce].join('\n')));
+ const c=await navigator.credentials.get({publicKey:{challenge:ch,rpId:o.rpId,allowCredentials:o.allow.map(x=>({...x,type:'public-key',id:ub64(x.id)})),userVerification:'required',timeout:120000}});
+ return{...b,passkey:{nonce:o.nonce,id:b64u(c.rawId),clientDataJSON:b64u(c.response.clientDataJSON),authenticatorData:b64u(c.response.authenticatorData),signature:b64u(c.response.signature)}}}
 function avApJump(id){hideSheet();const e=cur&&cur.box&&[...cur.box.children].find(n=>n._x&&n._x.id==id);if(!e)return toast('That message isn\'t in the chat any more.');
  e.scrollIntoView({block:'center'});e.classList.add('avflash');setTimeout(()=>e.classList.remove('avflash'),2e3)}
-// after each load: cards for approvals gone are dropped, new ones added at the end, the rest left alone (only their age and passkey lock are redrawn); the badge shows the count
+// after each load: cards for approvals gone are dropped, new ones added at the end, a changed one (its card hash) drawn again in place, the rest left alone (only their
+// age and passkey lock are redrawn); the badge shows the count
 function avApSync(){if(!AP.box){AP.box=avEl('div','aps');AP.none=avEl('p','ap0','Nothing waiting for you.');AP.box.append(AP.none)}
  const L=Array.isArray(AV.ap)?AV.ap.filter(a=>a&&typeof a=='object'):[],ids=new Set(L.map(a=>a.id));
  for(const[id,n]of AP.c)if(!ids.has(id)){n.remove();AP.c.delete(id)}
- for(const a of L){const n=AP.c.get(a.id);if(n)n._up();else{const k=avApCard(a);AP.c.set(a.id,k);AP.box.append(k)}}
+ for(const a of L){const n=AP.c.get(a.id);if(n&&n._a.card===a.card)n._up();else{const k=avApCard(a);AP.c.set(a.id,k);n?n.replaceWith(k):AP.box.append(k)}}
  AP.none.hidden=AP.c.size>0;const b=$('apb'),n=L.length;b.hidden=!n;$('apbn').textContent=String(n);b.setAttribute('aria-label',n?'Approvals, '+n+' waiting':'Approvals')}
 function avApOpen(){avApSync();const h=avEl('div','aph'),x=avEl('button','ic','✕');x.type='button';x.setAttribute('aria-label','Close');x.onclick=hideSheet;h.append(avEl('h2',0,'Approvals'),x);
  sb.replaceChildren(AP.box);showSheet();sd.replaceChildren(h)}// after showSheet: its header pass would clear the head for the new body
@@ -1540,8 +1551,9 @@ async function avSend(t,say){const v=t.trim(),me=cur,A=say?[]:ATT.slice();if(!v&
   toast(back?e.reason||(v?'Not sent. Your message is back in the box.':'Not sent. Your files are still attached.'):(e.reason?e.reason+' ':'')+'Not sent: '+(w.length>80?w.slice(0,79)+'…':w))}
  sending=0;sendBtn();if(cur===me){AV.end=1;draw()}}
 // aiva-intake:end
-async function avDecide(p,d){const bs=p.querySelectorAll('button');bs.forEach(x=>x.disabled=true);
- try{await api('/api/aiva/approvals/'+encodeURIComponent(p.dataset.ap),{decision:d});toast(d=='approve'?'Approved':'Rejected')}catch(e){bs.forEach(x=>x.disabled=false);toast(e.reason||'That didn\'t work.')}await avLoad()}
+async function avDecide(p,d){const bs=p.querySelectorAll('button'),a=AV.ap.find(x=>x.id==p.dataset.ap);bs.forEach(x=>x.disabled=true);
+ try{if(!a)throw Object.assign(new Error('409'),{reason:'That one is already decided.'});await api('/api/aiva/approvals/'+encodeURIComponent(a.id),await avSign(a,d));toast(d=='approve'?'Approved':'Rejected')}
+ catch(e){bs.forEach(x=>x.disabled=false);toast(e.reason||(e.name=='NotAllowedError'?why(e):'That didn\'t work.'))}await avLoad()}
 async function avAnswer(p,a){const id=p.dataset.of,bs=p.querySelectorAll('button');bs.forEach(x=>x.disabled=true);AV.cf=null;
  try{const r=await api('/api/aiva/offers/'+encodeURIComponent(id),{answer:a});AV.of[id]={status:r.repeat?(r.status||a):a};toast(r.repeat?'Already answered':'You said '+a)}catch(e){bs.forEach(x=>x.disabled=false);toast(e.reason||'That didn\'t work.')}await avLoad()}
 $('main').addEventListener('click',e=>{const f=e.target.closest('.pgo[data-of] button');if(f&&cur&&cur.aiva){const p=f.parentNode;if(f.dataset.n){AV.cf=null;return avPaint()}

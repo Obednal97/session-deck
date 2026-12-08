@@ -18,12 +18,12 @@ class QboProxy(unittest.TestCase):
         h = Stub("/api/aiva/qbo-signin?x=1"); self.assertTrue(server.aiva_api(h, "/api/aiva/qbo-signin"))
         self.assertEqual((GOT[-1]["method"], GOT[-1]["path"], h.out[0]), ("GET", "/qbo-signin", 200))
 
-    def test_good_inputs_signed_not_strong(self):  # Aiva's contract: strong "0", even from a passkey session
+    def test_good_inputs_signed(self):
         for b, want in (({"tap": [0, 1]}, {"tap": [0.0, 1.0]}), ({"tap": [0.25, 0.5]}, {"tap": [0.25, 0.5]}), ({"text": "a" * 200}, None), ({"text": " x "}, None),
                         ({"key": "Enter"}, None), ({"key": "Backspace"}, None), ({"key": "Tab"}, None)):
             for kw in ({}, {"ts": True, "se": ("me@example.com", "sid")}):
                 h = Stub("/api/aiva/qbo-signin", **kw); self.assertTrue(server.aiva_api(h, "/api/aiva/qbo-signin", b))
-                g = GOT[-1]; self.assertEqual((g["method"], g["path"], json.loads(g["body"])), ("POST", "/qbo-signin", want or b)); self.verify(g, "0")
+                g = GOT[-1]; self.assertEqual((g["method"], g["path"], json.loads(g["body"])), ("POST", "/qbo-signin", want or b)); self.verify(g)
 
     def test_bad_inputs_never_reach_aiva(self):
         n = len(GOT)
@@ -43,7 +43,7 @@ class Http(unittest.TestCase):  # through the real handler: the deck's sign-in, 
     def setUp(self): GOT.clear(); server.AIVA_SOCK = self.sock
 
     def req(self, method, path, body=b"", token=True, length=None, chunk=None):
-        h = [f"{method} {path} HTTP/1.1", "Host: 127.0.0.1", "Content-Type: application/json"]
+        h = [f"{method} {path} HTTP/1.1", "Host: 127.0.0.1", "Content-Type: application/json", "Sec-Fetch-Site: same-origin"]
         if token: h.append("X-Deck-Token: " + server.TOK)
         if chunk is not None: h.append("Transfer-Encoding: chunked"); body = chunk
         elif method == "POST": h.append(f"Content-Length: {len(body) if length is None else length}")

@@ -53,11 +53,14 @@ def sockets():
 import fcntl, select, signal, termios, weakref
 VIEWING, _view_lock, _wl = {}, threading.Lock(), weakref.WeakKeyDictionary()  # pane -> live viewers; socket -> its write lock
 
+def own_origins(h):
+    """The deck page's own origins for this request: the https name on the Tailscale route, else the local port."""
+    return (ORIGIN,) if h.via_ts() else (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}")
+
 def ws_handshake(h):
     """Checks the upgrade and the page's Origin (a browser WebSocket skips CORS, so this is what stops another site); sends 101."""
     g = lambda k: h.headers.get(k) or ""
-    ok = (ORIGIN,) if h.via_ts() else (f"http://127.0.0.1:{PORT}", f"http://localhost:{PORT}")
-    if g("Upgrade").lower() != "websocket" or g("Sec-WebSocket-Version") != "13" or not g("Sec-WebSocket-Key") or g("Origin") not in ok:
+    if g("Upgrade").lower() != "websocket" or g("Sec-WebSocket-Version") != "13" or not g("Sec-WebSocket-Key") or g("Origin") not in own_origins(h):
         h.send(403, {"error": "Not a terminal connection from this deck."}); return False
     acc = base64.b64encode(hashlib.sha1((g("Sec-WebSocket-Key").strip() + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode()).digest()).decode()
     h.wfile.write(f"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {acc}\r\n\r\n".encode()); h.wfile.flush()
@@ -1838,8 +1841,10 @@ def pages_api(h, path, body=None):
         return h.send(409 if "error" in r else 200, r) or True
     return False
 
-# Aiva, a local assistant on a Unix socket. Reads pass straight through. Writes are signed with the deck's key, and
-# "strong" (a passkey session on the Tailscale route, never the local token) is signed too, so Aiva can hold tier 3 approvals for Face ID.
+# Aiva, a local assistant on a Unix socket. Reads pass straight through. Writes are signed with the deck's key, which never decides a
+# Tier 3 approval: for one the page gets a nonce from Aiva (/api/aiva/approvals/<id>/nonce), runs Face ID with the challenge
+# sha256("aiva-tier3-v1\n<approval id>\n<decision>\n<card>\n<nonce>") (card: the card's hash from Aiva; see avSign in index.html),
+# and the raw assertion goes to Aiva with the decision. Aiva checks it against the passkeys in STORE itself (aiva/passkeys.py).
 AIVA_SOCK = os.environ.get("DECK_AIVA_SOCKET") or str(HOME / "Library/Application Support/aiva/aiva.sock")
 AIVA_KEY = Path(os.environ.get("DECK_AIVA_KEY") or HOME / ".secrets/aiva/deck.key")
 class AivaConn(http.client.HTTPConnection):
@@ -1847,12 +1852,12 @@ class AivaConn(http.client.HTTPConnection):
 
 def aiva_api(h, path, body=None):
     """/api/aiva/* for GET (body None) and POST, passed on to Aiva; False when the path is another route's."""
-    data, strong = None, "0"
+    data = None
     # aiva-intake:start  files from Aiva's chat and the thread mode, ahead of the other branches
     if path == "/api/aiva/thread-mode":  # GET reads it; POST sets it, only to one of Aiva's two modes
         if body is None: return aiva_forward(h, "/thread-mode", None)
         if not isinstance(body, dict) or body.get("mode") not in ("all", "chief-of-staff"): return h.send(400, {"error": "The mode is all or chief-of-staff."}) or True
-        return aiva_forward(h, "/thread-mode", json.dumps({"mode": body["mode"]}).encode(), "1" if h.via_ts() and h.session() else "0")
+        return aiva_forward(h, "/thread-mode", json.dumps({"mode": body["mode"]}).encode())
     if isinstance(body, dict) and path == "/api/aiva/messages" and body.get("files"):  # the page sends upload paths; Aiva gets each file's name and bytes
         raw, fs = body["files"], attached(body["files"])
         if fs is None or any(str(p) not in AIVA_UP for p in fs): return h.send(400, {"error": "Those files aren't on the Mac any more. Attach them again."}) or True
@@ -1863,7 +1868,7 @@ def aiva_api(h, path, body=None):
         if big or sum(p.stat().st_size for p in fs) > AIVA_TOTAL: return h.send(413, {"error": f"{big} is over 10 MB." if big else "That's over 25 MB in all."}) or True
         b = {"text": str(body.get("text") or "").strip(), "device": body.get("device") if body.get("device") in ("phone", "laptop") else "unknown",
              "files": [{"name": n, "data": base64.b64encode(p.read_bytes()).decode()} for n, p in zip(names, fs)]}
-        return aiva_forward(h, "/messages", json.dumps(b).encode(), "1" if h.via_ts() and h.session() else "0")
+        return aiva_forward(h, "/messages", json.dumps(b).encode())
     # aiva-intake:end
     if body is None and path in ("/api/aiva/status", "/api/aiva/messages", "/api/aiva/approvals", "/api/aiva/offers", "/api/aiva/qbo-signin"):
         q = [(k, v) for k, v in urllib.parse.parse_qsl(urllib.parse.urlparse(h.path).query) if k in ("after", "tail")] if path == "/api/aiva/messages" else []
@@ -1872,6 +1877,10 @@ def aiva_api(h, path, body=None):
             q = [(k, v) for k, v in urllib.parse.parse_qsl(urllib.parse.urlparse(h.path).query) if k == "status"]
             if any(v not in ("open", "yes", "no", "always", "never", "expired", "all") for k, v in q): return h.send(400, {"error": "bad status"}) or True
         ap = path[9:] + ("?" + urllib.parse.urlencode(q) if q else "")
+    elif body is not None and re.fullmatch(r"/api/aiva/approvals/[\w-]{1,64}/nonce", path, re.A):  # Tier 3: only a passkey session can answer it
+        se = h.via_ts() and h.session()
+        if not se: return h.send(403, {"error": "This needs Face ID: open the deck at its https address."}) or True
+        return aiva_forward(h, path[9:], b"{}", {"rpId": RP_ID, "allow": allow(user(se[0]))})
     elif body is not None and (path == "/api/aiva/messages" or re.fullmatch(r"/api/aiva/(?:approvals|offers)/[\w-]{1,64}", path, re.A)):
         ap, se = path[9:], h.via_ts() and h.session()
         by = se[0] if se else "local"
@@ -1881,15 +1890,18 @@ def aiva_api(h, path, body=None):
         else:  # an approval: Yes, No, Always, Never, or the panel's free-text answer (1 to 2000 characters, sent to Aiva as the owner's words)
             b = {"decision": d, "by": by, **({"text": t.strip() if isinstance(t, str) else ""} if d == "answer" else {})}
             ok = d in ("approve", "reject", "approve_always", "reject_never") or d == "answer" and 0 < len(b["text"]) <= 2000
+            c, pk = body.get("card"), body.get("passkey")  # the card the page showed, and a Tier 3 decision's assertion, for Aiva to check
+            if isinstance(c, str) and re.fullmatch(r"[0-9a-f]{64}", c): b["card"] = c
+            if isinstance(pk, dict): b["passkey"] = {k: pk[k] for k in ("id", "clientDataJSON", "authenticatorData", "signature", "nonce") if isinstance(pk.get(k), str)}
         if not ok: return h.send(400, {"error": "bad"}) or True
-        data, strong = json.dumps(b).encode(), "1" if se else "0"
+        data = json.dumps(b).encode()
     elif body is not None and path == "/api/aiva/qbo-signin":  # the robot check: one tap, text or key, checked here before Aiva sees it
         b = qbo_input(body)
         if b is None: return h.send(400, {"error": "Send one tap, up to 200 characters, or Enter, Backspace or Tab."}) or True
         ap, data = "/qbo-signin", json.dumps(b).encode()
     elif body is None and re.fullmatch(r"/api/aiva/files/f_[0-9a-f]{8}", path, re.A): ap = path[9:]  # a file Aiva saved for the owner (a form's confirmation screenshot); Aiva serves only her own outputs
     else: return False
-    return aiva_forward(h, ap, data, strong)
+    return aiva_forward(h, ap, data)
 
 QBO_MAX = 1024
 import unicodedata
@@ -1916,21 +1928,23 @@ def read_body(h, cap):
         if len(data) + n > cap: return 413
         data += h.rfile.read(n); h.rfile.readline()
 
-def aiva_forward(h, ap, data, strong="0"):
-    """Send to Aiva (POST when data is bytes, else GET), signed with the deck's key; the answer goes back to the caller as Aiva gave it."""
+def aiva_forward(h, ap, data, add=None):
+    """Send to Aiva (POST when data is bytes, else GET), signed with the deck's key; the answer goes back to the caller as Aiva gave it
+    (with `add`'s fields in a 200 answer)."""
     hd = {}
     if data is not None:
         try: key = AIVA_KEY.read_text().strip().encode()
         except OSError: return h.send(503, {"error": "The deck's Aiva key is missing (run secrets-mount)."}) or True
         ts = str(int(time.time()))
-        hd = {"Content-Type": "application/json", "X-Aiva-Ts": ts, "X-Aiva-Strong": strong,
-              "X-Aiva-Sig": hmac.new(key, "|".join(["POST", ap, ts, hashlib.sha256(data).hexdigest(), strong]).encode(), hashlib.sha256).hexdigest()}
+        hd = {"Content-Type": "application/json", "X-Aiva-Ts": ts,
+              "X-Aiva-Sig": hmac.new(key, "|".join(["POST", ap, ts, hashlib.sha256(data).hexdigest()]).encode(), hashlib.sha256).hexdigest()}
     c = AivaConn("aiva", timeout=15)
     try: c.request("POST" if data is not None else "GET", ap, data, hd); r = c.getresponse(); code, out = r.status, r.read()
     except (FileNotFoundError, ConnectionRefusedError): return h.send(503, {"error": "Aiva isn't running"}) or True
     except (OSError, ValueError, http.client.HTTPException): return h.send(504, {"error": "Aiva didn't answer."}) or True
     finally: c.close()
     if code == 401: code, out = 502, {"error": "Aiva didn't accept the deck's signature."}  # the page reads a 401 as its own sign-in failing
+    if add and code == 200: out = {**json.loads(out), **add}
     return h.send(code, out) or True
 
 # Location from the owner's phone (OwnTracks, HTTP mode, Basic auth with the location secret) or from the deck page itself (the usual token or session).
@@ -1949,13 +1963,11 @@ def aiva_location(h):
         except (ValueError, IndexError): pw = None
         who = h.login() if h.via_ts() else (h.headers.get("Host") or "").split(":")[0] in HOSTS  # the deck's own login check, as the Siri route
         if not who or not sec or pw is None or not hmac.compare_digest(pw, sec): limited(bad, 0, 600); return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE) or True
-        strong = "0"
-    elif h.authed(): strong = "1" if h.via_ts() and h.session() else "0"
-    else: return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE) or True
+    elif not h.authed(): return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE) or True
     data = read_body(h, LOC_MAX)
     if isinstance(data, int): return h.send(data, {"error": "too big" if data == 413 else "bad"}) or True
     if not data: return h.send(400, {"error": "bad"}) or True
-    return aiva_forward(h, "/location", data, strong)
+    return aiva_forward(h, "/location", data)
 # Passkeys (WebAuthn, Face ID) for the Tailscale route; direct local requests keep the token.
 import base64, hashlib, hmac
 from cryptography.hazmat.primitives import hashes, serialization
@@ -1996,6 +2008,9 @@ def save():
 
 def user(login):
     return DB.setdefault(login, {"uid": b64u(secrets.token_bytes(16)), "creds": [], "sessions": {}})
+
+def allow(u):  # a login's passkeys, for navigator.credentials.get
+    return [{"id": c["id"], **({"transports": c["tr"]} if c.get("tr") else {})} for c in u["creds"]]
 
 def vault_key(h):
     """Key the page uses to encrypt saved SSH passwords (AES-GCM). Kept on the passkey the session signed in with, so deleting that passkey
@@ -2691,6 +2706,11 @@ class H(BaseHTTPRequestHandler):
         # plus a passkey session cookie bound to that login. Only direct local requests use the token.
         if self.via_ts(): return bool(self.session())
         return secrets.compare_digest((self.headers.get("X-Deck-Token") or tok).encode("utf8", "replace"), TOK.encode())
+    def same_origin(self):
+        """H12: a POST that changes something comes from the deck's own page: the browser says Sec-Fetch-Site same-origin, or, where it
+        doesn't send that, its Origin is the deck's (as the terminal's WebSocket). Siri and OwnTracks don't ask this (their own keys)."""
+        sf = self.headers.get("Sec-Fetch-Site")
+        return sf == "same-origin" if sf else self.headers.get("Origin") in own_origins(self)
     def via_ts(self):
         return getattr(self.server, "ts", False) or any(k.lower() == "x-forwarded-for" or k.lower().startswith("tailscale-") for k in self.headers)
     def login(self):
@@ -2731,8 +2751,7 @@ class H(BaseHTTPRequestHandler):
             b, now = json.loads(self.rfile.read(n) or b"{}"), time.time()
             if path == "/api/auth/login/begin":
                 if not u["creds"]: return self.send(404, {"error": "No passkeys yet. Set one up first."})
-                return self.send(200, {"challenge": challenge(login, "get"), "rpId": RP_ID,
-                                       "allow": [{"id": c["id"], **({"transports": c["tr"]} if c.get("tr") else {})} for c in u["creds"]]})
+                return self.send(200, {"challenge": challenge(login, "get"), "rpId": RP_ID, "allow": allow(u)})
             if path == "/api/auth/login/finish":
                 cdj = ub64(b["clientDataJSON"]); take(client_data(cdj, "webauthn.get"), login, "get")
                 c = next(c for c in u["creds"] if c["id"] == b["id"])
@@ -2972,9 +2991,13 @@ class H(BaseHTTPRequestHandler):
         w = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("wait", ["25"])[0]
         return say(200, siri_ask(text, max(0, min(int(w) if w.isdigit() else 25, 55))))
     def do_POST(self):
-        if self.path.startswith("/api/auth/"): return self.auth(self.path.split("?")[0], post=True)
-        if re.fullmatch(r"/api/siri(/[\w-]{20,})?", self.path.split("?")[0]): return self.siri()
-        if self.path.split("?")[0] == "/api/aiva/location": return aiva_location(self)
+        p = self.path.split("?")[0]
+        if re.fullmatch(r"/api/siri(/[\w-]{20,})?", p): return self.siri()
+        if p == "/api/aiva/location": return aiva_location(self)
+        # H12: every other POST is the deck page's own, and all but an upload's raw bytes are JSON
+        if not self.same_origin(): return self.send(403, {"error": "Wrong origin."})
+        if p != "/api/upload" and self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json": return self.send(415, {"error": "Send JSON."})
+        if p.startswith("/api/auth/"): return self.auth(p, post=True)
         if not self.authed(): return self.send(401, {"error": "token"})
         if self.path.startswith("/api/upload?"): return self.upload()
         raw = read_body(self, QBO_MAX if self.path.split("?")[0] == "/api/aiva/qbo-signin" else 1 << 24)

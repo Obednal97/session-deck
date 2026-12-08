@@ -119,7 +119,7 @@ class Conns(unittest.TestCase):
 
     def post(self, path, body):
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=15)
-        c.request("POST", path, json.dumps(body), {"X-Deck-Token": server.TOK, "Content-Type": "application/json"})
+        c.request("POST", path, json.dumps(body), {"X-Deck-Token": server.TOK, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
         r = c.getresponse(); return r.status, json.loads(r.read())
 
     def screen(self, pane): return server.tm(pane, "capture-pane", "-p", "-t", "{P}")
@@ -297,7 +297,7 @@ class Remote(unittest.TestCase):
 
     def req(self, method, path, body=None, ctype="application/json"):
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=30)
-        c.request(method, path, body if isinstance(body, (bytes, type(None))) else json.dumps(body), {"X-Deck-Token": server.TOK, "Content-Type": ctype})
+        c.request(method, path, body if isinstance(body, (bytes, type(None))) else json.dumps(body), {"X-Deck-Token": server.TOK, "Content-Type": ctype, "Sec-Fetch-Site": "same-origin"})
         return c.getresponse()
     def post(self, path, body):
         r = self.req("POST", path, body); return r.status, json.loads(r.read())

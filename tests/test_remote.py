@@ -289,7 +289,7 @@ class Chats(unittest.TestCase):
 
     def post(self, path, body):
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=15)
-        c.request("POST", path, json.dumps(body), {"X-Deck-Token": server.TOK, "Content-Type": "application/json"})
+        c.request("POST", path, json.dumps(body), {"X-Deck-Token": server.TOK, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
         r = c.getresponse(); return r.status, json.loads(r.read())
 
     def test_sign_in_card(self):  # Claude's sign-in screen in a remote chat: the link joined, the code typed in, sending held
@@ -674,7 +674,7 @@ class Chats(unittest.TestCase):
 
     def upload(self, pane, name, body):
         c = http.client.HTTPConnection("127.0.0.1", self.srv.server_address[1], timeout=15)
-        c.request("POST", f"/api/upload?pane={pane}&name={urllib.parse.quote(name)}", body, {"X-Deck-Token": server.TOK, "Content-Type": "application/octet-stream"})
+        c.request("POST", f"/api/upload?pane={pane}&name={urllib.parse.quote(name)}", body, {"X-Deck-Token": server.TOK, "Content-Type": "application/octet-stream", "Sec-Fetch-Site": "same-origin"})
         r = c.getresponse(); return r.status, json.loads(r.read())
 
     def test_remote_changes(self):
