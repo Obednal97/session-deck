@@ -3117,7 +3117,8 @@ class H(BaseHTTPRequestHandler):
             except ValueError: return self.send(400, {"error": "That path or address isn't valid."})
             except subprocess.TimeoutExpired: return self.send(400, {"error": "The server took too long to answer."})
         pane = body.get("pane", "")
-        if not re.fullmatch(PANE_RE, pane) or not valid_pane(pane): return self.send(400, {"error": "pane"})
+        if not re.fullmatch(PANE_RE, pane): return self.send(400, {"error": "pane"})
+        if not valid_pane(pane): return self.send(409, {"error": "This chat has ended: its terminal is closed. Resume it from the list to carry on."})  # the page says why and keeps the text
         if self.path in ("/api/send", "/api/choose", "/api/key", "/api/login") and any(x["pane"] == pane and x["dropped"] for x in remote_chats()):  # typing would reach ssh, or a password prompt
             return self.send(409, {"error": "This chat isn't connected. Reconnect it first."})
         if self.path == "/api/procs/kill":
