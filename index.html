@@ -853,7 +853,7 @@ let menuKey='';function renderMenu(mn){const el=$('menu');cur.menu=mn;const k=JS
  el.innerHTML=(T.length?`<div class=mh>${T.map(t=>`<b role=button data-t=${T.indexOf(t)} class="${t.current?'on':''}${t.done?' fin':''}">${esc(t.label)}</b>`).join('')}${T.length>1&&ci>=0?`<span>${ci+1} of ${T.length}</span>`:''}</div>`:'')
   +(mn.detail?(([h,...r])=>`<div class=mdet><b>${esc(h)}</b>${r.length?`<pre>${esc(r.join('\n'))}</pre>`:''}</div>`)(mn.detail.split('\n')):'')// what a permission prompt asks to run or change
   +(mn.question?`<div class=mq2>${esc(mn.question)}</div>`:'')
-  +mn.options.map((o,i)=>{const cb=o.label.match(/^\[(.)\]\s+/),l=cb?o.label.slice(cb[0].length):o.label;if(/^type something\.?$/i.test(l))return'';
+  +mn.options.map((o,i)=>{const cb=o.label.match(/^\[(.)\]\s+/),l=cb?o.label.slice(cb[0].length):o.label;if(/^type something( else)?\.?$/i.test(l))return'';
    return`<button data-o=${i} class="${i===mn.selected?'sel':''}${/^chat about this$/i.test(l)?' alt':''}${/^(Submit|Next)$/.test(l)&&!o.desc?' msub':''}">${cb?`<span class="cb${cb[1]!=' '?' on':''}"></span>`:''}${esc(l.replace(rec,''))}${rec.test(l)?'<i class=rec>Recommended</i>':''}${o.desc?`<small>${esc(o.desc)}</small>`:''}</button>`}).join('')+(mn.amend?'<div class=mq>To tell Claude something with your answer, type it below and tap Yes or No. Send adds it to No.</div>':'')}
 // Claude's sign-in screen (/login, or signed out): the link as a button, and a box for the code, which the server types in
 let loginKey='';function renderLogin(lg){const el=$('login');cur.login=lg;const k=JSON.stringify(lg);if(k===loginKey)return;loginKey=k;el.hidden=!lg;if(!lg)return;

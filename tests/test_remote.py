@@ -1,5 +1,6 @@
 """Remote chats: a server's transcript mirrored under RMIR, with fake_ssh_run.sh as ssh: the "server" is this Mac with HOME at a temp folder."""
 import http.client, json, os, shlex, subprocess, sys, tempfile, threading, time, unittest, urllib.parse, uuid
+from unittest import mock
 from pathlib import Path
 
 TMP = tempfile.mkdtemp()
@@ -1017,6 +1018,35 @@ class ModelPicker(unittest.TestCase):
         self.assertEqual((m["question"], [o["label"] for o in m["options"]], m["selected"], m["mode"]),
                          ("Effort", ["low", "medium", "high", "xhigh", "max"], 1, "slider"))
         self.assertIsNone(server.parse_menu(self.EFFORT.replace("\u25b2", "\u2500")))  # no marker: nothing to pick, and still not the chat's prompt
+
+
+# Claude Code 2.1.339's AskUserQuestion with two questions, on the second (a multi-select), after Enter on an empty "Type something else":
+# the cursor sits on Next, which is indented past the numbered options, and the tab row starts "Ask" with the current tab reversed
+ASK = ("\x1b[49m" + "─" * 60 + "\n  \x1b[1mAsk\x1b[0m  Restarts ✔  \x1b[1;7m Access \x1b[0m  Submit\n\n  Which access changes?\n"
+       "    \x1b[38;5;246m1.\x1b[39m [ ] SSH keys only\n           \x1b[38;5;246mPassword off\x1b[39m\n"
+       "    \x1b[38;5;246m2.\x1b[39m [ ] Screen Sharing admin only\n           \x1b[38;5;246mAdmin only\x1b[39m\n"
+       "    \x1b[38;5;246m3.\x1b[39m [ ] SMB off\n           \x1b[38;5;246mNo shares\x1b[39m\n"
+       "    \x1b[38;5;246m4. \x1b[39m[ ] \x1b[38;5;246mType something else\x1b[39m\n  \x1b[38;5;153m❯\x1b[39m    \x1b[1m\x1b[38;5;153mNext\x1b[0m\n\n"
+       "  \x1b[38;5;246m↑/↓ to navigate · Enter to confirm · Esc to cancel\x1b[39m\n")
+
+
+class AskQuestion(unittest.TestCase):
+    def screen(self, scr):
+        with mock.patch.object(server, "tm", lambda *a, **k: scr): return server.pane_screen("x")["menu"]
+
+    def test_cursor_on_next(self):  # was no question at all, so a typed answer went out as a message and failed
+        m = self.screen(ASK)
+        self.assertEqual((m["question"], [o["label"] for o in m["options"]], m["selected"]),
+                         ("Which access changes?", ["[ ] SSH keys only", "[ ] Screen Sharing admin only", "[ ] SMB off", "[ ] Type something else", "Next"], 4))
+        self.assertEqual(m["options"][0]["desc"], "Password off")
+        up = ASK.replace("  \x1b[38;5;153m❯\x1b[39m    \x1b[1m", "       \x1b[1m").replace("    \x1b[38;5;246m1.", "  ❯ \x1b[38;5;246m1.")
+        self.assertEqual(self.screen(up)["selected"], 0)
+
+    def test_tabs(self):
+        self.assertEqual(self.screen(ASK)["tabs"], [{"label": "Restarts", "done": True, "current": False}, {"label": "Access", "done": False, "current": True}])
+        old = ASK.replace("  \x1b[1mAsk\x1b[0m  Restarts ✔  \x1b[1;7m Access \x1b[0m  Submit",
+                          "←  ☒ Restarts  \x1b[48;5;153m☐ Access\x1b[0m  ✔ Submit  →")  # up to 2.1.33x
+        self.assertEqual(self.screen(old)["tabs"], [{"label": "Restarts", "done": True, "current": False}, {"label": "Access", "done": False, "current": True}])
 
 
 if __name__ == "__main__": unittest.main()

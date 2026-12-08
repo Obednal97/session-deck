@@ -286,6 +286,9 @@ def parse_menu(plain):
         if M < 0 and "\u2190/\u2192 to adjust" in L[F]: return slider(L, top, F)
         if M >= 0:
             col = L[M].index("\u276f"); tc = col + 1 + len(L[M][col + 1:]) - len(L[M][col + 1:].lstrip())
+            if L[M][tc:].strip() in ("Submit", "Next"):  # on a multi-select's Next, which 2.1.339 indents past the options: read the column off a numbered row
+                n = next((l for l in reversed(L[top + 1:M]) if re.match(r"\s*\d+\.\s", l)), None)
+                if n: tc = len(n) - len(n.lstrip())
             is_opt = lambda l: len(l) > tc and l[tc] != " " and l[:tc].strip() in ("", "\u276f")
             is_desc = lambda l: len(l) > tc and l[:tc + 1].strip() == ""
             s = M
@@ -464,13 +467,19 @@ def pane_screen(key):
     if login and login["step"] == "code" and not login["url"]:  # the link's start may be above the screen: look in the scrollback too
         login = login_screen(tm(key, "capture-pane", "-p", "-S", "-60", "-t", "{P}"))
     menu = None if login else parse_menu(plain)
-    if menu:  # several questions at once: a tab row "←  ☐ Topic  ☐ Topic  ✔ Submit  →", the current one on a coloured background
-        row = next((l for l in scr.splitlines() if "\u2190" in l and "\u2192" in l and "Submit" in l), None)
+    if menu:  # several questions at once: a tab row "←  ☐ Topic  ☐ Topic  ✔ Submit  →", the current one on a coloured background,
+        # or since 2.1.339 "Ask  Topic ✔  Topic   Submit", the current one reversed
+        rows = [l for l in scr.splitlines() if "Submit" in l]; bare = lambda l: re.sub(r"\x1b\[[0-9;]*m", "", l)
+        row = next((l for l in rows if "←" in l and "→" in l), None)
         if row:
-            parts = re.split("([\u2610\u2612\u2714])", row)
-            tabs = [{"label": re.sub(r"\x1b\[[0-9;]*m", "", parts[i + 1]).strip(" \u2192"), "done": parts[i] != "\u2610",
+            parts = re.split("([☐☒✔])", row)
+            tabs = [{"label": bare(parts[i + 1]).strip(" →"), "done": parts[i] != "☐",
                      "current": bool(re.search(r"\x1b\[48;[0-9;]*m", parts[i - 1]))} for i in range(1, len(parts) - 1, 2)]
-            menu["tabs"] = [t for t in tabs if t["label"] != "Submit"]
+        elif row := next((l for l in rows if re.fullmatch(r"\s*Ask\s{2,}.*\S\s{2,}Submit\s*", bare(l))), None):
+            on = [t.strip(" ✔") for p, t in re.findall(r"\x1b\[([0-9;]*)m([^\x1b]+)", row) if "7" in p.split(";") or p.startswith("48;")]
+            tabs = [{"label": t.rstrip(" ✔"), "done": t.endswith("✔"), "current": t.rstrip(" ✔") in on[:1]}
+                    for t in re.split(r"\s{2,}", bare(row).strip())[1:]]
+        if row: menu["tabs"] = [t for t in tabs if t["label"] != "Submit"]
     return {"menu": menu, "login": login, "working": not login and ("esc to interrupt" in plain or bool(st)), "status": st[-1].strip() if st else None,
             "suggestion": sug[-1] if sug else None, "model": model.group(1).strip() if model else None,
             "ctx": f"{ctx.group(1)} ({ctx.group(2)})" if ctx else None,
