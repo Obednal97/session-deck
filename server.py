@@ -38,6 +38,13 @@ def save_secrets(d):
     fd = os.open(SECRET_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as fh: fh.write(json.dumps(d, indent=1) + "\n")
 
+def put(p, text):
+    """Replaces p with text in one step, readable only by this account (0600 from the start, never briefly 0644)."""
+    p.parent.mkdir(parents=True, exist_ok=True); t = p.with_name(p.name + ".tmp")
+    fd = os.open(t, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600); os.fchmod(fd, 0o600)
+    with os.fdopen(fd, "w") as fh: fh.write(text)
+    os.replace(t, p)
+
 TMUXDIR = Path(os.environ.get("TMUX_TMPDIR") or "/private/tmp") / f"tmux-{os.getuid()}"
 _socks = {}  # socket name -> (when checked, has sessions); a new socket is checked at once, so a just-started server shows
 def sockets():
@@ -1003,7 +1010,9 @@ def image(f, n, bi, ii):
         if k == n:
             o = json.loads(l); b = ((o.get("message") or {}).get("content") or (o.get("attachment") or {}).get("prompt"))[bi]  # a queued prompt's are in its attachment
             if ii >= 0: b = b["content"][ii]
-            s = b["source"]; return s.get("media_type", "image/png"), base64.b64decode(s["data"])
+            s = b["source"]; mt = str(s.get("media_type") or "image/png").lower()  # the transcript's word for it, which a mirrored remote one can make up
+            return (mt if mt in IMG_TYPES else None), base64.b64decode(s["data"])
+IMG_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}  # shown as images; anything else (svg, html) only downloads
 
 def info(f):
     first = last = branch = version = model = None; users = asst = tools = 0
@@ -1353,8 +1362,7 @@ def push_subs():
     except Exception: return []
 
 def save_subs(subs):
-    PUSH_FILE.parent.mkdir(parents=True, exist_ok=True)
-    tmp = PUSH_FILE.with_suffix(".tmp"); tmp.write_text(json.dumps({"subs": subs}, indent=1)); tmp.replace(PUSH_FILE)
+    put(PUSH_FILE, json.dumps({"subs": subs}, indent=1))
 
 def push_one(sub, msg):
     if not push_ok(sub.get("endpoint")) or not vapid(): return 0
@@ -1676,8 +1684,7 @@ def run_watch():
                 n, prev = j["runs"], RUNS.get(j["label"])
                 if not isinstance(n, int) or (prev and prev[0] == n): continue
                 RUNS[j["label"]] = [n, time.time() if prev and n > prev[0] else (prev or [0, None])[1]]; ch = True  # first sight or a reload: no time
-            if ch:
-                DDIR.mkdir(parents=True, exist_ok=True); t = RUNS_FILE.with_suffix(".tmp"); t.write_text(json.dumps(RUNS)); t.replace(RUNS_FILE)
+            if ch: put(RUNS_FILE, json.dumps(RUNS))
         except Exception as e: print("run-watch:", e, flush=True)
         time.sleep(60)
 
@@ -1955,13 +1962,13 @@ LOC_CHALLENGE = (("WWW-Authenticate", 'Basic realm="Aiva location"'),)
 def aiva_location(h):
     ah = h.headers.get("Authorization") or ""
     if ah:
-        bad, now = ("loc-bad",), time.time()
+        bad, now = ("loc-bad",) + (() if h.via_ts() else ("local",)), time.time()  # wrong tries on the local port never lock out the phone
         if sum(now - t < 600 for t in HITS.get(bad, ())) >= 20: return h.send(429, {"error": "too many"}) or True
         try: sec = AIVA_LOC_SECRET.read_text().strip().encode()
         except OSError: return h.send(503, {"error": "Location isn't set up"}) or True
         try: pw = base64.b64decode(ah.split(None, 1)[1].strip()).partition(b":")[2] if ah[:6].lower() == "basic " else None
         except (ValueError, IndexError): pw = None
-        who = h.login() if h.via_ts() else (h.headers.get("Host") or "").split(":")[0] in HOSTS  # the deck's own login check, as the Siri route
+        who = h.login() if h.via_ts() else h.local()  # the deck's own login check, as the Siri route
         if not who or not sec or pw is None or not hmac.compare_digest(pw, sec): limited(bad, 0, 600); return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE) or True
     elif not h.authed(): return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE) or True
     data = read_body(h, LOC_MAX)
@@ -1983,7 +1990,7 @@ TS_NAME, TS_LOGIN = _ts() if not (os.environ.get("DECK_RP_ID") and os.environ.ge
 RP_ID = os.environ.get("DECK_RP_ID") or TS_NAME
 HOSTS |= {RP_ID, RP_ID.split(".")[0]}  # the https name, and the short name that redirects to it
 ORIGIN = os.environ.get("DECK_ORIGIN", "https://" + RP_ID)
-CSP = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; "
+CSP = ("default-src 'self'; script-src 'self' 'nonce-{n}'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; "  # {n}: the page's inline scripts, new each load
        f"connect-src 'self' wss://{urllib.parse.urlsplit(ORIGIN).netloc} ws://127.0.0.1:{PORT} ws://localhost:{PORT}; "
        "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'self'")
 CK, CK_PATH = "__Secure-deck", os.environ.get("DECK_COOKIE_PATH", "/deck")  # the browser sees the deck under /deck
@@ -2002,9 +2009,7 @@ def setup_code_ok(c):
     h = hashlib.sha256(c.strip().upper().replace("-", "").encode()).hexdigest()
     return any(secrets.compare_digest(h, k) and t > time.time() for k, t in d.items())
 
-def save():
-    STORE.parent.mkdir(parents=True, exist_ok=True); t = STORE.with_suffix(".tmp")
-    t.write_text(json.dumps(DB, indent=1)); t.replace(STORE)
+def save(): put(STORE, json.dumps(DB, indent=1))  # 0600: it holds the SSH vault keys; Aiva, as this same account, still reads the public keys
 
 def user(login):
     return DB.setdefault(login, {"uid": b64u(secrets.token_bytes(16)), "creds": [], "sessions": {}})
@@ -2068,11 +2073,7 @@ def prefs_change(b):
             if not p: return None, "Not a project."
             d["archivedProjects"] = ([x for x in AP if x != p] + ([p] if "archiveProject" in b else []))[-500:]
         else: return None, "Nothing to change."
-        PREFS.parent.mkdir(parents=True, exist_ok=True); t = PREFS.with_name(PREFS.name + ".tmp")
-        fd = os.open(t, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600); os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w") as fh: json.dump(d, fh)
-        os.replace(t, PREFS)
-        return d, None
+        put(PREFS, json.dumps(d)); return d, None
 
 # SSH hosts: saved in a 0600 file beside prefs.json. Passwords are never stored here.
 SSH_HOSTS, SSH_CONFIG, _ssh_lock = Path(os.environ.get("DECK_SSH_HOSTS") or PREFS.with_name("ssh-hosts.json")), HOME / ".ssh/config", threading.Lock()
@@ -2098,11 +2099,7 @@ def ssh_hosts():
     except Exception: d = []
     return [h for h in d if isinstance(h, dict)] if isinstance(d, list) else []
 
-def ssh_hosts_write(hs):
-    SSH_HOSTS.parent.mkdir(parents=True, exist_ok=True); t = SSH_HOSTS.with_name(SSH_HOSTS.name + ".tmp")
-    fd = os.open(t, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600); os.fchmod(fd, 0o600)
-    with os.fdopen(fd, "w") as fh: json.dump(hs, fh)
-    os.replace(t, SSH_HOSTS)
+def ssh_hosts_write(hs): put(SSH_HOSTS, json.dumps(hs))
 
 def ssh_host_save(b):
     """Creates (no id) or updates (id) a host from a page's form: (host, None) or (None, error)."""
@@ -2692,8 +2689,9 @@ class H(BaseHTTPRequestHandler):
     def log_message(self, *a): pass
     def send(self, code, body, ctype="application/json", csp=None, hdrs=()):
         b = body if isinstance(body, bytes) else json.dumps(body).encode()
-        self.send_response(code); self.send_header("Content-Type", ctype)
-        if csp: self.send_header("Content-Security-Policy", csp)
+        self.send_response(code); self.send_header("Content-Type", ctype); self.send_header("X-Content-Type-Options", "nosniff")
+        if csp or not ctype.startswith(("text/html", "text/javascript")):  # nothing but the page runs script, even opened on its own (scripts keep theirs: sw.js would take it on)
+            self.send_header("Content-Security-Policy", csp or "default-src 'none'; sandbox")
         for k, v in hdrs: self.send_header(k, v)
         ck = self.__dict__.pop("_ck", None)  # a session cookie set or slid during this request
         if ck: self.send_header("Set-Cookie", ck)
@@ -2701,21 +2699,26 @@ class H(BaseHTTPRequestHandler):
     def authed(self, tok=""):
         host = (self.headers.get("Host") or "").split(":")[0]
         if host not in HOSTS: return False
-        # The Host header is chosen by the client, so it decides nothing. Anything on the Tailscale port, or carrying a proxy's
-        # headers, needs the owner's login (tailscale serve sets Tailscale-User-Login itself and drops any copy the client sends)
-        # plus a passkey session cookie bound to that login. Only direct local requests use the token.
+        # The Host header is chosen by the client, so it decides nothing. Anything on the Tailscale route needs the owner's login
+        # (tailscale serve sets Tailscale-User-Login itself and drops any copy the client sends) plus a passkey session cookie bound
+        # to that login. Only direct local requests use the token; one carrying a proxy's headers on the local port is refused.
         if self.via_ts(): return bool(self.session())
-        return secrets.compare_digest((self.headers.get("X-Deck-Token") or tok).encode("utf8", "replace"), TOK.encode())
+        return self.local() and secrets.compare_digest((self.headers.get("X-Deck-Token") or tok).encode("utf8", "replace"), TOK.encode())
     def same_origin(self):
         """H12: a POST that changes something comes from the deck's own page: the browser says Sec-Fetch-Site same-origin, or, where it
         doesn't send that, its Origin is the deck's (as the terminal's WebSocket). Siri and OwnTracks don't ask this (their own keys)."""
         sf = self.headers.get("Sec-Fetch-Site")
         return sf == "same-origin" if sf else self.headers.get("Origin") in own_origins(self)
     def via_ts(self):
-        return getattr(self.server, "ts", False) or any(k.lower() == "x-forwarded-for" or k.lower().startswith("tailscale-") for k in self.headers)
+        """The Tailscale route: the router's socket (or TS_PORT). Only there are Tailscale's headers believed: on the local port any account
+        on the Mac could send them, and burn the owner's sign-in limits with them. TS_PORT is TCP too, so a shared Mac uses the socket."""
+        return getattr(self.server, "ts", False)
+    def local(self):
+        """A direct request on the local port: a local Host and no proxy's headers (those mean a proxy is pointed at the wrong port)."""
+        return not any(k.lower() == "x-forwarded-for" or k.lower().startswith("tailscale-") for k in self.headers) and (self.headers.get("Host") or "").split(":")[0] in HOSTS
     def login(self):
         l = self.headers.get("Tailscale-User-Login", "").lower()
-        return l if l in TS_USERS and (self.headers.get("Host") or "").split(":")[0] in HOSTS else None
+        return l if self.via_ts() and l in TS_USERS and (self.headers.get("Host") or "").split(":")[0] in HOSTS else None
     def session(self):
         """(login, sid) when the cookie is validly signed, bound to this request's Tailscale login and not revoked or expired."""
         login = self.login()
@@ -2795,8 +2798,9 @@ class H(BaseHTTPRequestHandler):
         h = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""  # tailscale serve rewrites Host when it proxies to a Unix socket
         if self.via_ts() and h != urllib.parse.urlsplit(ORIGIN).netloc and h.split(":")[0] in HOSTS - {"127.0.0.1", "localhost"}:  # http://<mac>/deck, :8080: passkeys need the https name
             self.send_response(301); self.send_header("Location", ORIGIN + "/deck" + self.path); self.send_header("Content-Length", "0"); self.end_headers(); return
-        if path == "/":
-            return self.send(200, (HERE / "index.html").read_bytes(), "text/html; charset=utf-8", CSP)
+        if path == "/":  # its two inline scripts run by a nonce; a script anything else put in the page has none
+            n = secrets.token_urlsafe(18)
+            return self.send(200, (HERE / "index.html").read_bytes().replace(b"<script>", f'<script nonce="{n}">'.encode()), "text/html; charset=utf-8", CSP.replace("{n}", n))
         if path in ("/vendor/marked.min.js", "/vendor/purify.min.js", "/vendor/xterm.js", "/vendor/addon-fit.js", "/vendor/xterm.css"):
             return self.send(200, (HERE / path[1:]).read_bytes(), "text/css; charset=utf-8" if path.endswith(".css") else "text/javascript; charset=utf-8")
         if path in PWA:
@@ -2851,7 +2855,7 @@ class H(BaseHTTPRequestHandler):
             if f and m.group(2): f = f.parent / f.stem / "subagents" / f"agent-{m.group(2)}.jsonl"
             try: ct, data = image(f, int(m.group(3)), int(m.group(4)), int(m.group(5)))
             except Exception: return self.send(404, {"error": "img"})
-            return self.send(200, data, ct)
+            return self.send(200, data, ct or "application/octet-stream", hdrs=() if ct else (("Content-Disposition", "attachment"),))
         m = re.fullmatch(r"/api/session/([0-9a-f-]{36})", path)
         if m:
             f = chat_file(m.group(1), hq)
@@ -2898,9 +2902,10 @@ class H(BaseHTTPRequestHandler):
         self.send(404, {"error": "nf"})
     def file(self, m):
         """A file Claude made, by the signed link out_files gave the page: the link stands in for the passkey cookie, as a new tab or a
-        download may not carry it, but the Tailscale login is still needed. Shown in the browser when it can't run script, else downloaded."""
+        download may not carry it, but the Tailscale login is still needed; on the local port, the token (the page adds it), as any account
+        on the Mac can reach that. Shown in the browser when it can't run script, else downloaded."""
         exp, pb, mac = m.groups()
-        ok = self.login() if self.via_ts() else (self.headers.get("Host") or "").split(":")[0] in HOSTS
+        ok = self.login() if self.via_ts() else self.authed((urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("tok") or [""])[0])
         try: p = ub64(pb).decode()
         except Exception: p = ""
         ext, fs = os.path.splitext(p)[1][1:].lower(), bool(p) and Path(p).resolve().is_relative_to((UPL / "from-ssh").resolve())  # Get file's: any type, but only shown if in OUT_SHOW
@@ -2974,11 +2979,11 @@ class H(BaseHTTPRequestHandler):
         needs just one address; or X-Siri-Key), as a Shortcut can't use a passkey. Or the usual sign-in. Answers in plain text, so
         the Shortcut reads out errors too."""
         say = lambda code, t: self.send(code, t.encode(), "text/plain; charset=utf-8")
-        bad, now = ("siri-bad",), time.time()
+        bad, now = ("siri-bad",) + (() if self.via_ts() else ("local",)), time.time()  # as aiva_location: the local port has its own count
         if sum(now - t < 600 for t in HITS.get(bad, ())) >= 10: return say(429, "Too many wrong Siri keys. Try again in ten minutes.")
         given = self.path.split("?")[0][len("/api/siri/"):] or self.headers.get("X-Siri-Key", "")
         key = secrets.compare_digest(given.encode("utf8", "replace"), SEC["siri_key"].encode())
-        if not (self.authed() or key and (self.login() if self.via_ts() else (self.headers.get("Host") or "").split(":")[0] in HOSTS)):
+        if not (self.authed() or key and (self.login() if self.via_ts() else self.local())):
             limited(bad, 0, 600); return say(401, "Session Deck didn't accept the Siri key. Copy it again from Settings.")
         raw = read_body(self, 20000)  # chunked too, in case Shortcuts streams the body
         if isinstance(raw, int): return say(raw, "That was too long for Siri." if raw == 413 else "Session Deck couldn't read that request.")
@@ -3238,6 +3243,9 @@ if __name__ == "__main__" and "--setup-code" in sys.argv:  # prints a one-time F
 if __name__ == "__main__":
     import threading
     import socketserver
+    for f in (STORE, PUSH_FILE, JOB_INFO, RUNS_FILE):  # older versions left these 0644
+        try: os.chmod(f, 0o600)
+        except OSError: pass
     srvs = [ThreadingHTTPServer(("127.0.0.1", p), H) for p in (PORT, TS_PORT) if p]  # 0 turns a port off
     if TS_PORT: srvs[-1].ts = True
     if SOCK:

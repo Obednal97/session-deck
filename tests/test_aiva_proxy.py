@@ -1,13 +1,23 @@
 """The /api/aiva/* proxy: a fake Aiva on a temp Unix socket records what the deck forwards."""
-import base64, hashlib, hmac, json, os, re, socket, socketserver, sys, tempfile, threading, time, unittest
+import base64, hashlib, hmac, json, os, re, socket, socketserver, subprocess, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com")
+os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
+                  DECK_TMUX_SOCKET="deckaivatest", DECK_SHOW_TEST="1", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude",
+                  DECK_AIVA_SOCKET=f"{TMP}/no-aiva.sock", DECK_AIVA_KEY=f"{TMP}/no-deck.key", DECK_AIVA_LOCATION_SECRET_FILE=f"{TMP}/no-location.secret",
+                  DECK_FOLDERS=TMP, DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json")
+for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
+# Never the real tmux servers or the real Aiva, even if another module imported server first: a chat a test starts (a Siri key that
+# passed, /api/new) is `cat` in a throwaway tmux server under TMP, started from here, never through launchd.
+server.TMUX_SOCKS, server.TMUXDIR, server.launchd_run = ["deckaivatest"], Path(TMP) / f"tmux-{os.getuid()}", lambda *a, **k: None
+server.AIVA_SOCK, server.AIVA_KEY, server.AIVA_LOC_SECRET = os.environ["DECK_AIVA_SOCKET"], Path(os.environ["DECK_AIVA_KEY"]), Path(os.environ["DECK_AIVA_LOCATION_SECRET_FILE"])
+server.UPL, server.PUSH_FILE, server.RMIR, server.FOLDERS = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote"), Path(TMP)
+def tearDownModule(): subprocess.run(["tmux", "-L", "deckaivatest", "kill-server"], capture_output=True)
 
 KEY = "ab" * 32
 GOT = []
@@ -215,7 +225,7 @@ class SameOrigin(unittest.TestCase):  # H12: through the real handler, a POST th
     def test_siri_and_owntracks_exempt(self):  # no Origin and no JSON: their own keys decide (a wrong one is 401, not 403). Never the token
         self.assertEqual(self.req("/api/siri/" + "x" * 24, b"hello", "text/plain", token=False), 401)  # here: a right one would start a real Siri chat
         self.assertEqual(self.req("/api/aiva/location", ctype=None, token=False), 401)
-        server.HITS.pop(("siri-bad",), None); server.HITS.pop(("loc-bad",), None)
+        [server.HITS.pop((k, *x), None) for k in ("siri-bad", "loc-bad") for x in ((), ("local",))]
         self.assertEqual(GOT, [])
 
     def test_page_challenge_matches_aiva(self):  # avSign in node: the Tier 3 challenge is sha256 of Aiva's documented string, Face ID required
@@ -250,7 +260,7 @@ class Location(unittest.TestCase):
         cls.http = ThreadingHTTPServer(("127.0.0.1", 0), server.H); threading.Thread(target=cls.http.serve_forever, daemon=True).start()
     @classmethod
     def tearDownClass(cls): cls.http.shutdown(); cls.http.server_close(); cls.srv.shutdown(); cls.srv.server_close()
-    def setUp(self): GOT.clear(); server.AIVA_SOCK = self.sock; server.AIVA_LOC_SECRET = self.sec; server.HITS.pop(("loc-bad",), None)
+    def setUp(self): GOT.clear(); server.AIVA_SOCK = self.sock; server.AIVA_LOC_SECRET = self.sec; [server.HITS.pop(k, None) for k in (("loc-bad",), ("loc-bad", "local"))]
 
     def req(self, body=b'{"_type":"location","lat":51.5,"lon":-0.1}', auth=None, token=False, length=None, extra=(), chunked=False):
         h = [f"POST /api/aiva/location HTTP/1.1", "Host: 127.0.0.1", "Content-Type: application/json", f"Content-Length: {len(body) if length is None else length}"]
@@ -290,15 +300,18 @@ class Location(unittest.TestCase):
 
     def test_login_check(self):
         ts = lambda l: ("Tailscale-User-Login: " + l,)
-        self.assertEqual(self.req(auth=self.basic(self.SECRET), extra=ts("stranger@example.com"))[0], 401); self.assertEqual(GOT, [])
-        self.assertEqual(self.req(auth=self.basic(self.SECRET), extra=ts("me@example.com"))[0], 200); self.assertEqual(GOT[-1]["path"], "/location")
+        for l in ("stranger@example.com", "me@example.com"):  # on the local port, Tailscale's headers mean someone is faking them
+            self.assertEqual(self.req(auth=self.basic(self.SECRET), extra=ts(l))[0], 401)
+        self.assertEqual(GOT, []); self.http.ts = True  # the Tailscale route (the router's socket): the login counts
+        try:
+            self.assertEqual(self.req(auth=self.basic(self.SECRET), extra=ts("stranger@example.com") + ("Host: localhost",))[0], 401); self.assertEqual(GOT, [])
+            self.assertEqual(self.req(auth=self.basic(self.SECRET), extra=ts("me@example.com") + ("Host: localhost",))[0], 200); self.assertEqual(GOT[-1]["path"], "/location")
+        finally: self.http.ts = False
         self.assertEqual(self.req(auth=self.basic(self.SECRET), extra=("Host: evil.example",))[0], 401)
 
     def test_wrong_secret_throttle(self):
-        server.HITS.pop(("loc-bad",), None)
         for _ in range(20): self.assertEqual(self.req(auth=self.basic("nope"))[0], 401)
         self.assertEqual(self.req(auth=self.basic(self.SECRET))[0], 429); self.assertEqual(GOT, [])
-        server.HITS.pop(("loc-bad",), None)
 
     def test_chunked_body(self):
         body = b'{"lat":51.5,"lon":-0.1}'

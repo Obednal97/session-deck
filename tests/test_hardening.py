@@ -1,0 +1,104 @@
+"""Web hardening (M13 and the deck's Low items): image types, nosniff and sandbox CSP, the page's script nonce, chat HTML without style,
+Tailscale's headers believed only on the Tailscale route, file links needing the token on the local port, and private state files."""
+import base64, json, os, re, socket, stat, sys, threading, time, unittest
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import test_aiva_proxy as tp  # its settings keep these tests off the real tmux servers, Aiva and the owner's files
+from test_aiva_proxy import server
+
+ROOT, ME = Path(__file__).resolve().parent.parent, "me@example.com"
+
+def serve(ts=False):
+    s = ThreadingHTTPServer(("127.0.0.1", 0), server.H); s.ts = ts; threading.Thread(target=s.serve_forever, daemon=True).start(); return s
+
+class Hardening(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls): cls.loc, cls.ts = serve(), serve(True)
+    @classmethod
+    def tearDownClass(cls):
+        for s in (cls.loc, cls.ts): s.shutdown(); s.server_close()
+    def setUp(self): server.HITS.clear()
+
+    def req(self, path, srv=None, method="GET", body=b"", hdrs=(), host="127.0.0.1"):
+        h = [f"{method} {path} HTTP/1.1", f"Host: {host}", f"Content-Length: {len(body)}", *hdrs]
+        with socket.create_connection((srv or self.loc).server_address, timeout=5) as c:
+            c.sendall(("\r\n".join(h) + "\r\n\r\n").encode() + body); buf = b""
+            while d := c.recv(65536): buf += d
+        head, _, out = buf.partition(b"\r\n\r\n"); lines = head.decode("latin-1").split("\r\n")
+        return int(lines[0].split()[1]), {k.lower(): v.strip() for k, _, v in (l.partition(":") for l in lines[1:])}, out
+    def tok(self): return ("X-Deck-Token: " + server.TOK,)
+
+    def test_img_types(self):  # only png/jpeg/gif/webp show; svg or html a transcript claims downloads, never runs on the deck's origin
+        sid, d = "0" * 8 + "-0000-0000-0000-" + "0" * 12, server.PROJ / "-x"; d.mkdir(parents=True, exist_ok=True); f = d / f"{sid}.jsonl"
+        blk = lambda mt, data: {"type": "image", "source": {"type": "base64", "media_type": mt, "data": base64.b64encode(data).decode()}}
+        kinds = [("image/png", b"\x89PNG"), ("IMAGE/JPEG", b"\xff\xd8"), ("image/svg+xml", b"<svg onload=alert(1)>"), ("text/html", b"<script>alert(1)</script>"),
+                 ("image/png\r\nX-Evil: 1", b"x"), (None, b"\x89PNG")]
+        f.write_text("".join(json.dumps({"type": "user", "message": {"content": [blk(mt, b)]}}) + "\n" for mt, b in kinds)); self.addCleanup(f.unlink)
+        for n, want in enumerate(("image/png", "image/jpeg", None, None, None, "image/png")):
+            code, h, out = self.req(f"/api/img/{sid}/{n}/0/-1", hdrs=self.tok())
+            self.assertEqual((code, out, h["x-content-type-options"]), (200, kinds[n][1], "nosniff"), n)
+            self.assertEqual(h["content-type"], want or "application/octet-stream", n); self.assertNotIn("x-evil", h)
+            self.assertEqual(h.get("content-disposition"), None if want else "attachment", n)
+            self.assertEqual(h["content-security-policy"], "default-src 'none'; sandbox", n)
+
+    def test_headers_everywhere(self):  # JSON and errors get nosniff and the sandbox; the page its own CSP; scripts no CSP (sw.js would take it on)
+        for p, ct, csp in (("/api/prefs", "application/json", "default-src 'none'; sandbox"), ("/nope", "application/json", "default-src 'none'; sandbox"),
+                           ("/sw.js", "text/javascript; charset=utf-8", None), ("/vendor/purify.min.js", "text/javascript; charset=utf-8", None)):
+            code, h, _ = self.req(p, hdrs=self.tok())
+            self.assertEqual((h["content-type"], h["x-content-type-options"], h.get("content-security-policy")), (ct, "nosniff", csp), p)
+
+    def test_page_script_nonce(self):  # no 'unsafe-inline' for script: each load's nonce is on both inline scripts and nowhere else
+        seen = set()
+        for _ in range(2):
+            code, h, out = self.req("/")
+            csp = h["content-security-policy"]; sc = re.search(r"script-src ([^;]*)", csp)[1]
+            self.assertNotIn("unsafe-inline", sc); n = re.fullmatch(r"'self' 'nonce-([\w-]{24})'", sc)[1]; seen.add(n)
+            tags = re.findall(rb"<script[^>]*>", out)
+            self.assertEqual([t for t in tags if b"src=" not in t], [f'<script nonce="{n}">'.encode()] * 2)
+            self.assertNotIn(b"<script>", out); self.assertNotIn("{n}", csp)
+        self.assertEqual(len(seen), 2)
+        self.assertIsNone(re.search(r"""<[^>]*\son[a-z]+\s*=|javascript:""", (ROOT / "index.html").read_text()))  # no inline handlers, which a nonce can't cover
+
+    def test_chat_html_no_style(self):  # DOMPurify 3.5.1 from npm, set to drop <style> and style= from every sanitised message
+        self.assertIn(b"@license DOMPurify 3.5.1 ", (ROOT / "vendor/purify.min.js").read_bytes()[:120])
+        self.assertIn("DOMPurify.setConfig({FORBID_TAGS:['style'],FORBID_ATTR:['style']})", (ROOT / "index.html").read_text())
+
+    def test_forged_tailscale_headers_on_local_port(self):  # another account on the Mac can't use the login, or burn its sign-in limits
+        fake = (f"Tailscale-User-Login: {ME}", "Sec-Fetch-Site: same-origin", f"Origin: {server.ORIGIN}", "Content-Type: application/json")
+        self.assertEqual(json.loads(self.req("/api/auth/state", hdrs=fake)[2]), {"ts": False})
+        for _ in range(45): self.assertEqual(self.req("/api/auth/login/begin", method="POST", body=b"{}", hdrs=fake)[0], 404)
+        self.assertEqual(self.req("/api/prefs", hdrs=fake + self.tok())[0], 401)  # a proxy's headers on the token port: refused, as before
+        self.assertNotIn(ME, server.HITS)
+        code, _, out = self.req("/api/auth/login/begin", self.ts, "POST", b"{}", fake, host="localhost")
+        self.assertEqual((code, json.loads(out)["error"]), (404, "No passkeys yet. Set one up first."))  # not 429
+        self.assertEqual(json.loads(self.req("/api/auth/state", self.ts, hdrs=fake, host="localhost")[2])["login"], ME)
+
+    def test_wrong_keys_on_local_port_dont_lock_out_the_phone(self):
+        for _ in range(10): self.assertEqual(self.req("/api/siri/" + "x" * 24, method="POST", body=b"hi")[0], 401)
+        self.assertEqual(self.req("/api/siri/" + "x" * 24, method="POST", body=b"hi")[0], 429)
+        self.assertEqual(self.req("/api/siri/" + "x" * 24, self.ts, "POST", b"hi", (f"Tailscale-User-Login: {ME}",), "localhost")[0], 401)
+        sec = Path(tp.TMP, "loc.secret"); sec.write_text("right-" + "x" * 20); old, server.AIVA_LOC_SECRET = server.AIVA_LOC_SECRET, sec
+        self.addCleanup(setattr, server, "AIVA_LOC_SECRET", old)
+        auth = ("Authorization: Basic " + base64.b64encode(b"u:nope").decode(),)
+        for _ in range(20): self.assertEqual(self.req("/api/aiva/location", method="POST", body=b"{}", hdrs=auth)[0], 401)
+        self.assertEqual(self.req("/api/aiva/location", method="POST", body=b"{}", hdrs=auth)[0], 429)
+        self.assertEqual(self.req("/api/aiva/location", self.ts, "POST", b"{}", auth + (f"Tailscale-User-Login: {ME}",), "localhost")[0], 401)
+
+    def test_file_link_needs_token_locally(self):
+        p = server.UPL / "made.pdf"; p.parent.mkdir(parents=True, exist_ok=True); p.write_bytes(b"%PDF-1"); self.addCleanup(p.unlink)
+        url = "/" + server.out_files([str(p)])[0]["url"]
+        self.assertEqual(self.req(url)[0], 404)  # any account on the Mac reaches this port
+        self.assertEqual(self.req(url, hdrs=(f"Tailscale-User-Login: {ME}",))[0], 404)
+        self.assertEqual(self.req(url + "&tok=wrong")[0], 404)
+        code, h, out = self.req(url + "&tok=" + server.TOK); self.assertEqual((code, out, h["x-content-type-options"]), (200, b"%PDF-1", "nosniff"))
+        self.assertEqual(self.req(url, self.ts, hdrs=(f"Tailscale-User-Login: {ME}",), host="localhost")[0], 200)  # the phone: its login, as before
+        self.assertEqual(self.req(url, self.ts, hdrs=("Tailscale-User-Login: stranger@example.com",), host="localhost")[0], 404)
+        self.assertIn("fUrl=f=>f.url+(TS?'':'&tok='+encodeURIComponent(TOK))", (ROOT / "index.html").read_text())
+
+    def test_state_files_private(self):
+        server.save_subs([]); server.save(); server.put(Path(tp.TMP, "runs.json"), "{}")
+        for f in (server.PUSH_FILE, server.STORE, Path(tp.TMP, "runs.json")): self.assertEqual(stat.S_IMODE(os.stat(f).st_mode), 0o600, f)
+
+if __name__ == "__main__": unittest.main()
