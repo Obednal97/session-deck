@@ -281,7 +281,9 @@ def parse_menu(plain):
         # the "?" line is the one above the list, or a little higher: Switch model? has two lines of explanation in between
         if m1 and any(l.rstrip().endswith("?") or l.strip() == "Select login method:" for l in [l for l in L[:m1] if l.strip()][-4:]): F = end + 1; L = L + [""]
     if F >= 0:
-        M = max((i for i in range(F) if re.match(r"^\s*\u276f\s+\S", L[i])), default=-1)
+        top = max((i for i in range(F) if L[i].strip() and set(L[i].strip()) <= {"\u2594"}), default=-1)  # the dialog's top rule: the chat above it (its own ❯ prompt) isn't the question
+        M = max((i for i in range(top + 1, F) if re.match(r"^\s*\u276f\s+\S", L[i])), default=-1)
+        if M < 0 and "\u2190/\u2192 to adjust" in L[F]: return slider(L, top, F)
         if M >= 0:
             col = L[M].index("\u276f"); tc = col + 1 + len(L[M][col + 1:]) - len(L[M][col + 1:].lstrip())
             is_opt = lambda l: len(l) > tc and l[tc] != " " and l[:tc].strip() in ("", "\u276f")
@@ -309,6 +311,17 @@ def parse_menu(plain):
             amend = "Tab to amend" in L[F]
             if len(opts) >= 2: return {"question": q, "options": opts, "selected": sel, "mode": "arrows", "amend": amend,
                                        "detail": amend and perm_detail(L, j)}
+
+def slider(L, top, F):
+    """/effort's picker: a track with a \u25b2 at the current level over a row of level names, moved with Left and Right."""
+    k = next((i for i in range(F - 1, top, -1) if "\u25b2" in L[i]), None)
+    if k is None or k + 1 >= F: return None
+    t = re.search(r"[\u2500\u25b2]+", L[k]); at = L[k].index("\u25b2")
+    ws = [(w.group(), (w.start() + w.end() - 1) / 2) for w in re.finditer(r"\S+", L[k + 1]) if t.start() - 2 <= w.start() and w.end() <= t.end() + 2]
+    if len(ws) < 2: return None
+    q = next((l.strip() for l in L[top + 1:k] if l.strip()), "")
+    return {"question": q, "options": [{"label": w, "desc": ""} for w, _ in ws], "selected": min(range(len(ws)), key=lambda i: abs(ws[i][1] - at)),
+            "mode": "slider", "amend": False, "detail": False}
 
 LOGIN_HOST = re.compile(r"https://(?:[\w-]+\.)*(?:claude\.com|claude\.ai|anthropic\.com)(?:[/?#]|$)")
 def login_screen(plain):
@@ -3163,7 +3176,8 @@ class H(BaseHTTPRequestHandler):
                 tm(pane, "send-keys", "-t", "{P}", m["options"][idx]["key"]); _live[0] = _rch[0] = 0; return self.send(200, {"ok": True})
             if idx is not None:
                 d = int(idx) - m["selected"]
-                for _ in range(abs(d)): tm(pane, "send-keys", "-t", "{P}", "Down" if d > 0 else "Up"); time.sleep(0.05)
+                fw, bk = ("Right", "Left") if m["mode"] == "slider" else ("Down", "Up")
+                for _ in range(abs(d)): tm(pane, "send-keys", "-t", "{P}", fw if d > 0 else bk); time.sleep(0.05)
             if amend is not None:
                 time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Tab"); time.sleep(0.3)
                 a = pane_screen(pane)["menu"]

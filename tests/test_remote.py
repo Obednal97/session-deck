@@ -1004,5 +1004,19 @@ class ModelPicker(unittest.TestCase):
         self.assertEqual([o["label"].split()[0] for o in m["options"]], ["Default", "Opus", "Fable", "Sonnet", "Haiku", "More"])
         self.assertEqual(m["selected"], 1)
 
+    # Claude Code 2.1.339's /effort, under a chat: its key hint ends "Esc to cancel" but it has no \u276f list, so the chat's own prompt isn't one
+    EFFORT = ("\u276f Do a security audit of my Mac mini which I use as my\n  AI development server.\n\n  You have bypass permissions.\n\n"
+              "\u23fa I'll start with read-only recon.\n" + "\n" * 12 + "\u273d Flamb\u00e9ing\u2026 (1m 59s)\n" + "\u2594" * 60 + "\n  Effort\n\n"
+              "                             Faster                             Smarter\n"
+              "                             \u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u25b2" + "\u2500" * 31 + "      Ultracode  off\n"
+              "                             low     medium     high     xhigh      max      Tab to toggle\n\n\n"
+              "  \u2190/\u2192 to adjust \u00b7 s to use this session only \u00b7 Enter to save \u00b7 Esc to cancel\n")
+
+    def test_effort_slider(self):
+        m = server.parse_menu(self.EFFORT)
+        self.assertEqual((m["question"], [o["label"] for o in m["options"]], m["selected"], m["mode"]),
+                         ("Effort", ["low", "medium", "high", "xhigh", "max"], 1, "slider"))
+        self.assertIsNone(server.parse_menu(self.EFFORT.replace("\u25b2", "\u2500")))  # no marker: nothing to pick, and still not the chat's prompt
+
 
 if __name__ == "__main__": unittest.main()
