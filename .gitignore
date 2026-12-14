@@ -5,3 +5,4 @@ __pycache__/
 # holds people's Tailscale logins: kept local, see multiuser.conf.example
 multiuser.conf
 .claude/
+.playwright-mcp/

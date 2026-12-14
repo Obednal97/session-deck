@@ -1,0 +1,334 @@
+// Optional Playwright tests. All traffic is fulfilled here, including the split view's iframes.
+// Run with @playwright/test and Chromium installed, using: playwright test tests/interface.spec.cjs
+const { test, expect } = require('@playwright/test');
+const path = require('node:path');
+const root = path.resolve(__dirname, '..');
+
+test.use({ serviceWorkers: 'block', reducedMotion: 'reduce' });
+
+async function openDeck(page, {allWaiting = false} = {}) {
+  const cwd = '/Users/demo/projects/notes';
+  const menu = { question: 'Which file should I update?', options: [{ label: 'README.md' }, { label: 'index.html' }] };
+  const live = [
+    { pane: 'ssh.1', session: 'a', title: 'Write release notes', cwd, attn: 'needs', menu },
+    { pane: 'ssh.2', session: 'b', title: 'Review the parser', cwd, working: true },
+    { pane: 'ssh.3', session: 'c', title: 'Review the tests', cwd },
+  ];
+  if (allWaiting) live.forEach((chat, i) => Object.assign(chat, {
+    working:false, attn:'needs', menu, mtime:100 - i,
+  }));
+  const items = ['First request', 'Another request'].map(text => ({kind: 'text', role: 'user', text}));
+  const responses = {
+    'auth/state': {ts: false},
+    config: {home: '/Users/demo', root: cwd, engines: [{id:'claude', label:'Claude', sub:'Claude Code'}]},
+    sessions: {live, history:[{session:'old', cwd:'/Users/demo/projects/hidden', title:'Archived project'}]},
+    prefs: {pins:[], archived:[], archivedProjects:['hidden']},
+    folders: {folders:[cwd]},
+    git: {git:false},
+    scheduled: {jobs:[], loops:[]},
+    artifacts: {artifacts:[]},
+  };
+  const posts = [];
+  await page.addInitScript(() => localStorage.setItem('deck', 'fixture'));
+  await page.route('**/*', async route => {
+    const req = route.request();
+    const {origin, pathname} = new URL(req.url());
+    if (origin !== 'https://deck.invalid') return route.abort();
+    if (pathname === '/deck/') return route.fulfill({path:path.join(root, 'index.html')});
+    if (/^\/deck\/vendor\/(marked|purify)\.min\.js$/.test(pathname))
+      return route.fulfill({path:path.join(root,'vendor',path.basename(pathname))});
+    const api = pathname.slice('/deck/api/'.length);
+    if (req.method() !== 'GET') posts.push(api);
+    let json = responses[api];
+    if (api.startsWith('status/')) json = live.find(s => api === 'status/' + s.pane);
+    if (api.startsWith('session/')) json = {items};
+    if (api === 'search') json = {results:[]};
+    if (api.startsWith('info/')) json = {agents:[]};
+    return json ? route.fulfill({json}) : route.fulfill({status:404, json:{}});
+  });
+  await page.goto('https://deck.invalid/deck/');
+  return posts;
+}
+
+// Keep the first request in flight while the user types or switches chats.
+async function holdSend(page, status = 200) {
+  const requests = [];
+  let release;
+  const ready = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/send', async route => {
+    requests.push(route.request().postDataJSON());
+    await ready;
+    await route.fulfill({status, json:{ok:status === 200}});
+  });
+  return {requests, release};
+}
+
+test('a failed send preserves both messages separately across reload', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await openDeck(page);
+  const held = await holdSend(page, 503);
+  await page.locator('[data-live="ssh.3"]').click();
+  const box = page.locator('#ta');
+  await box.fill('First message <one>');
+  await page.locator('#send').click();
+  await box.fill('Second draft');
+  held.release();
+  await expect(page.locator('#savedDrafts')).toBeVisible();
+  const notice = await page.locator('#toast').boundingBox();
+  const review = await page.locator('#savedDrafts').boundingBox();
+  expect(notice.y + notice.height <= review.y).toEqual(true);
+  expect(held.requests.length).toEqual(2);
+  expect(held.requests[0].id).toEqual(held.requests[1].id);
+  await expect(box).toHaveValue('Second draft');
+  await page.reload();
+  await expect(box).toHaveValue('Second draft');
+  await page.locator('#savedDrafts').click();
+  await expect(page.locator('#sbody')).toContainText('First message <one>');
+  await page.getByRole('button', {name:'Swap drafts'}).click();
+  await expect(box).toHaveValue('First message <one>');
+  await box.fill('');
+  await page.locator('#savedDrafts').click();
+  await page.getByRole('button', {name:'Restore draft'}).click();
+  await expect(box).toHaveValue('Second draft');
+  await expect(page.locator('#savedDrafts')).toBeHidden();
+  expect(held.requests.length).toEqual(2);
+});
+
+test('a rejected send after switching restores the original chat without retrying', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await openDeck(page);
+  const held = await holdSend(page, 409);
+  await page.locator('[data-live="ssh.3"]').click();
+  const box = page.locator('#ta');
+  await box.fill('Message for chat three');
+  await page.locator('#send').click();
+  await page.locator('#mb').click();
+  await page.locator('[data-pane="ssh.2"]').click();
+  await box.fill('Separate draft');
+  held.release();
+  await expect(page.locator('#toast')).toContainText('Review the tests');
+  await expect(box).toHaveValue('Separate draft');
+  await expect(page.locator('#savedDrafts')).toBeHidden();
+  await page.locator('#mb').click();
+  await page.locator('[data-pane="ssh.3"]').click();
+  await expect(box).toHaveValue('Message for chat three');
+  await expect(page.locator('#savedDrafts')).toBeHidden();
+  expect(held.requests.length).toEqual(1);
+});
+
+test('a failed send with an empty composer restores the message without duplicating it', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await openDeck(page);
+  const held = await holdSend(page, 503);
+  await page.locator('[data-live="ssh.3"]').click();
+  const box = page.locator('#ta');
+  await box.fill('Keep me');
+  await page.locator('#send').click();
+  await expect(box).toHaveValue('');
+  held.release();
+  await expect(box).toHaveValue('Keep me');
+  await expect(page.locator('#savedDrafts')).toBeHidden();
+  await page.reload();
+  await expect(box).toHaveValue('Keep me');
+  expect(held.requests.length).toEqual(2);
+});
+
+test('a slow send locks only its own chat, including after switching back', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await openDeck(page);
+  const held = await holdSend(page);
+  const answers = [];
+  await page.route('**/api/choose', route => {
+    answers.push(route.request().postDataJSON().text);
+    return route.fulfill({json:{ok:true}});
+  });
+  await page.locator('[data-live="ssh.3"]').click();
+  const box = page.locator('#ta'), send = page.locator('#send');
+  await box.fill('Background message');
+  await send.click();
+  await page.locator('#nextWait').click();
+  await expect(page.locator('#menu')).toBeVisible();
+  await box.fill('Choose the README');
+  await expect(send).toBeEnabled();
+  await send.click();
+  await expect(box).toHaveValue('');
+  expect(answers).toEqual(['Choose the README']);
+  await page.locator('#mb').click();
+  await page.locator('[data-pane="ssh.3"]').click();
+  await box.fill('Next message');
+  await expect(send).toBeDisabled();
+  // Enter inserts a line on phones. On desktop it must respect the pending send.
+  const mobile = await page.evaluate(() => /Mobi/.test(navigator.userAgent));
+  await box.press('Enter');
+  held.release();
+  await expect(send).toBeEnabled();
+  await expect(box).toHaveValue(mobile ? 'Next message\n' : 'Next message');
+  expect(held.requests.length).toEqual(1);
+});
+
+test('waiting shortcut visits every unanswered question before wrapping', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  const posts = await openDeck(page, {allWaiting:true});
+  await page.locator('[data-live="ssh.1"]').click();
+  for (const title of ['Review the parser', 'Review the tests', 'Write release notes']) {
+    await expect(page.locator('#nextWait')).toContainText('2 waiting');
+    await page.locator('#nextWait').click();
+    await expect(page.locator('#title')).toContainText(title);
+  }
+  expect(posts).toEqual([]);
+});
+
+test('phone remembers an explicit return to Sessions and a later chat selection', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  await openDeck(page);
+  await page.locator('[data-live="ssh.2"]').click();
+  await page.locator('#mb').click();
+  await page.locator('[data-nav=sessions]').click();
+  await expect(page.locator('.entry')).toHaveCount(3);
+  await page.reload();
+  await expect(page.locator('.entry')).toHaveCount(3);
+  await page.locator('[data-live="ssh.3"]').click();
+  await page.reload();
+  await expect(page.locator('#title')).toContainText('Review the tests');
+});
+
+test('desktop reload keeps Sessions in the chosen column beside the other chat', async ({page}) => {
+  await page.setViewportSize({width:1600,height:900});
+  await openDeck(page);
+  const cols = page.frameLocator('#cols iframe');
+  await cols.first().locator('[data-live="ssh.2"]').click();
+  await cols.first().locator('#csp').click();
+  await cols.nth(1).locator('[data-live="ssh.1"]').click();
+  await expect(cols.nth(1).locator('#menu')).toBeVisible();
+  await page.locator('[data-nav=sessions]').click();
+  await expect(cols.nth(1).locator('.entry')).toHaveCount(3);
+  await page.reload();
+  await expect(page.locator('#cols iframe')).toHaveCount(2);
+  await expect(cols.first().locator('#title')).toContainText('Review the parser');
+  await expect(cols.nth(1).locator('.entry')).toHaveCount(3);
+  await expect(page.locator('.colw').nth(1)).toHaveClass(/\bon\b/);
+});
+
+test('desktop keeps the original attachment when a resize unloads its column mid-upload', async ({page}) => {
+  await page.setViewportSize({width:1600,height:900});
+  await openDeck(page);
+  let release;
+  const ready = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/upload?*', async route => {
+    await ready;
+    await route.fulfill({json:{path:'/tmp/resize.txt',size:4}});
+  });
+  const cols = page.frameLocator('#cols iframe');
+  const left = cols.first(), right = cols.nth(1);
+  await left.locator('[data-live="ssh.2"]').click();
+  await left.locator('#ta').fill('Parser draft');
+  await left.locator('#fi').setInputFiles({
+    name:'resize.txt', mimeType:'text/plain', buffer:Buffer.from('test'),
+  });
+  await expect(left.locator('#att')).toContainText('resize.txt');
+  await left.locator('#csp').click();
+  await right.locator('[data-live="ssh.3"]').click();
+  await right.locator('#ta').fill('Tests draft');
+  await page.setViewportSize({width:1200,height:800});
+  await expect(page.locator('#cols iframe')).toHaveCount(1);
+  await expect(left.locator('#ta')).toHaveValue('Tests draft');
+  await expect(left.locator('#att')).toBeHidden();
+  release();
+  await page.setViewportSize({width:1600,height:900});
+  await expect(right.locator('#ta')).toHaveValue('Parser draft');
+  await expect(right.locator('#att')).toContainText('resize.txt');
+  await expect(right.locator('#att')).not.toContainText('%');
+  await expect(right.locator('#send')).toBeEnabled();
+  await expect(left.locator('#att')).toBeHidden();
+  await right.locator('#att button').click();
+  await expect(right.locator('#att')).toBeHidden();
+});
+
+test('phone switches between a working session and a pending question without sending', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  const posts = await openDeck(page);
+  await expect(page.locator('.entry').first()).toContainText('Which file');
+  await page.locator('[data-view=work]').click();
+  await expect(page.locator('.entry')).toHaveCount(1);
+  await page.locator('.entry').click();
+  await page.locator('#ta').fill('Draft for the parser');
+  await page.locator('#nextWait').click();
+  await expect(page.locator('#menu')).toContainText('README.md');
+  await expect(page.locator('#ta')).toHaveValue('');
+  await page.locator('#mb').click();
+  await page.locator('[data-pane="ssh.2"]').click();
+  await expect(page.locator('#ta')).toHaveValue('Draft for the parser');
+  await page.locator('#turns').click();
+  await page.locator('#turnFilter').fill('First');
+  await expect(page.locator('#turnList button')).toHaveCount(1);
+  await page.locator('#turnFilter').press('Enter');
+  await expect(page.locator('#sheet')).toBeHidden();
+  expect(posts).toEqual([]);
+});
+
+test('desktop overview follows the focused column and honours archived projects', async ({page}) => {
+  await page.setViewportSize({width:1600,height:900});
+  const posts = await openDeck(page);
+  const cols = page.frameLocator('#cols iframe');
+  const first = cols.first();
+  await expect(first.locator('.entry')).toHaveCount(3);
+  await first.locator('[data-live="ssh.2"]').click();
+  await first.locator('#csp').click();
+  await expect(page.locator('#cols iframe')).toHaveCount(2);
+  await cols.nth(1).locator('[data-live="ssh.1"]').click();
+  await expect(cols.nth(1).locator('#menu')).toBeVisible();
+  await first.locator('#nextWait').click();
+  await expect(page.locator('.colw').nth(1)).toHaveClass(/\bon\b/);
+  await expect(first.locator('#title')).toContainText('Review the parser');
+  expect(posts).toEqual([]);
+});
+
+test('delayed transcript matches keep the keyboard selection', async ({page}) => {
+  await page.setViewportSize({width:840,height:850});
+  const posts = await openDeck(page);
+  let finish;
+  const ready = new Promise(resolve => { finish = resolve; });
+  await page.route('**/api/search?*', async route => {
+    await ready;
+    await route.fulfill({json:{results:[]}});
+  });
+  await page.locator('#mb').click();
+  const q = page.locator('#q');
+  await q.fill('Review');
+  await q.press('ArrowDown');
+  await q.press('ArrowDown');
+  await expect(page.locator('.keypick')).toContainText('Review the tests');
+  finish();
+  await expect(page.locator('#dl')).not.toContainText('Searching messages');
+  await q.press('Enter');
+  await expect(page.locator('#title')).toContainText('Review the tests');
+  expect(posts).toEqual([]);
+});
+
+test('an upload that finishes after switching chats stays with its original draft', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  const posts = await openDeck(page);
+  let release;
+  const ready = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/upload?*', async route => {
+    await ready;
+    await route.fulfill({json:{path:'/tmp/example.txt', size:4}});
+  });
+  await page.locator('[data-live="ssh.3"]').click();
+  await page.locator('#fi').setInputFiles({
+    name:'example.txt', mimeType:'text/plain', buffer:Buffer.from('test'),
+  });
+  await expect(page.locator('#att')).toContainText('example.txt');
+  await page.locator('#mb').click();
+  await page.locator('[data-pane="ssh.2"]').click();
+  await expect(page.locator('#att')).toBeHidden();
+  const completed = page.waitForResponse('**/api/upload?*');
+  release();
+  await completed;
+  await expect(page.locator('#att')).toBeHidden();
+  await page.locator('#mb').click();
+  await page.locator('[data-pane="ssh.3"]').click();
+  await expect(page.locator('#att')).toContainText('example.txt');
+  await expect(page.locator('#att')).not.toContainText('%');
+  expect(posts).toEqual([]);
+});

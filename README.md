@@ -3,6 +3,16 @@
 Your Claude Code sessions on your phone. Session Deck is a small web app that shows the Claude Code sessions running in tmux on your Mac as chats: read them, reply, approve permission prompts, start new ones, and get a notification when one needs you. It works on a phone and on a desktop (where it shows up to four chats side by side), over [Tailscale](https://tailscale.com), so nothing is exposed to the internet.
 
 <p>
+<img src="docs/screenshots/phone-sessions.png" width="32%" alt="Sessions on a phone, with a question waiting above the working chats">
+<img src="docs/screenshots/phone-working.png" width="32%" alt="A chat running tests, with a shortcut to a waiting question">
+<img src="docs/screenshots/phone-decision.png" width="32%" alt="A question with two options and a field for a custom answer">
+</p>
+<img src="docs/screenshots/desktop-sessions.png" alt="The Sessions overview on a desktop in dark mode, showing sample projects">
+
+<details>
+<summary>Earlier interface and additional features</summary>
+
+<p>
 <img src="docs/screenshots/phone-chat.png" width="270" alt="A chat with an edit diff on a phone">
 <img src="docs/screenshots/phone-list.png" width="270" alt="The chat list with Projects, Schedule, Artifacts and pinned items on a phone">
 <img src="docs/screenshots/phone-question.png" width="270" alt="A question from Claude with topic tabs and a recommended answer on a phone">
@@ -13,11 +23,16 @@ Your Claude Code sessions on your phone. Session Deck is a small web app that sh
 </p>
 <img src="docs/screenshots/desktop-split.png" alt="Two chats side by side on a desktop">
 <img src="docs/screenshots/desktop-artifacts.png" alt="The Artifacts page on a desktop, with one not yet shared">
+</details>
 
 It's one Python file and one HTML file, with no build step and no framework.
 
 ## What it does
 
+- **Sessions.** Select Sessions to see which chats need a decision, which are working and which have new replies. The waiting count beside the message box cycles through the unanswered questions. Returning to Sessions keeps the overview open on reload, including in a desktop column.
+- **Find your place.** Press `⌘K` on a Mac or `Ctrl+K` elsewhere to search chat titles and projects. After three characters, results include message text. Use the arrow keys and Enter to open a result. In a conversation, the list button in the header or `⌘⇧J` (`Ctrl+Shift+J`) searches your loaded prompts. Use Load earlier to include older prompts.
+- **Drafts.** Each chat keeps its own text draft on the device. You can reply elsewhere while a message is sending. If delivery fails, the text returns to the message box. If you've already started typing, **Review saved draft** lets you copy or swap the earlier text without sending either message. Check the chat before resending if delivery is uncertain.
+- **Attachments.** Uploads stay with their chat when you switch chats, move between columns or resize the window. Reloading or closing the browser tab clears unsent files. Swapping text drafts leaves the attachments in place.
 - **Live chats.** Every Claude Code session running in tmux shows up as a chat, with its project, whether it's working, waiting for you or done, and an attention count on the ones that need you.
 - **History.** Past sessions, grouped by project and searchable. Resume or fork any of them.
 - **Pins, projects and archive.** Pin chats and projects to the top of the list, archive chats you're done with, and browse every project on its own page, its chats grouped by day. Pins and archive are kept on the Mac, so your phone and computer agree.
