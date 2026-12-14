@@ -45,7 +45,7 @@ main{flex:1;overflow-y:auto;min-height:0;-webkit-mask-image:linear-gradient(#000
 footer{flex:none;align-self:center;width:calc(min(var(--col,100%),100%) - 24px);padding:8px;margin-bottom:calc(10px + env(safe-area-inset-bottom));background:var(--s);border:1px solid color-mix(in srgb,var(--l) 80%,var(--m));border-radius:21px;box-shadow:0 3px 12px var(--shadow);transition:border-color .18s,box-shadow .18s}
 footer:focus-within{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 12%,transparent),0 4px 14px var(--shadow)}
 /* with the keyboard up, the home-indicator inset is dead space under the box: drop it */
-body.kb footer{margin-bottom:6px}
+@media(pointer:coarse){body.kb footer{margin-bottom:6px}}
 .sug{display:block;width:100%;text-align:left;border:0;color:var(--fg);background:var(--r);border-radius:13px;padding:8px 12px;margin-bottom:6px;font-size:14px}
 .sug i{color:var(--c);font-size:12px;font-weight:600;margin-right:8px;font-style:normal}
 #savedDrafts{color:var(--c);min-height:40px;font-weight:600}
