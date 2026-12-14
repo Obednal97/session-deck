@@ -684,9 +684,23 @@ TMUX_SOCKS = [s for s in os.environ.get("DECK_TMUX_SOCKET", "ssh,default").repla
 
 PERMS = {"bypass": ["--dangerously-skip-permissions"], **{m: ["--permission-mode", m] for m in ("default", "acceptEdits", "plan", "auto")}}
 MODELS, EFFORTS = {"opus", "sonnet", "haiku"}, {"low", "medium", "high", "xhigh", "max"}
-# Codex's equivalents of PERMS. Its model and effort are left to its own /model: setting them with -c takes it off its shared background server
+# Codex's equivalents of PERMS. Its model (-m) and effort (-c, which runs it without its shared background server: the chat still lives in tmux)
 CODEX_PERMS = {"bypass": ["--dangerously-bypass-approvals-and-sandbox"], "default": [], "acceptEdits": ["--sandbox", "workspace-write"],
                "plan": ["--sandbox", "read-only"], "auto": ["--approve-for-me"]}
+
+def codex_models():
+    """The models Codex offers on this login, from the cache it keeps up to date, in its own order: id, name, the efforts each supports."""
+    try: ms = json.loads((Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "models_cache.json").read_text()).get("models") or []
+    except Exception: return []
+    return [{"id": m["slug"], "name": m.get("display_name") or m["slug"], "efforts": [e["effort"] for e in m.get("supported_reasoning_levels") or [] if isinstance(e, dict) and e.get("effort")]}
+            for m in sorted(ms, key=lambda m: m.get("priority", 99)) if isinstance(m, dict) and m.get("visibility") == "list" and m.get("slug")]
+
+def codex_flags(model, effort):
+    """-m and the effort for a Codex chat, or None for a model or effort Codex doesn't offer. Default model: an effort every model has."""
+    model, effort, ms = str(model or ""), str(effort or ""), {m["id"]: m["efforts"] for m in codex_models()}
+    ok = ms.get(model) if model else set.intersection(*map(set, ms.values())) if ms else set()
+    if model and model not in ms or effort and effort not in (ok or ()): return None
+    return (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
 
 def is_git(cwd):
     return subprocess.run(["git", "-C", cwd, "rev-parse", "--is-inside-work-tree"], capture_output=True).returncode == 0
@@ -737,15 +751,16 @@ def launchd_run(argv, wait=8):
 def start(cwd, engine, resume, fork=False, perm="bypass", model=None, effort=None, name=None, worktree=False, account=None, system=None):
     cwd = os.path.realpath(cwd)
     if not os.path.isdir(cwd) or not cwd.startswith(str(HOME) + "/"): return None
-    a = claude_args(engine, perm, model, effort, name, resume, fork)
-    if a is None: return None
+    cx = codex_flags(model, effort) if engine == "codex" else []
+    a = claude_args(engine, perm, *((None, None) if engine == "codex" else (model, effort)), name, resume, fork)
+    if a is None or cx is None: return None
     name = next((x[7:] for x in a if x.startswith("--name=")), "")
     exe = engine in ENGINES and engine_exe(engine)
     if not exe: return None  # only this deck's engines: a guest's deck must never start the owner's rclaude
     account = str(account or "")  # rclaude --account pins the chat to one plan; only a name `rclaude status` lists
     if account and (engine != "rotate" or account not in {a["name"] for a in accounts()}): return None
     if engine == "codex" and (resume or system): return None  # past chats are Claude's transcripts
-    cmd = [exe] + (CODEX_PERMS[perm] if engine == "codex" else (["--account", account] if account else []) + a)
+    cmd = [exe] + (CODEX_PERMS[perm] + cx if engine == "codex" else (["--account", account] if account else []) + a)
     if worktree and not resume and is_git(cwd): cmd.append("--worktree")
     if system: cmd += ["--append-system-prompt", system]
     if os.environ.get("DECK_DRYRUN"): cmd = ["bash", "-c", "exec -a claude cat"]
@@ -2857,7 +2872,8 @@ class H(BaseHTTPRequestHandler):
             except ValueError: return self.send(400, {"error": "That folder or host address isn't valid."})
             except subprocess.TimeoutExpired: return self.send(400, {"error": "The server took too long to answer."})
         if path == "/api/config":
-            return self.send(200, {"home": str(HOME), "root": str(FOLDERS), "engines": [{"id": k, "label": v[1], "sub": v[2]} for k, v in ENGINES.items() if engine_exe(k)]})  # only what this user has installed
+            return self.send(200, {"home": str(HOME), "root": str(FOLDERS), "engines": [{"id": k, "label": v[1], "sub": v[2]} for k, v in ENGINES.items() if engine_exe(k)],
+                                   "codex": codex_models() if "codex" in ENGINES and engine_exe("codex") else []})  # only what this user has installed
         if path == "/api/git":
             c = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("cwd", [""])[0]
             return self.send(200, {"git": os.path.isdir(c) and is_git(c)})

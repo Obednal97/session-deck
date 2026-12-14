@@ -909,7 +909,13 @@ class StartArgs(unittest.TestCase):
         runs = []
         server.HOME, server.engine_exe, server.accounts = d, lambda e: f"/bin/{e}", lambda: [{"name": "a1"}]
         server.run = lambda *a, **k: runs.append(a) or "%7\n"; server.sockets = lambda: ["decktest"]
-        os.environ.pop("DECK_DRYRUN", None); guard()
+        os.environ.pop("DECK_DRYRUN", None); os.environ.pop("CODEX_HOME", None); guard()
+        (d / ".codex").mkdir(); lv = lambda *e: [{"effort": x} for x in e]  # Codex's own model cache: only "list" models are offered
+        (d / ".codex/models_cache.json").write_text(json.dumps({"models": [
+            {"slug": "gpt-b", "display_name": "GPT B", "visibility": "list", "priority": 2, "supported_reasoning_levels": lv("low", "high", "persistent")},
+            {"slug": "gpt-a", "display_name": "GPT A", "visibility": "list", "priority": 1, "supported_reasoning_levels": lv("low", "high")},
+            {"slug": "gpt-h", "visibility": "hide", "supported_reasoning_levels": lv("low")}]}))
+        self.assertEqual(server.codex_models(), [{"id": "gpt-a", "name": "GPT A", "efforts": ["low", "high"]}, {"id": "gpt-b", "name": "GPT B", "efforts": ["low", "high", "persistent"]}])
         table = [
             (dict(engine="claude", resume=None), ["/bin/claude", "--dangerously-skip-permissions"], "proj"),
             (dict(engine="rotate", resume=R, fork=True, perm="plan", model="opus", effort="high", name="  My   chat!\t", account="a1"),
@@ -920,7 +926,9 @@ class StartArgs(unittest.TestCase):
             (dict(engine="claude", resume=None, fork=True, perm="default", model="claude-opus-4-1"), ["/bin/claude", "--permission-mode", "default", "--model=claude-opus-4-1"], "proj"),
             (dict(engine="claude", resume=R, perm="auto"), ["/bin/claude", "--permission-mode", "auto", "--resume", R], "proj"),
             (dict(engine="codex", resume=None), ["/bin/codex", "--dangerously-bypass-approvals-and-sandbox"], "proj (codex)"),
-            (dict(engine="codex", resume=None, perm="plan", model="opus", effort="high", name="n", worktree=True), ["/bin/codex", "--sandbox", "read-only"], "n"),
+            (dict(engine="codex", resume=None, perm="plan", name="n", worktree=True), ["/bin/codex", "--sandbox", "read-only"], "n"),
+            (dict(engine="codex", resume=None, model="gpt-b", effort="persistent"), ["/bin/codex", "--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-b", "-c", "model_reasoning_effort=persistent"], "proj (codex)"),
+            (dict(engine="codex", resume=None, effort="high"), ["/bin/codex", "--dangerously-bypass-approvals-and-sandbox", "-c", "model_reasoning_effort=high"], "proj (codex)"),
             (dict(engine="codex", resume=None, perm="auto"), ["/bin/codex", "--approve-for-me"], "proj (codex)"),
         ]
         for kw, argv, name in table:
@@ -928,7 +936,9 @@ class StartArgs(unittest.TestCase):
             a = runs[-1]; self.assertEqual(a[-3:-1], ("zsh", "-lc"), kw); self.assertEqual(shlex.split(a[-1]), ["cd", "--", str(cwd), "&&", *argv], kw); self.assertEqual(a[a.index("-n") + 1], name, kw)
         for kw in (dict(engine="claude", resume="nope"), dict(engine="claude", resume=None, perm="root"), dict(engine="claude", resume=None, model="gpt"),
                    dict(engine="claude", resume=None, effort="huge"), dict(engine="claude", resume=None, account="a1"), dict(engine="rotate", resume=None, account="zz"), dict(engine="other", resume=None),
-                   dict(engine="codex", resume=R), dict(engine="codex", resume=None, account="a1"), dict(engine="codex", resume=None, system="x"), dict(engine="codex", resume=None, perm="root")):
+                   dict(engine="codex", resume=R), dict(engine="codex", resume=None, account="a1"), dict(engine="codex", resume=None, system="x"), dict(engine="codex", resume=None, perm="root"),
+                   dict(engine="codex", resume=None, model="opus"), dict(engine="codex", resume=None, model="gpt-h"), dict(engine="codex", resume=None, model="gpt-a", effort="persistent"),
+                   dict(engine="codex", resume=None, effort="persistent"), dict(engine="codex", resume=None, effort="$(x)")):
             runs.clear(); self.assertIsNone(server.start(str(cwd), **kw), kw); self.assertEqual(runs, [], kw)
         self.assertIsNone(server.start(str(d.parent), "claude", None))  # outside HOME
         self.assertEqual(server.claude_args("local", "plan", "opus", None, "n", R, True, "1" * 36), ["--permission-mode", "plan", "--resume", R, "--fork-session", "--session-id", "1" * 36, "--name=n"])

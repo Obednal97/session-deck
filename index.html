@@ -924,17 +924,21 @@ function engines(ids,past){const E=ids?ids.map(i=>({id:i,label:RENG[i][0],sub:RE
  (r?`<div id=acw${eng=='rotate'?'':' hidden'}><label class=lbl for=oac>Account</label><select id=oac><option value="">Automatic</option></select><small class=sub2 style="display:block;margin-top:4px">Automatic switches plans when you reach a limit.</small></div>`:'')}
 let MODS={};// rclaude account -> model ids it can use, newest first
 const MFAM=['mythos','fable','opus','sonnet','haiku'],mName=id=>id.slice(7).replace(/^([a-z]+)-/,(m,f)=>f[0].toUpperCase()+f.slice(1)+' ').replace(/-/g,'.');
-function modelOpts(){const m=$('om'),a=$('oac');if(!m)return;const ls=eng=='rotate'&&$('acw')?(a&&a.value?[MODS[a.value]]:Object.values(MODS)).filter(Boolean):[];// a server's rclaude: not the Mac's accounts
+const EFF={low:'Low',medium:'Medium',high:'High',xhigh:'Extra high',max:'Max',ultra:'Ultra',persistent:'Persistent'};
+function effOpts(){const e=$('oe'),m=$('om');if(!e)return;const C=CFG.codex||[],v=e.value;// Codex: what the chosen model supports (Default: what they all do)
+ const l=eng!='codex'?['low','medium','high','xhigh','max']:m.value?(C.find(x=>x.id==m.value)||{efforts:[]}).efforts:C.reduce((a,x)=>a.filter(i=>x.efforts.includes(i)),C.length?C[0].efforts:[]);
+ e.innerHTML=[['','Default'],...l.map(i=>[i,EFF[i]||i])].map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('');e.value=l.includes(v)?v:''}
+function modelOpts(){const m=$('om'),a=$('oac');if(!m)return;m.onchange=effOpts;
+ if(eng=='codex'){const v=m.value,C=CFG.codex||[];m.innerHTML=[['','Default'],...C.map(x=>[x.id,x.name])].map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('');m.value=C.some(x=>x.id==v)?v:'';return effOpts()}const ls=eng=='rotate'&&$('acw')?(a&&a.value?[MODS[a.value]]:Object.values(MODS)).filter(Boolean):[];// a server's rclaude: not the Mac's accounts
  let o=[['opus','Opus'],['sonnet','Sonnet'],['haiku','Haiku']];// no account lists: Claude Code's own names
  if(ls.length){const ok=ls.reduce((x,l)=>x.filter(i=>l.includes(i)));// Automatic can move the chat to any account, so only what they all have
   const top={};ok.filter(i=>!/\d{8}$/.test(i)).forEach(i=>{const f=i.split('-')[1];top[f]=top[f]||i});
   o=Object.keys(top).sort((x,y)=>(MFAM.indexOf(x)+1||99)-(MFAM.indexOf(y)+1||99)).map(f=>[top[f],mName(top[f])])}
- const v=m.value;m.innerHTML=[['','Default'],...o].map(([v,t])=>`<option value="${v}">${t}</option>`).join('');m.value=o.some(x=>x[0]==v)?v:''}
+ const v=m.value;m.innerHTML=[['','Default'],...o].map(([v,t])=>`<option value="${v}">${t}</option>`).join('');m.value=o.some(x=>x[0]==v)?v:'';effOpts()}
 async function loadAccounts(){let a=[],k='';try{const d=await api('/api/accounts');a=d.accounts||[];MODS=d.models||{}}catch(e){}const s=$('oac');if(!s)return;try{k=localStorage.getItem('acct')||''}catch(e){}// rclaude --account: limited plans can't start pinned
  s.innerHTML='<option value="">Automatic</option>'+a.map(x=>{const ok=x.status=='available';return`<option value="${esc(x.name)}"${ok?'':' disabled'}>${esc(x.name)} · ${ok?'available':'limited'+(x.until?' until '+esc(x.until):'')}${x.models?' · limited for '+esc(x.models):''} · 5h ${esc(x.h5)} · wk ${esc(x.week)}</option>`}).join('');
  if(a.some(x=>x.name==k&&x.status=='available'))s.value=k;s.onchange=()=>{modelOpts();try{s.value?localStorage.setItem('acct',s.value):localStorage.removeItem('acct')}catch(e){}};modelOpts()}
-const cxUI=()=>['om','oe'].forEach(i=>$(i)&&($(i).parentNode.hidden=eng=='codex'));// Codex sets its model and effort with its own /model
-let eng='';sb.onclick=e=>{const b=e.target.closest('[data-e]');if(b){eng=b.dataset.e;sb.querySelectorAll('[data-e]').forEach(x=>x.setAttribute('aria-pressed',x===b));if($('acw'))$('acw').hidden=eng!='rotate';modelOpts();cxUI()}};
+let eng='';sb.onclick=e=>{const b=e.target.closest('[data-e]');if(b){eng=b.dataset.e;sb.querySelectorAll('[data-e]').forEach(x=>x.setAttribute('aria-pressed',x===b));if($('acw'))$('acw').hidden=eng!='rotate';modelOpts()}};
 async function launch(cwd,resume,o={}){const R=o.host,a=!R&&eng=='rotate'&&$('oac')?$('oac').value:'',B=[...sb.querySelectorAll('button')].filter(b=>!b.disabled);let d;// o.host: on that server (/api/ssh/rnew)
  if(launch.on)return;if(resume&&eng=='codex')return toast('Codex can\'t resume a Claude chat. Choose a Claude engine to resume it.');launch.on=1;
  const action=$(o.fork?'gofk':resume?'gor':'gof'),label=action?.firstChild;
@@ -964,7 +968,7 @@ async function newChat(cwd,hid){const H=SSH.hosts.filter(x=>!x.temp||x.id==hid),
   try{const r=await api('/api/git?cwd='+encodeURIComponent(cwd));if(folder.value===cwd)worktree.disabled=!r.git}
   catch(e){/* Worktrees stay unavailable until the folder can be checked. */}
  };
- draw();git();cxUI();$('nf').onchange=()=>{draw();git()};if($('nw'))$('nw').onchange=()=>newChat($('nw').value?'~':null,$('nw').value);$('rf').oninput=draw;$('rl').onclick=e=>{const b=e.target.closest('[data-r]');if(b)launch($('nf').value,b.dataset.r,optVals())};$('gof').onclick=()=>launch($('nf').value,null,optVals())}
+ draw();git();modelOpts();$('nf').onchange=()=>{draw();git()};if($('nw'))$('nw').onchange=()=>newChat($('nw').value?'~':null,$('nw').value);$('rf').oninput=draw;$('rl').onclick=e=>{const b=e.target.closest('[data-r]');if(b)launch($('nf').value,b.dataset.r,optVals())};$('gof').onclick=()=>launch($('nf').value,null,optVals())}
 const PERMO=[['bypass','Bypass'],['default','Asks before acting'],['acceptEdits','Accept edits'],['plan','Plan'],['auto','Auto']];// Claude's permission modes (the server's PERMS)
 const sel=(id,l,o)=>`<div><label class=lbl for=${id}>${l}</label><select id=${id}>${o.map(([v,t])=>`<option value="${v}">${t}</option>`).join('')}</select></div>`;
 function chatOpts(r){return sel('op','Permissions',PERMO.map(([v,t])=>[v,v=='bypass'?'Bypass permission prompts':t]))+
