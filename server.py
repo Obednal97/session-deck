@@ -495,6 +495,14 @@ def pane_screen(key):
             "ctx": f"{ctx.group(1)} ({ctx.group(2)})" if ctx else None,
             "perm": pm.group(1).strip() if pm else "default (asks before acting)"}
 
+def codex_screen(key):
+    """pane_screen's fields for a Codex chat: working while it shows "esc to interrupt", waiting while a numbered choice is up (a command to
+    approve, a folder to trust). Its questions aren't parsed: they're answered in the terminal view."""
+    plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", tm(key, "capture-pane", "-p", "-t", "{P}"))
+    ask = bool(re.search(r"^\s*\u203a \d+\. ", plain, re.M))
+    return {"menu": None, "login": None, "working": not ask and "esc to interrupt" in plain, "status": None, "suggestion": None, "model": None,
+            "ctx": None, "perm": None, "state": "waiting" if ask else None}
+
 _dev = [0, None]
 def device():
     if time.time() - _dev[0] < 5 and _dev[1]: return _dev[1]
@@ -558,6 +566,10 @@ def _live_sessions():
         ds = descendants(table, int(ppid)) + [(int(ppid), table.get(int(ppid), (0, ''))[1])]
         claude = [(p, c) for p, c in ds if re.search(r"(^|/)claude( |$)", c) and "bg-pty" not in c and "daemon" not in c and "remote-control" not in c]
         if not claude:
+            cx = [(p, c) for p, c in ds if re.match(r"(\S*/)?codex( |$)", c)]  # OpenAI's Codex: the terminal view only
+            cx = next(((p, c) for p, c in cx if table.get(p, (0,))[0] not in {q for q, _ in cx}), None)  # the outermost, as for claude
+            if cx: out.append({"pane": pid_, "where": loc, "name": wname, "cwd": cwd_of(cx[0]) or "", "engine": "codex", "plan": None, "pinned": False,
+                               "file": None, "cmd": cx[1], **codex_screen(pid_)})
             continue
         cp = {p for p, _ in claude}  # the chat is the outermost claude; inner ones are e.g. a `claude -p` it ran
         p, cmd = next(((p, c) for p, c in claude if table.get(p, (0,))[0] not in cp), claude[-1])
@@ -661,9 +673,9 @@ def folders():
 
 # DECK_ENGINES: id[=command],... in the order the new-chat sheet shows them. Commands are looked up in ~/.local/bin, then PATH.
 ENGINE_INFO = {"rotate": ("rclaude", "Claude Rotate", "your cloud plans"), "local": ("claude-local", "Local model", "Ollama on this Mac"),
-               "claude": ("claude", "Claude", "your Claude plan")}
+               "claude": ("claude", "Claude", "your Claude plan"), "codex": ("codex", "Codex", "your ChatGPT plan")}
 ENGINES = {}
-for _e in filter(None, os.environ.get("DECK_ENGINES", "claude,rotate,local").replace(" ", "").split(",")):
+for _e in filter(None, os.environ.get("DECK_ENGINES", "claude,rotate,local,codex").replace(" ", "").split(",")):
     _k, _, _c = _e.partition("="); _d = ENGINE_INFO.get(_k, (_k, _k, ""))
     ENGINES[_k] = (_c or _d[0], *_d[1:])
 def engine_exe(e):
@@ -672,6 +684,9 @@ TMUX_SOCKS = [s for s in os.environ.get("DECK_TMUX_SOCKET", "ssh,default").repla
 
 PERMS = {"bypass": ["--dangerously-skip-permissions"], **{m: ["--permission-mode", m] for m in ("default", "acceptEdits", "plan", "auto")}}
 MODELS, EFFORTS = {"opus", "sonnet", "haiku"}, {"low", "medium", "high", "xhigh", "max"}
+# Codex's equivalents of PERMS. Its model and effort are left to its own /model: setting them with -c takes it off its shared background server
+CODEX_PERMS = {"bypass": ["--dangerously-bypass-approvals-and-sandbox"], "default": [], "acceptEdits": ["--sandbox", "workspace-write"],
+               "plan": ["--sandbox", "read-only"], "auto": ["--approve-for-me"]}
 
 def is_git(cwd):
     return subprocess.run(["git", "-C", cwd, "rev-parse", "--is-inside-work-tree"], capture_output=True).returncode == 0
@@ -729,12 +744,13 @@ def start(cwd, engine, resume, fork=False, perm="bypass", model=None, effort=Non
     if not exe: return None  # only this deck's engines: a guest's deck must never start the owner's rclaude
     account = str(account or "")  # rclaude --account pins the chat to one plan; only a name `rclaude status` lists
     if account and (engine != "rotate" or account not in {a["name"] for a in accounts()}): return None
-    cmd = [exe] + (["--account", account] if account else []) + a
+    if engine == "codex" and (resume or system): return None  # past chats are Claude's transcripts
+    cmd = [exe] + (CODEX_PERMS[perm] if engine == "codex" else (["--account", account] if account else []) + a)
     if worktree and not resume and is_git(cwd): cmd.append("--worktree")
     if system: cmd += ["--append-system-prompt", system]
     if os.environ.get("DECK_DRYRUN"): cmd = ["bash", "-c", "exec -a claude cat"]
     full = ["zsh", "-lc", f"cd -- {shlex.quote(cwd)} && {shlex.join(cmd)}"]  # tmux's -c is ignored while its server's own folder is gone
-    name = name or os.path.basename(cwd) + (" (local)" if engine == "local" else "")
+    name = name or os.path.basename(cwd) + (f" ({engine})" if engine in ("local", "codex") else "")
     sock = next((s for s in TMUX_SOCKS if s in sockets()), TMUX_SOCKS[-1])  # the first running server; a new one only if none is
     target = os.environ.get("DECK_TMUX_SESSION", "work")  # new chats become windows in this session
     if subprocess.run(["tmux", "-L", sock, "has-session", "-t", f"={target}"], capture_output=True).returncode:
@@ -1408,7 +1424,7 @@ def watch_once():
             WATCH[p] = {"busy": now if busy else None, "need": a == "needs", "fin": 0, "sent": {}}; continue
         msg = None
         if a == "needs" and not w["need"]:
-            q = (s["menu"] or {}).get("question") or "Claude is waiting for your answer."
+            q = (s["menu"] or {}).get("question") or ("Codex" if s.get("engine") == "codex" else "Claude") + " is waiting for your answer."
             msg = {"kind": "needs", "body": "Needs you: " + (q if len(q) <= 128 else q[:127] + "…")}
         elif w["busy"] and not busy and a != "needs":
             w["fin"] = now

@@ -919,16 +919,35 @@ class StartArgs(unittest.TestCase):
             (dict(engine="local", resume=None), ["/bin/local", "--dangerously-skip-permissions"], "proj (local)"),
             (dict(engine="claude", resume=None, fork=True, perm="default", model="claude-opus-4-1"), ["/bin/claude", "--permission-mode", "default", "--model=claude-opus-4-1"], "proj"),
             (dict(engine="claude", resume=R, perm="auto"), ["/bin/claude", "--permission-mode", "auto", "--resume", R], "proj"),
+            (dict(engine="codex", resume=None), ["/bin/codex", "--dangerously-bypass-approvals-and-sandbox"], "proj (codex)"),
+            (dict(engine="codex", resume=None, perm="plan", model="opus", effort="high", name="n", worktree=True), ["/bin/codex", "--sandbox", "read-only"], "n"),
+            (dict(engine="codex", resume=None, perm="auto"), ["/bin/codex", "--approve-for-me"], "proj (codex)"),
         ]
         for kw, argv, name in table:
             runs.clear(); self.assertEqual(server.start(str(cwd), **kw), "decktest.7", kw)
             a = runs[-1]; self.assertEqual(a[-3:-1], ("zsh", "-lc"), kw); self.assertEqual(shlex.split(a[-1]), ["cd", "--", str(cwd), "&&", *argv], kw); self.assertEqual(a[a.index("-n") + 1], name, kw)
         for kw in (dict(engine="claude", resume="nope"), dict(engine="claude", resume=None, perm="root"), dict(engine="claude", resume=None, model="gpt"),
-                   dict(engine="claude", resume=None, effort="huge"), dict(engine="claude", resume=None, account="a1"), dict(engine="rotate", resume=None, account="zz"), dict(engine="other", resume=None)):
+                   dict(engine="claude", resume=None, effort="huge"), dict(engine="claude", resume=None, account="a1"), dict(engine="rotate", resume=None, account="zz"), dict(engine="other", resume=None),
+                   dict(engine="codex", resume=R), dict(engine="codex", resume=None, account="a1"), dict(engine="codex", resume=None, system="x"), dict(engine="codex", resume=None, perm="root")):
             runs.clear(); self.assertIsNone(server.start(str(cwd), **kw), kw); self.assertEqual(runs, [], kw)
         self.assertIsNone(server.start(str(d.parent), "claude", None))  # outside HOME
         self.assertEqual(server.claude_args("local", "plan", "opus", None, "n", R, True, "1" * 36), ["--permission-mode", "plan", "--resume", R, "--fork-session", "--session-id", "1" * 36, "--name=n"])
         self.assertIsNone(server.claude_args("claude", "bypass", None, None, None, "x", False))
+
+
+class CodexScreen(unittest.TestCase):
+    """A Codex chat's state comes from its screen: working while it shows "esc to interrupt", waiting while a numbered choice is up."""
+    def test_states(self):
+        old = server.tm; self.addCleanup(setattr, server, "tm", old)
+        bar = "\u203a Ask Codex to do anything\n  GPT-6.2-Sol high \u00b7 ~/x\n"
+        for screen, working, state in (("\u2022 pong\n" + bar, False, None),
+                                       ("\u2022 Working (3s \u2022 esc to interrupt)\n" + bar, True, None),
+                                       ("  Trust this folder?\n\n\u203a 1. Trust and continue\n  2. Back\n", False, "waiting"),
+                                       ("\x1b[1m  Run this command?\x1b[0m\n\u203a \x1b[7m1. Yes, proceed\x1b[0m\n  esc to interrupt\n", False, "waiting")):
+            server.tm = lambda *a, s=screen: s
+            sc = server.codex_screen("decktest.1")
+            self.assertEqual((sc["working"], sc["state"], sc["menu"]), (working, state, None), screen)
+            if state: self.assertEqual(server.attn({"pane": "decktest.1", **sc}), "needs")  # so it gets a "Needs you" notification
 
 
 URL = ("https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2F"

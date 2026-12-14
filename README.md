@@ -39,7 +39,7 @@ It's one Python file and one HTML file, with no build step and no framework.
 - **Schedule.** Your launchd jobs in one place: each schedule in words, the next and last run, whether it worked, the log, and Run now or Pause. On an admin account the Mac's own LaunchDaemons are listed too, read-only. Loops running inside chats (`/loop`) are listed too.
 - **Artifacts.** Every artifact your sessions published, found in their transcripts, with the chat it came from. With `rclaude`, it also shows which account owns each one and which still need sharing with your other accounts.
 - **Reply and approve.** Type into a session, answer its questions (full text, several at once, multi-select) and permission prompts, or use the key bar (Esc, arrows, Tab, Ctrl-C) for anything else.
-- **Start and end chats.** Pick a folder, a permission mode, model and effort, a git worktree, and which Claude to run (see [Engines](#engines)), or with `rclaude`, which account. End a chat from its menu; chats idle for 3 days end themselves.
+- **Start and end chats.** Pick a folder, a permission mode, model and effort, a git worktree, and which Claude to run, or Codex on a ChatGPT plan (see [Engines](#engines)), or with `rclaude`, which account. End a chat from its menu; chats idle for 3 days end themselves.
 - **See the work.** Tool calls, edit diffs with real line numbers, the session's git changes, subagents (with tokens, time and nested subagents), and background shell processes, which you can stop.
 - **Terminal view.** A live terminal (xterm.js) on the chat's tmux pane: type, scroll back, run `vi`, with an Esc, Tab, Ctrl and arrow key row on phones.
 - **SSH.** Connect to other machines from the deck, with saved hosts (or one-off connections, or names from your `~/.ssh/config`), signing in with a password or the Mac's key. Each terminal is a real terminal that stays open on the Mac, so you can lock your phone and come back to it. Attach any file from your phone, as it is and under its own name, to `~/.cache/session-deck/uploads` on the server (its path lands at the prompt), and get a file back from the server.
@@ -96,8 +96,11 @@ The new-chat sheet offers whichever of these are installed for that account (loo
 | `claude` | `claude` | Claude Code |
 | `rotate` | `rclaude` | Claude Code across several subscriptions ([claude-statusline-kit](https://github.com/Obednal97/claude-statusline-kit)) |
 | `local` | `claude-local` | Claude Code on a local model ([mac-ai-server](https://github.com/Obednal97/mac-ai-server)) |
+| `codex` | `codex` | OpenAI's [Codex CLI](https://github.com/openai/codex), on your ChatGPT plan (`brew install --cask codex`, then `codex login --device-auth`) |
 
-Choose and order them with `DECK_ENGINES=claude,rotate,local`, and add your own as `id=command`.
+Choose and order them with `DECK_ENGINES=claude,rotate,local,codex`, and add your own as `id=command`.
+
+A Codex chat opens in the terminal view: you type into Codex itself, and answer its questions there. The chat list shows whether it's working or waiting for you, with notifications for both. The deck doesn't read Codex's transcripts, so Codex chats aren't in History, search or Projects, and Codex can't resume or fork a Claude chat. The permission choice maps to Codex's own modes: Bypass to `--dangerously-bypass-approvals-and-sandbox`, Accept edits to `--sandbox workspace-write`, Plan to `--sandbox read-only`, Auto to `--approve-for-me`, and Asks before acting to Codex's default. Model and effort aren't offered: choose them in Codex with `/model`. Passing them on the command line would take Codex off its shared background server. The first time Codex opens a folder, it asks whether to trust it, so the new chat shows as waiting for you.
 
 ## Settings
 
