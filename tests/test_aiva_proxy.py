@@ -28,6 +28,9 @@ def messages(q):
     return MSGS[-t:] if t else [m for m in MSGS if m["id"] > (a or 0)][:100]
 
 
+OLE = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1" + b"\0" * 100
+
+
 def zipped(part):
     import io, zipfile
     buf = io.BytesIO()
@@ -447,11 +450,15 @@ class AivaIntake(unittest.TestCase):
         self.assertEqual((code, r["name"], r["kind"]), (200, "bill.pdf", "file"))
         self.assertTrue(Path(r["path"]).resolve().is_relative_to(self.upl) and r["path"].endswith(".pdf")); self.assertEqual(server.NAMES[r["path"]], "bill.pdf")
         self.assertEqual(self.upload("aiva=1&name=export.qif", b"!Type:Bank\nD01/01/2026\nT-1.00\n^\n")[1]["path"][-4:], ".qif")
-        for name, body in (("setup.exe", b"MZ\x90\x00\x03\x00\x00\x00\x04\x00"), ("report.docx", b"PK\x03\x04" + b"\x00" * 40), ("photos.zip", zipped("a.jpg"))):
+        for name, body in (("setup.exe", b"MZ\x90\x00\x03\x00\x00\x00\x04\x00"), ("report.docx", b"PK\x03\x04" + b"\x00" * 40), ("photos.zip", zipped("a.jpg")), ("odd.zip", zipped("Index/Document.iwa")),
+                           ("slides.ppt", OLE + "PowerPoint Document".encode("utf-16-le"))):
             code, r = self.upload("aiva=1&name=" + name, body); self.assertEqual(code, 415, name); self.assertIn(name, r["error"])
-        self.assertFalse([p for p in self.upl.rglob("*") if p.suffix in (".part", ".zip")])  # a refused zip leaves nothing
+        self.assertFalse([p for p in self.upl.rglob("*") if p.suffix in (".part", ".zip", ".ole")])  # a refused zip leaves nothing
         for name, body, ext in (("letter.docx", zipped("word/document.xml"), ".docx"), ("costs.xlsx", zipped("xl/workbook.xml"), ".xlsx"),
-                                ("feed.xml", b"<?xml version='1.0'?><a/>", ".xml"), ("notes.md", b"# notes\n", ".md")):
+                                ("feed.xml", b"<?xml version='1.0'?><a/>", ".xml"), ("notes.md", b"# notes\n", ".md"),
+                                ("plan.pages", zipped("Index/Document.iwa"), ".pages"), ("sums.numbers", zipped("Index/Document.iwa"), ".numbers"),
+                                ("old.doc", OLE + "WordDocument".encode("utf-16-le"), ".doc"),
+                                ("big.xls", OLE + b"\0" * (2 << 20) + "Workbook".encode("utf-16-le"), ".xls")):  # its stream named past the first 1 MB
             code, r = self.upload("aiva=1&name=" + name, body); self.assertEqual((code, r["path"][-len(ext):]), (200, ext), name)
         code, r = self.upload("aiva=1&name=huge.pdf", b"", length=(10 << 20) + 1); self.assertEqual((code, r["error"]), (413, "huge.pdf is over 10 MB, the most Aiva takes."))
         self.assertEqual(self.upload("name=bill.pdf", b"%PDF-1.4\n")[0], 400)  # neither a chat nor Aiva

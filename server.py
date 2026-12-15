@@ -1551,8 +1551,8 @@ RUPL = {}  # a remote chat's pane -> {server path of each upload ssh_put made fo
 IMG = {"png", "jpg", "gif", "webp"}  # what Claude Code turns into an [Image #N] when its path is pasted
 TXT = {"txt", "csv", "tsv", "json", "md", "log", "xml", "html", "yaml", "yml", "py", "js", "ts", "sql", "sh", "swift", "qif", "ofx"}
 # aiva-intake: what Aiva's chat may attach (HEIC is saved as a JPEG), and its caps; Aiva checks them all again
-AIVA_KINDS, AIVA_MAX, AIVA_FILES, AIVA_TOTAL = {"pdf", "png", "jpg", "gif", "webp", "heic", "docx", "xlsx", "pptx", *TXT}, 10 << 20, 5, 25 << 20
-AIVA_TAKES = "Aiva takes PDFs, photos, Word, Excel and PowerPoint files, and text files (CSV, XML, JSON and the like)."
+AIVA_KINDS, AIVA_MAX, AIVA_FILES, AIVA_TOTAL = {"pdf", "png", "jpg", "gif", "webp", "heic", "docx", "xlsx", "pptx", "doc", "xls", "pages", "numbers", "key", *TXT}, 10 << 20, 5, 25 << 20
+AIVA_TAKES = "Aiva takes PDFs, photos, Word, Excel and PowerPoint files (old and new), Pages, Numbers and Keynote files, and text files (CSV, XML, JSON and the like)."
 AIVA_UP = {}  # aiva-intake: the last 50 uploads made with aiva=1 (resolved path -> True), the only files a send to Aiva may carry
 
 def sniff(b, name):
@@ -1563,7 +1563,8 @@ def sniff(b, name):
     if b[:4] == b"RIFF" and b[8:12] == b"WEBP": return "webp"
     if b[4:8] == b"ftyp" and b[8:12] in (b"heic", b"heix", b"hevc", b"heim", b"heis", b"mif1", b"msf1"): return "heic"
     if b.startswith(b"%PDF-"): return "pdf"
-    if b[:4] in (b"PK\x03\x04", b"PK\x05\x06"): return "zip"  # docx, xlsx and pptx are told apart once saved
+    if b[:4] in (b"PK\x03\x04", b"PK\x05\x06"): return "zip"  # docx, xlsx and pptx (and Pages, Numbers, Keynote) are told apart once saved
+    if b.startswith(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"): return "ole"  # an old Word or Excel file: told apart once saved
     if b"\0" in b: return None
     import codecs
     try: codecs.getincrementaldecoder("utf8")().decode(b)  # a character cut at the end of the chunk is fine
@@ -1571,10 +1572,18 @@ def sniff(b, name):
     ext = name.rsplit(".", 1)[-1].lower()
     return ext if ext in TXT else "txt"
 
-def office(p):
+def ole(p):
+    """doc or xls by the old Office file's main stream's name, anywhere in it; "ole" for another (an old PowerPoint)."""
+    b = p.read_bytes()
+    return next((k for k, s in (("doc", "WordDocument"), ("xls", "Workbook"), ("xls", "Book")) if s.encode("utf-16-le") in b), "ole")
+
+def office(p, name=""):
     import zipfile
     try: n = zipfile.ZipFile(p).namelist()
     except Exception: return "zip"
+    if "Index/Document.iwa" in n:  # Pages, Numbers and Keynote share their parts: the name says which
+        ext = name.rsplit(".", 1)[-1].lower()
+        return ext if ext in ("pages", "numbers", "key") else "zip"
     return next((e for d, e in (("word/", "docx"), ("xl/", "xlsx"), ("ppt/", "pptx")) if any(x.startswith(d) for x in n)), "zip")
 
 def attached(fs):
@@ -2980,7 +2989,7 @@ class H(BaseHTTPRequestHandler):
         self.connection.settimeout(120)  # a phone that drops off mid-upload mustn't hold a thread for ever
         head = self.rfile.read(min(n, 1 << 20)); ext = None if term else sniff(head, name)  # to a server any file goes as it is
         if not ext and not term: return self.send(415, {"error": f"{name}: that type of file can't be attached."})
-        if av and ext not in AIVA_KINDS | {"zip"}: return self.send(415, {"error": f"{name}: {AIVA_TAKES}"})  # aiva-intake; a zip is checked once saved
+        if av and ext not in AIVA_KINDS | {"zip", "ole"}: return self.send(415, {"error": f"{name}: {AIVA_TAKES}"})  # aiva-intake; a zip or old Office file is checked once saved
         tmp, left = d / f"{secrets.token_hex(8)}.part", n - len(head)
         try:
             with open(tmp, "wb") as fh:
@@ -2991,8 +3000,10 @@ class H(BaseHTTPRequestHandler):
                     fh.write(b); left -= len(b)
             if term: p = tmp  # goes on to the server as it is
             else:
-                if ext == "zip": ext = office(tmp)
-                if av and ext not in AIVA_KINDS: tmp.unlink(); return self.send(415, {"error": f"{name}: {AIVA_TAKES}"})  # aiva-intake: a zip that isn't Word, Excel or PowerPoint
+                if ext == "zip": ext = office(tmp, name)
+                if ext == "ole": ext = ole(tmp)
+                if ext == "ole" or av and ext not in AIVA_KINDS:  # an old Office file that isn't Word or Excel; for Aiva, any kind she doesn't take
+                    tmp.unlink(); return self.send(415, {"error": f"{name}: {AIVA_TAKES}" if av else f"{name}: that type of file can't be attached."})
                 p = tmp.with_suffix(".jpg" if ext == "heic" else "." + ext)
                 if ext == "heic":
                     subprocess.run(["sips", "-s", "format", "jpeg", str(tmp), "--out", str(p)], capture_output=True, timeout=120)
