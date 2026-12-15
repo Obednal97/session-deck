@@ -1436,7 +1436,7 @@ function updateDraftFiles(key,progress){
 }
 // aiva-intake:start  Aiva's chat attaches too (paperclip, paste, drop): its files go to api/upload?aiva=1, which takes only Aiva's kinds, 10 MB each, 5 at a time
 const AVA={max:10<<20,n:5};// no accept list in Aiva's chat: iOS greys out .qif and .ofx, so the server's 415 does the checking
-function attUI(){const el=$('att');el.hidden=!ATT.length;el.innerHTML=ATT.map(a=>`<div class=ach data-id=${a.id} title="${esc(a.name)}">${a.thumb?`<img src="${a.thumb}" alt="">`:FILE+`<span>${esc(a.name)}</span>`}${a.path?'':`<b>${a.pct}%</b><i style="width:${a.pct}%"></i>`}<button aria-label="Remove">×</button></div>`).join('')+'<small class=anote>'+(cur&&cur.aiva?'Aiva takes PDFs, photos, CSV, QIF, OFX and text files: up to 5, 10 MB each.':'Very large files (several GB) are better moved with Syncthing.')+'</small>';
+function attUI(){const el=$('att');el.hidden=!ATT.length;el.innerHTML=ATT.map(a=>`<div class=ach data-id=${a.id} title="${esc(a.name)}">${a.thumb?`<img src="${a.thumb}" alt="">`:FILE+`<span>${esc(a.name)}</span>`}${a.path?'':`<b>${a.pct}%</b><i style="width:${a.pct}%"></i>`}<button aria-label="Remove">×</button></div>`).join('')+'<small class=anote>'+(cur&&cur.aiva?'Aiva takes PDFs, photos, Word, Excel, PowerPoint and text files (CSV, XML, JSON…): up to 5, 10 MB each.':'Very large files (several GB) are better moved with Syncthing.')+'</small>';
  el.querySelectorAll('img').forEach(i=>i.onerror=()=>i.outerHTML=FILE+`<span>${esc(i.parentNode.title)}</span>`);sendBtn()}
 function unattach(a,msg){
  if(COL)return parent.unattach(a,msg);

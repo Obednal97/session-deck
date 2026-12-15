@@ -1551,7 +1551,8 @@ RUPL = {}  # a remote chat's pane -> {server path of each upload ssh_put made fo
 IMG = {"png", "jpg", "gif", "webp"}  # what Claude Code turns into an [Image #N] when its path is pasted
 TXT = {"txt", "csv", "tsv", "json", "md", "log", "xml", "html", "yaml", "yml", "py", "js", "ts", "sql", "sh", "swift", "qif", "ofx"}
 # aiva-intake: what Aiva's chat may attach (HEIC is saved as a JPEG), and its caps; Aiva checks them all again
-AIVA_KINDS, AIVA_MAX, AIVA_FILES, AIVA_TOTAL = {"pdf", "png", "jpg", "gif", "webp", "heic", "csv", "txt", "qif", "ofx"}, 10 << 20, 5, 25 << 20
+AIVA_KINDS, AIVA_MAX, AIVA_FILES, AIVA_TOTAL = {"pdf", "png", "jpg", "gif", "webp", "heic", "docx", "xlsx", "pptx", *TXT}, 10 << 20, 5, 25 << 20
+AIVA_TAKES = "Aiva takes PDFs, photos, Word, Excel and PowerPoint files, and text files (CSV, XML, JSON and the like)."
 AIVA_UP = {}  # aiva-intake: the last 50 uploads made with aiva=1 (resolved path -> True), the only files a send to Aiva may carry
 
 def sniff(b, name):
@@ -2979,7 +2980,7 @@ class H(BaseHTTPRequestHandler):
         self.connection.settimeout(120)  # a phone that drops off mid-upload mustn't hold a thread for ever
         head = self.rfile.read(min(n, 1 << 20)); ext = None if term else sniff(head, name)  # to a server any file goes as it is
         if not ext and not term: return self.send(415, {"error": f"{name}: that type of file can't be attached."})
-        if av and ext not in AIVA_KINDS: return self.send(415, {"error": f"{name}: Aiva takes PDFs, photos, CSV, QIF, OFX and text files."})  # aiva-intake
+        if av and ext not in AIVA_KINDS | {"zip"}: return self.send(415, {"error": f"{name}: {AIVA_TAKES}"})  # aiva-intake; a zip is checked once saved
         tmp, left = d / f"{secrets.token_hex(8)}.part", n - len(head)
         try:
             with open(tmp, "wb") as fh:
@@ -2991,6 +2992,7 @@ class H(BaseHTTPRequestHandler):
             if term: p = tmp  # goes on to the server as it is
             else:
                 if ext == "zip": ext = office(tmp)
+                if av and ext not in AIVA_KINDS: tmp.unlink(); return self.send(415, {"error": f"{name}: {AIVA_TAKES}"})  # aiva-intake: a zip that isn't Word, Excel or PowerPoint
                 p = tmp.with_suffix(".jpg" if ext == "heic" else "." + ext)
                 if ext == "heic":
                     subprocess.run(["sips", "-s", "format", "jpeg", str(tmp), "--out", str(p)], capture_output=True, timeout=120)
