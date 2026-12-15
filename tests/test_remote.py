@@ -1077,5 +1077,15 @@ class AskQuestion(unittest.TestCase):
                           "←  ☒ Restarts  \x1b[48;5;153m☐ Access\x1b[0m  ✔ Submit  →")  # up to 2.1.33x
         self.assertEqual(self.screen(old)["tabs"], [{"label": "Restarts", "done": True, "current": False}, {"label": "Access", "done": False, "current": True}])
 
+    def test_trust_a_folder(self):  # a new folder's trust question, with the lower-case hints Claude Code now writes: was no question, so only the terminal could answer it
+        m = server.parse_menu(TRUST)
+        self.assertEqual(([o["label"] for o in m["options"]], m["selected"], m["mode"]), (["No, exit", "Yes, I trust this folder"], 0, "arrows"))
+        self.assertIsNone(server.parse_menu(TRUST.replace("enter to confirm · esc to cancel", "esc to close")))  # a viewer still isn't one
+
+
+TRUST = (" " + "─" * 60 + "\n Accessing workspace:\n\n /Users/example/projects/demo\n\n Quick safety check: Is this a project you created or one you trust?\n\n"
+         " Files here can run code and change settings without asking.\n Security guide\n\n ❯ No, exit\n   Yes, I trust this folder\n\n"
+         " enter to confirm · esc to cancel\n")
+
 
 if __name__ == "__main__": unittest.main()

@@ -282,8 +282,8 @@ def parse_menu(plain):
     # a question's key hints; viewers (background shells and agents, the resume list) end "Esc to close" and aren't questions
     # The hints sit on one of the last lines (chat text above can quote them) and start the line.
     tail = [i for i, l in enumerate(L) if l.strip()][-3:]
-    F = max((i for i in tail if re.match(r"\s*(Enter to|Esc to|Tab|\u2191|\u2190|Press |\w to )", L[i])  # /model's starts "s to use this session only"
-             and re.search(r"Enter to (confirm|select|submit)|to navigate|Esc to cancel", L[i])
+    F = max((i for i in tail if re.match(r"(?i)\s*(Enter to|Esc to|Tab|\u2191|\u2190|Press |\w to )", L[i])  # /model's starts "s to use this session only"
+             and re.search(r"(?i)Enter to (confirm|select|submit)|to navigate|Esc to cancel", L[i])  # any case: a folder's trust question writes "enter to confirm"
              and not re.search(r"(?i)esc to close|enter to view", L[i])), default=-1)
     if F < 0:  # "Ready to submit your answers?" has no key hints: a numbered ❯ list at the bottom, under a line ending "?"
         end = max((i for i, l in enumerate(L) if l.strip()), default=-1)
