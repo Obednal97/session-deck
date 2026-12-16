@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
 server.TMUX_SOCKS, server.TMUXDIR, server.launchd_run = ["deckcatchtest"], Path(TMP) / f"tmux-{os.getuid()}", lambda *a, **k: None
 server.PROJ, server.RMIR, server.CATCHUP_DIR = Path(TMP, "projects"), Path(TMP, "remote"), Path(TMP, "catchup")
+server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
 
 def line(role, text):
     return json.dumps({"type": role, "cwd": "/root", "timestamp": "2026-11-18T10:00:00Z", "message": {"role": role, "content": [{"type": "text", "text": text}]}}) + "\n"

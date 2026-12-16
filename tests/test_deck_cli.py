@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 import server
 DECK = str(ROOT / "bin" / "deck")
+server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
 
 def chat(pane, title, **kw):
     return {"pane": pane, "session": kw.pop("session", "00000000-0000-0000-0000-00000000000" + pane[-1]), "title": title, "name": "", "cwd": "/tmp/proj", "engine": "claude",
