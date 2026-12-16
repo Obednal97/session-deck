@@ -65,4 +65,20 @@ class T(unittest.TestCase):
     def test_done_refuses_working(self):
         self.chat["working"] = True; self.assertEqual(server.done("t.1"), {"error": "It's still working. Stop it first, or wait."}); self.assertEqual(self.tmcalls, [])
 
+    def test_done_refuses_remote(self):
+        self.chat["remote"] = True
+        for f in (server.done, server.merge): self.assertIn("this Mac's chats only", f("t.1")["error"])
+        self.assertEqual((self.tmcalls, self.pc), ([], []))
+    def test_detached_head_is_blocked_and_kept(self):
+        commit(self.wt, "b"); sh(self.wt, "checkout", "-q", "--detach"); self.assertEqual(self.state()["state"], "blocked")
+        r = server.done("t.1"); self.assertFalse(r["removed"]); self.assertTrue(os.path.isdir(self.wt)); self.assertIn("Can't tell", r["kept"])
+    def test_unknown_branch_is_blocked(self):
+        s = server.merge_state({**server.worktree_of(self.wt), "branch": "no-such"}); self.assertEqual(s["state"], "blocked"); self.assertIn("Can't tell", s["why"])
+    def test_done_keeps_dirty(self):
+        Path(self.wt, "u").write_text("u"); r = server.done("t.1")
+        self.assertFalse(r["removed"]); self.assertIn("uncommitted", r["kept"]); self.assertTrue(os.path.isdir(self.wt))
+    def test_merge_errors_for_blocked_and_nothing(self):
+        self.assertIn("Nothing to merge", server.merge("t.1")["error"])
+        Path(self.r, "a").write_text("changed"); self.assertIn("uncommitted changes", server.merge("t.1")["error"])
+
 if __name__ == "__main__": unittest.main()

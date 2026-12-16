@@ -1356,9 +1356,9 @@ def base_branch(root):
     if not rc and o.strip(): return o.strip().removeprefix("origin/")
     return "main" if not git(root, "rev-parse", "--verify", "-q", "refs/heads/main")[0] else "master"
 
-def worktree_of(cwd):
+def worktree_of(cwd, fresh=False):
     c = _wt.get(cwd)
-    if c and time.time() - c[0] < 60: return c[1]
+    if c and not fresh and time.time() - c[0] < 60: return c[1]
     w = None
     m = re.match(r"(.+)/\.claude/worktrees/([^/]+)", os.path.realpath(cwd)) if cwd and os.path.isdir(cwd) else None
     if m:
@@ -1376,20 +1376,25 @@ def merge_state(w):
     ahead = behind = 0
     dirty = bool(git(w["path"], "status", "--porcelain")[1].strip())
     rc, o = git(root, "rev-list", "--left-right", "--count", f"{base}...{br}")
-    if not rc: behind, ahead = map(int, o.split())
+    ok = bool(br) and not rc
+    if ok: behind, ahead = map(int, o.split())
     def st(state, why=""): return {"state": state, "ahead": ahead, "behind": behind, "dirty": dirty, "why": why}
     if git(root, "status", "--porcelain", "-uno")[1].strip(): return st("blocked", "The main checkout has uncommitted changes: another session may be mid-edit.")
     if cur != base: return st("blocked", f"The main checkout is on {cur or 'no branch'}, not {base}.")
+    if not ok: return st("blocked", f"Can't tell what this worktree holds (no branch, or {base} is missing).")
     if not ahead and not dirty: return st("nothing", f"Nothing to merge: no commits ahead of {base}.")
     if dirty or behind: return st("needs-chat", "Uncommitted changes in the worktree." if dirty else f"The worktree is behind {base}.")
     return st("ready")
 
 def wt_chat(pane):
+    """The chat and its worktree (looked up afresh, not from the cache), or an error for a remote chat."""
     s = re.fullmatch(PANE_RE, pane) and next((x for x in chats() if x["pane"] == pane), None)
-    return s, s and not s.get("remote") and worktree_of(s.get("cwd") or "")
+    if s and s.get("remote"): return s, {"error": "Done and Merge work on this Mac's chats only."}
+    return s, s and worktree_of(s.get("cwd") or "", fresh=True)
 
 def merge(pane):
     s, w = wt_chat(pane)
+    if w and "error" in w: return w
     if not w: return {"error": "That chat isn't in a worktree."}
     ms = merge_state(w); base = w["base"]
     if ms["state"] in ("blocked", "nothing"): return {"error": ms["why"]}
@@ -1404,14 +1409,15 @@ def merge(pane):
 def done(pane):
     s, w = wt_chat(pane)
     if not s: return {"ended": True, "archived": None, "removed": False, "kept": None}
+    if w and "error" in w: return w
     if s.get("working"): return {"error": "It's still working. Stop it first, or wait."}
-    ms = merge_state(w) if w else None
     tm(pane, "kill-pane", "-t", "{P}")  # not /exit: Claude Code asks what to do with the worktree
+    ms = merge_state(w) if w else None  # after the chat has stopped, so nothing is written meanwhile
     sid = s.get("session")
     if sid: prefs_change({"archive": sid})
     MERGES.pop(pane, None); removed, kept = False, None
     if w:
-        if ms["ahead"] or ms["dirty"]: kept = f"The worktree is kept: {w['branch']} isn't merged." if ms["ahead"] else "The worktree is kept: it has uncommitted changes."
+        if ms["state"] != "nothing": kept = "The worktree is kept: " + (f"{w['branch']} isn't merged." if ms["ahead"] else "it has uncommitted changes." if ms["dirty"] else ms["why"])
         elif gitw(w["root"], "worktree", "remove", w["path"])[0]: kept = "The worktree is kept: git wouldn't remove it."
         else: removed = True; gitw(w["root"], "branch", "-d", w["branch"])
     return {"ended": True, "archived": sid, "removed": removed, "kept": kept}
