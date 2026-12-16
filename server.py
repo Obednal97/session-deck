@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Session Deck: shows live tmux Claude Code sessions as chats and types into them.
 Binds 127.0.0.1 (and DECK_SOCKET) only. Needs the token from <DECK_SECRETS>/session-deck.json for every local /api call."""
-import html, http.client, json, os, plistlib, re, secrets, shlex, shutil, socket, stat, subprocess, sys, tempfile, threading, time, urllib.parse, uuid
+import html, http.client, json, os, plistlib, random, re, secrets, shlex, shutil, socket, stat, subprocess, sys, tempfile, threading, time, urllib.parse, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -148,9 +148,9 @@ def term_bridge(h, pane, cols, rows):
                         b = os.read(m, 1 << 16)
                         if not b: break
                         ws_write(c, 2, b)
-            except OSError: pass
+            except Exception: pass
             try: ws_write(c, 8, b""); c.shutdown(socket.SHUT_RDWR)  # wakes the reader below when tmux ended first
-            except OSError: pass
+            except Exception: pass
             done.wait(); os.close(m)  # only once the reader has stopped writing to it
         t = threading.Thread(target=out, daemon=True); t.start()
         while True:
@@ -1617,13 +1617,13 @@ def stop_proc(pane, pid):
                 if p.isdigit() and tree.get(int(p)) == cm.strip()]
     for x in reversed(list(tree)):
         try: os.kill(x, signal.SIGTERM)
-        except OSError: pass
+        except Exception: pass
     for _ in range(12):
         time.sleep(0.25); rest = left()
         if not rest: break
     for x in rest:
         try: os.kill(x, signal.SIGKILL)
-        except OSError: pass
+        except Exception: pass
     _psum[0] = 0
     return {"ok": True, "pid": pid, "stopped": len(tree), "forced": len(rest), "gone": not left()}
 
@@ -1761,7 +1761,8 @@ def worktree_of(cwd, fresh=False):
     return w
 
 GH = shutil.which("gh", path=f"{HOME}/.local/bin:{os.environ.get('PATH', '')}:/usr/local/bin:/opt/homebrew/bin")  # None: no chip, nothing else changes
-_PRB, _PRC, _pr_lock = {}, {}, threading.Lock()  # cwd -> {at, key, busy}; (root, branch) -> {at, pr, busy}
+_PRB, _PRC, _pr_lock, _pr_gate = {}, {}, threading.Lock(), threading.BoundedSemaphore(3)  # cwd -> {at, key, busy, seen}; (root, branch) -> {at, pr, busy, ttl, seen}; at most 3 gh runs at once
+PR_URL = re.compile(r"https://github\.com/")
 
 def pr_reduce(j):
     """gh's `pr view --json` (number, url, state, isDraft, mergedAt, statusCheckRollup) as {number, url, state, checks}, or None."""
@@ -1774,42 +1775,55 @@ def pr_reduce(j):
         if r in ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"): fail += 1
         elif (c.get("status") and c["status"] != "COMPLETED") or r in ("", "PENDING", "EXPECTED"): pend += 1
         else: ok += 1  # success, neutral, skipped or cancelled (a superseded run)
-    return {"number": j["number"], "url": j.get("url") or "", "state": state, "checks": "failing" if fail else "pending" if pend else "passing" if ok else "none"}
+    u = j.get("url")
+    return {"number": j["number"], "url": u if isinstance(u, str) and PR_URL.match(u) else "", "state": state, "checks": "failing" if fail else "pending" if pend else "passing" if ok else "none"}
 
 def pr_fetch(root, branch):
-    """(pr or None, ttl seconds). No PR is cached as well; any other failure (offline, signed out) is tried again soon."""
+    """(pr, ttl seconds). pr is None for no pull request (cached as well) and False when gh failed (offline, signed out, timeout): the caller keeps what it had."""
     try:
-        r = subprocess.run([GH, "pr", "view", branch, "--json", "number,url,state,isDraft,mergedAt,statusCheckRollup,reviewDecision"], cwd=root, capture_output=True,
-                           text=True, timeout=30, stdin=subprocess.DEVNULL, env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
-        if r.returncode: return None, 300 if "no pull requests found" in r.stderr else 60
+        with _pr_gate:
+            r = subprocess.run([GH, "pr", "view", branch, "--json", "number,url,state,isDraft,mergedAt,statusCheckRollup,reviewDecision"], cwd=root, capture_output=True,
+                               text=True, timeout=30, stdin=subprocess.DEVNULL, env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
+        if r.returncode: return (None, 300) if "no pull requests found" in r.stderr else (False, 60)
         pr = pr_reduce(json.loads(r.stdout))
-    except (OSError, ValueError, subprocess.SubprocessError): return None, 60
+    except (OSError, ValueError, subprocess.SubprocessError): return False, 60
     return pr, 60 if pr and pr["checks"] == "pending" else 300
 
 def _pr_job(cwd):
-    key = None
+    key, e = None, None
     try:
-        top, br = git(cwd, "rev-parse", "--show-toplevel"), git(cwd, "branch", "--show-current")
-        if not top[0] and not br[0] and br[1].strip():
-            key = (top[1].strip(), br[1].strip())
-            if key[1] == base_branch(key[0]): key = None
-    except OSError: pass
-    with _pr_lock:
-        _PRC[cwd] = {"at": time.time(), "key": key, "busy": False}
-        e = _PRB.setdefault(key, {"at": 0, "pr": None, "busy": False, "ttl": 0}) if key else None
-        if not e or e["busy"] or time.time() - e["at"] < e["ttl"]: return
-        e["busy"] = True
-    try: pr, ttl = pr_fetch(*key)
-    except Exception: pr, ttl = None, 60
-    with _pr_lock: e.update(at=time.time(), pr=pr, ttl=ttl, busy=False)
+        try:
+            top, br = git(cwd, "rev-parse", "--show-toplevel"), git(cwd, "branch", "--show-current")
+            if not top[0] and not br[0] and br[1].strip() and not br[1].strip().isdigit():  # gh would read a number as a PR number
+                key = (top[1].strip(), br[1].strip())
+                if key[1] == base_branch(key[0]): key = None
+        except Exception: pass
+        now = time.time()
+        with _pr_lock:
+            _PRC[cwd] = {"at": now, "key": key, "busy": True, "seen": _PRC.get(cwd, {}).get("seen", now)}
+            for d in (_PRC, _PRB):
+                for k in [k for k, v in d.items() if now - v["seen"] > 600 and not v["busy"]]: del d[k]
+            e = _PRB.setdefault(key, {"at": 0, "pr": None, "busy": False, "ttl": 0, "seen": now}) if key else None
+            if not e or e["busy"] or now - e["at"] < e["ttl"]: e = None; return
+            e["busy"] = True
+        try: pr, ttl = pr_fetch(*key)
+        except Exception: pr, ttl = False, 60
+        with _pr_lock: e.update(at=time.time(), ttl=ttl * random.uniform(.85, 1.15), **({} if pr is False else {"pr": pr}))  # a failed run keeps the old answer
+    finally:
+        with _pr_lock:
+            if e: e["busy"] = False
+            if cwd in _PRC: _PRC[cwd]["busy"] = False
 
 def pr_of(cwd):
     """The chat's branch's pull request from the cache; a stale or missing entry is refreshed in the background, never waited for."""
     if not GH or not cwd or not os.path.isdir(cwd): return None
     with _pr_lock:
-        c = _PRC.get(cwd) or {"at": 0, "key": None, "busy": False}; e = _PRB.get(c["key"]) if c["key"] else None
-        stale = time.time() - c["at"] > 30 or (e is not None and not e["busy"] and time.time() - e["at"] >= e["ttl"])
-        if stale and not c["busy"]: _PRC[cwd] = {**c, "busy": True}; threading.Thread(target=_pr_job, args=(cwd,), daemon=True).start()
+        now = time.time(); c = _PRC.get(cwd) or {"at": 0, "key": None, "busy": False}; e = _PRB.get(c["key"]) if c["key"] else None
+        c["seen"] = now
+        if e: e["seen"] = now
+        stale = now - c["at"] > 30 or (e is not None and not e["busy"] and now - e["at"] >= e["ttl"])
+        if stale and not c["busy"]: c["busy"] = True; threading.Thread(target=_pr_job, args=(cwd,), daemon=True).start()
+        _PRC[cwd] = c
         return e and e["pr"]
 
 def merge_state(w):
@@ -2102,21 +2116,21 @@ def watch_once():
             if p in MERGES and w["busy"] > MERGES[p]["at"]: MERGES.pop(p, None); threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # the turn that got the request; the notice replaces "done"
             elif now - w["busy"] >= 20: msg = {"kind": "done", "body": None}
         pr, ci = s.get("pr"), w.get("ci"); w["ci"] = pr and pr["checks"]
-        if not msg and pr and ci == "pending" and pr["checks"] == "failing": msg = {"kind": "ci", "body": f"CI failed on #{pr['number']}"}
+        ci_msg = {"kind": "ci", "body": f"CI failed on #{pr['number']}"} if pr and ci == "pending" and pr["checks"] == "failing" else None  # its own push, whatever else this tick says
         if busy and not w["busy"]: w["fin"] = 0  # a new turn: the old reply is no longer the news
         w["need"], w["busy"] = a == "needs", (w["busy"] or now) if busy else None
-        if not msg: continue
-        viewers = {d for (vp, d), t in VIEW.items() if vp == p and now - t < 8}  # only the device looking at it is spared
-        n = sum(attn(x) is not None for x in live)
-        def send(s=s, p=p, w=w, msg=msg, viewers=viewers, n=n):
-            if msg["body"] is None: msg["body"] = last_reply(s["session"], s.get("host")) or "Finished."
-            dup = now - w["sent"].get(msg["body"], 0) < 60
-            print(f"push {msg['kind']} {p} {s['title'] or s['name']!r}: {msg['body'][:80]!r}" + (" (skipped: repeat)" if dup else ""), flush=True)
-            if dup: return
-            w["sent"] = {k: v for k, v in w["sent"].items() if now - v < 60} | {msg["body"]: now}
-            if push_subs(): print("  ->", [(x.get("name") or "?", c) for x, c in push_all({"title": s["title"] or s["name"], "body": msg["body"], "pane": p, "n": n}, viewers)], flush=True)
-        if s.get("remote") and msg["body"] is None: threading.Thread(target=send, daemon=True).start()  # the reply comes over ssh: never hold the watcher
-        else: send()
+        for msg in [m for m in (msg, ci_msg) if m]:
+            viewers = {d for (vp, d), t in VIEW.items() if vp == p and now - t < 8}  # only the device looking at it is spared
+            n = sum(attn(x) is not None for x in live)
+            def send(s=s, p=p, w=w, msg=msg, viewers=viewers, n=n):
+                if msg["body"] is None: msg["body"] = last_reply(s["session"], s.get("host")) or "Finished."
+                dup = now - w["sent"].get(msg["body"], 0) < 60
+                print(f"push {msg['kind']} {p} {s['title'] or s['name']!r}: {msg['body'][:80]!r}" + (" (skipped: repeat)" if dup else ""), flush=True)
+                if dup: return
+                w["sent"] = {k: v for k, v in w["sent"].items() if now - v < 60} | {msg["body"]: now}
+                if push_subs(): print("  ->", [(x.get("name") or "?", c) for x, c in push_all({"title": s["title"] or s["name"], "body": msg["body"], "pane": p, "n": n}, viewers)], flush=True)
+            if s.get("remote") and msg["body"] is None: threading.Thread(target=send, daemon=True).start()  # the reply comes over ssh: never hold the watcher
+            else: send()
     for p in [p for p in WATCH if p not in {s["pane"] for s in live}]: del WATCH[p]
     for p in [p for p in MERGES if p not in {s["pane"] for s in live}]: MERGES.pop(p, None)
     for p in list(MERGES):
@@ -2515,7 +2529,7 @@ def artifacts():
     fs = {}
     for f in [*PROJ.glob("*/*.jsonl"), *PROJ.glob("*/*/subagents/*.jsonl")]:
         try: s = f.stat(); fs[str(f)] = (s.st_mtime, s.st_size)
-        except OSError: pass
+        except Exception: pass
     for k in [k for k in _arts if k not in fs]: del _arts[k]
     new = [f for f, k in fs.items() if _arts.get(f, (None,))[0] != k]
     for f, recs in art_lines(new).items(): _arts[f] = (fs[f], recs)
@@ -4007,7 +4021,7 @@ if __name__ == "__main__":
     import socketserver
     for f in (STORE, PUSH_FILE, JOB_INFO, RUNS_FILE):  # older versions left these 0644
         try: os.chmod(f, 0o600)
-        except OSError: pass
+        except Exception: pass
     atm("kill-server")  # sign-ins a previous run of this deck left waiting
     for d in Path(tempfile.gettempdir()).glob(AUTH_SOCK + "-token.*"): shutil.rmtree(d, ignore_errors=True)
     srvs = [ThreadingHTTPServer(("127.0.0.1", p), H) for p in (PORT, TS_PORT) if p]  # 0 turns a port off

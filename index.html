@@ -655,7 +655,7 @@ const sessionOrder=(a,b)=>rank(b)-rank(a)||Number(!!b.working)-Number(!!a.workin
 const stateName=s=>rank(s)==2?'Needs you':rank(s)==1?'New reply':s.working?'Working':'Idle';
 const PRT={pending:'checks running',failing:'checks failing',passing:'checks passing',none:'no checks'};
 const prCls=p=>p.state=='open'?p.checks=='none'?'open':p.checks:p.state;// open with no checks yet keeps the base look: yellow only while checks run
-const prChip=s=>{const p=s.pr;return p&&/^https:\/\//.test(p.url)?`<i class="pr ${prCls(p)}" data-pr="${esc(p.url)}" role=link title="Pull request #${p.number}: ${p.state}${p.state=='open'||p.state=='draft'?', '+PRT[p.checks]:''}">#${p.number}</i>`:''};
+const prChip=s=>{const p=s.pr;return p&&/^https:\/\/github\.com\//.test(p.url)?`<i class="pr ${prCls(p)}" data-pr="${esc(p.url)}" role=link title="Pull request #${p.number}: ${p.state}${p.state=='open'||p.state=='draft'?', '+PRT[p.checks]:''}">#${p.number}</i>`:''};
 function prUI(){const b=$('prc'),s=cur&&cur.pane&&chatOf(cur.pane),p=s&&s.pr,h=prChip(s||{});b.hidden=!h;if(h){b.className='pr '+prCls(p);b.dataset.pr=p.url;b.textContent='#'+p.number;b.title=h.match(/title="([^"]*)"/)[1]}}
 const crowL=(s,r)=>{
  const k=rank(s),title=esc(s.title||s.name||'Untitled chat'),place=r==null?proj(s.cwd):sub(s.cwd,r);

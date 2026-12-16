@@ -27,12 +27,12 @@ def run(name, status="COMPLETED", conclusion="SUCCESS"):
             "name": name, "startedAt": "2026-01-01T00:00:00Z", "status": status, "workflowName": "CI"}
 def ctx(state): return {"__typename": "StatusContext", "context": "deploy", "startedAt": "2026-01-01T00:00:00Z", "state": state, "targetUrl": "https://example.com/d"}
 def pr(checks, state="OPEN", draft=False, merged=None, n=123):
-    return {"isDraft": draft, "mergedAt": merged, "number": n, "reviewDecision": "", "state": state, "statusCheckRollup": checks, "url": f"https://example.com/o/r/pull/{n}"}
+    return {"isDraft": draft, "mergedAt": merged, "number": n, "reviewDecision": "", "state": state, "statusCheckRollup": checks, "url": f"https://github.com/o/r/pull/{n}"}
 
 class Reduce(unittest.TestCase):
     def test_states(self):
         r = server.pr_reduce
-        self.assertEqual(r(pr([run("a"), run("b", conclusion="SKIPPED")])), {"number": 123, "url": "https://example.com/o/r/pull/123", "state": "open", "checks": "passing"})
+        self.assertEqual(r(pr([run("a"), run("b", conclusion="SKIPPED")])), {"number": 123, "url": "https://github.com/o/r/pull/123", "state": "open", "checks": "passing"})
         self.assertEqual(r(pr([], draft=True))["state"], "draft")
         self.assertEqual(r(pr([], state="CLOSED"))["state"], "closed")
         self.assertEqual(r(pr([], state="MERGED", merged="2026-01-01T00:00:00Z"))["state"], "merged")
@@ -50,6 +50,11 @@ class Reduce(unittest.TestCase):
         self.assertEqual(c(run("a", conclusion="TIMED_OUT")), "failing")
         self.assertEqual(c(ctx("SUCCESS"), run("a", conclusion="NEUTRAL"), run("b", conclusion="CANCELLED")), "passing")
         self.assertEqual(c(run("a", conclusion="SKIPPED")), "passing")
+
+    def test_url_must_be_github(self):
+        for u in ("https://example.com/o/r/pull/1", "http://github.com/o/r/pull/1", "javascript:alert(1)", "https://github.com.evil.example/x", None, 5):
+            self.assertEqual(server.pr_reduce({**pr([]), "url": u})["url"], "")
+        self.assertEqual(server.pr_reduce(pr([]))["url"], "https://github.com/o/r/pull/123")
 
     def test_junk(self):
         for j in (None, [], {}, {"number": "1"}, "x"): self.assertIsNone(server.pr_reduce(j))
@@ -77,10 +82,22 @@ class Fetch(unittest.TestCase):
     def test_ttls(self):
         self.fake(out=json.dumps(pr([run("a")]))); self.assertEqual(server.pr_fetch("/r", "b")[1], 300)
         self.fake(rc=1, err='no pull requests found for branch "b"'); self.assertEqual(server.pr_fetch("/r", "b"), (None, 300))
-        self.fake(rc=1, err="HTTP 401"); self.assertEqual(server.pr_fetch("/r", "b"), (None, 60))
-        self.fake(out="not json"); self.assertEqual(server.pr_fetch("/r", "b"), (None, 60))
-        self.fake(exc=subprocess.TimeoutExpired("gh", 30)); self.assertEqual(server.pr_fetch("/r", "b"), (None, 60))
-        self.fake(exc=FileNotFoundError()); self.assertEqual(server.pr_fetch("/r", "b"), (None, 60))
+        self.fake(rc=1, err="HTTP 401"); self.assertEqual(server.pr_fetch("/r", "b"), (False, 60))  # False: failed, keep the old answer
+        self.fake(out="not json"); self.assertEqual(server.pr_fetch("/r", "b"), (False, 60))
+        self.fake(exc=subprocess.TimeoutExpired("gh", 30)); self.assertEqual(server.pr_fetch("/r", "b"), (False, 60))
+        self.fake(exc=FileNotFoundError()); self.assertEqual(server.pr_fetch("/r", "b"), (False, 60))
+
+    def test_at_most_three_gh_runs_at_once(self):
+        live, top, lock, gate = [0], [0], threading.Lock(), threading.Event()
+        def f(argv, **k):
+            with lock: live[0] += 1; top[0] = max(top[0], live[0])
+            gate.wait(2)
+            with lock: live[0] -= 1
+            return subprocess.CompletedProcess(argv, 1, "", "no pull requests found")
+        server.subprocess.run = f
+        ts = [threading.Thread(target=server.pr_fetch, args=("/r", f"b{i}")) for i in range(8)]
+        [t.start() for t in ts]; time.sleep(.3); gate.set(); [t.join(5) for t in ts]
+        self.assertEqual(top[0], 3)
 
 class Cache(unittest.TestCase):
     def setUp(self):
@@ -105,7 +122,7 @@ class Cache(unittest.TestCase):
         r = repo(); self.ans = ({"number": 1, "url": "u", "state": "open", "checks": "pending"}, 60); server.pr_of(r); self.settle()
         for _ in range(3): server.pr_of(r); self.settle()
         self.assertEqual(len(self.calls), 1)
-        server._PRB[(r, "feat")]["at"] -= 61; server._PRC[r]["at"] -= 31
+        server._PRB[(r, "feat")]["at"] -= 100; server._PRC[r]["at"] -= 31
         self.ans = ({"number": 1, "url": "u", "state": "open", "checks": "failing"}, 300)
         self.assertEqual(server.pr_of(r)["checks"], "pending"); self.settle()  # the old one is served while the refresh runs
         self.assertEqual(len(self.calls), 2); self.assertEqual(server.pr_of(r)["checks"], "failing")
@@ -133,6 +150,37 @@ class Cache(unittest.TestCase):
         for c in ("", None, "/nope/not/here"): self.assertIsNone(server.pr_of(c))
         self.assertEqual(self.calls, [])
 
+    def entry(self, r): return server._PRB[(r, "feat")]
+    def test_failed_run_keeps_the_old_answer_and_retries_soon(self):
+        r = repo(); P = {"number": 1, "url": "u", "state": "open", "checks": "pending"}; self.ans = (P, 60); server.pr_of(r); self.settle()
+        self.entry(r)["at"] -= 100; self.ans = (False, 60); server.pr_of(r); self.settle()
+        self.assertEqual(server.pr_of(r), P); self.assertLess(self.entry(r)["ttl"], 70); self.assertFalse(self.entry(r)["busy"])
+        self.entry(r)["at"] -= 100; self.ans = (None, 300); server.pr_of(r); self.settle()  # a real "no pull request" does clear it
+        self.assertIsNone(server.pr_of(r))
+
+    def test_ttl_is_staggered(self):
+        self.ans = (None, 300); ts = set()
+        for _ in range(6):
+            r = repo(); server.pr_of(r); self.settle(); ts.add(self.entry(r)["ttl"] if (r, "feat") in server._PRB else 0)
+        self.assertGreater(len(ts), 1); self.assertTrue(all(255 <= t <= 345 for t in ts))
+
+    def test_busy_cleared_when_the_job_fails(self):
+        r = repo(); server.pr_fetch = lambda *a: 1 / 0; server.pr_of(r); self.settle()
+        self.assertFalse(server._PRC[r]["busy"]); self.assertFalse(self.entry(r)["busy"])
+        orig = server.git
+        try:
+            server.git = lambda *a, **k: 1 / 0; server._PRC[r]["at"] -= 100; server.pr_of(r); self.settle()
+        finally: server.git = orig
+        self.assertFalse(server._PRC[r]["busy"])
+
+    def test_old_entries_are_pruned_and_numeric_branches_skipped(self):
+        r = repo(); server.pr_of(r); self.settle()
+        for d in (server._PRC, server._PRB):
+            for v in d.values(): v["seen"] -= 700
+        r2 = repo("123"); server.pr_of(r2); self.settle()
+        self.assertNotIn(r, server._PRC); self.assertNotIn((r, "feat"), server._PRB)
+        self.assertIsNone(server._PRC[r2]["key"]); self.assertEqual(self.calls, [(r, "feat")])
+
     def test_worktree_chat(self):
         r = repo(None); wt = f"{r}/.claude/worktrees/w"; sh(r, "worktree", "add", "-q", "-b", "worktree-w", wt)
         self.ans = ({"number": 9, "url": "u", "state": "draft", "checks": "none"}, 300); server.pr_of(wt); self.settle()
@@ -155,6 +203,11 @@ class Push(unittest.TestCase):
         self.checks("failing"); self.assertEqual([p["body"] for p in self.pushed], ["CI failed on #123"])
         self.assertEqual(self.pushed[0]["title"], "T"); self.assertEqual(self.pushed[0]["pane"], "t.1")
         self.checks("failing"); self.assertEqual(len(self.pushed), 1)
+
+    def test_ci_push_is_its_own_push_beside_needs(self):
+        self.checks("pending")
+        self.chat["menu"] = {"question": "Proceed?"}; self.checks("failing")
+        self.assertEqual(sorted(p["body"] for p in self.pushed), ["CI failed on #123", "Needs you: Proceed?"])
 
     def test_other_changes_are_quiet(self):
         self.checks("pending"); self.checks("passing"); self.checks("failing"); self.checks("pending"); self.checks("none")
