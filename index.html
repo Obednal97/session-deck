@@ -1018,9 +1018,9 @@ function lifeButtons(d){const p=cur.pane,id=cur.session,cwd=d.cwd||cur.cwd,t=cur
 const wtBtns=(p,wt)=>live.some(x=>x.pane==p)?(wt?`<button class=pick id=mgb style="text-align:center">Merge into ${esc(wt.base)}</button>`:'')+'<button class=pick id=dnb style="text-align:center">Done</button>':'';
 function wtWire(p){
  if($('mgb'))$('mgb').onclick=async()=>{const b=$('mgb');b.onclick=null;b.textContent='Merging…';let r;try{r=await api('/api/merge',{pane:p})}catch(e){hideSheet();return toast(e.reason||'Couldn\'t merge.')}
-  hideSheet();toast(r.asked?'Asked the chat to rebase and commit. You\'ll get a notification when it\'s merged.':`Merged ${r.merged} commit${r.merged==1?'':'s'} into ${r.base}`)}
+  hideSheet();list();toast(r.asked?'Asked the chat to rebase and commit. You\'ll get a notification when it\'s merged.':`Merged ${r.merged} commit${r.merged==1?'':'s'} into ${r.base}`)}
  if($('dnb'))twice($('dnb'),'Tap again to finish and archive',async()=>{$('dnb').onclick=null;let r;try{r=await api('/api/done',{pane:p})}catch(e){hideSheet();return toast(e.reason||'Couldn\'t finish the chat.')}
-  await list();hideSheet();toast(r.kept?'Done: archived. Worktree kept: '+r.kept.replace(/^The worktree is kept: /,''):'Done: archived'+(r.removed?' and worktree removed':''));if(cur&&cur.pane==p)home()})}
+  await list();hideSheet();toast('Done'+(r.archived?': archived':'')+(r.kept?'. Worktree kept: '+r.kept.replace(/^The worktree is kept: /,''):r.removed?(r.archived?' and':':')+' worktree removed':''));if(cur&&cur.pane==p)home()})}
 function twice(b,label,fn){const t=b.textContent;b.onclick=()=>{if(b.dataset.armed){delete b.dataset.armed;return fn()}b.dataset.armed=1;b.textContent=label;setTimeout(()=>{if(b.dataset.armed){delete b.dataset.armed;b.textContent=t}},4000)}}
 async function endChat(p){const b=$('endb'),gone=()=>!chatOf(p),done=m=>{hideSheet();toast(m);if(cur&&cur.pane==p)home()};
  b.onclick=null;b.textContent='Ending…';if((await api('/api/end',{pane:p})).gone)return done('Chat already ended');

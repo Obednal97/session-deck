@@ -1,5 +1,5 @@
 """Merge and Done for worktree chats, against real temp git repos."""
-import os, subprocess, sys, tempfile, unittest
+import os, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
 TMP = tempfile.mkdtemp()
@@ -25,7 +25,7 @@ def repo():
 class T(unittest.TestCase):
     def setUp(self):
         self.r, self.wt = repo(); server._wt.clear(); server.MERGES.clear()
-        self.chat = {"pane": "t.1", "cwd": self.wt, "working": False, "session": "sid1"}
+        self.chat = {"pane": "t.1", "cwd": self.wt, "working": False, "session": "sid1", "state": None, "menu": None}
         self.orig = (server.chats, server.deliver, server.tm, server.prefs_change)
         self.sent, self.tmcalls, self.pc = [], [], []
         server.chats = lambda: [self.chat]
@@ -93,5 +93,28 @@ class T(unittest.TestCase):
     def test_finish_merge_still_dirty(self):
         server.MERGES["t.1"] = {"at": 0, "base": "main"}; commit(self.wt, "b"); Path(self.wt, "u").write_text("u")
         self.assertTrue(self.finish()["body"].startswith("Merge needs you: ")); self.assertEqual(server.MERGES, {}); self.assertEqual(self.sent, [])
+
+    def watch(self, busy, ms=()):
+        self.chat.update(state=None, menu=None, working=busy, title="Feat", name="feat"); server.watch_once()
+    def test_merge_asked_mid_turn_waits_for_the_next_turn(self):
+        fin = []; orig = server.finish_merge; server.finish_merge = lambda p, fail=None: fin.append((p, fail))
+        try:
+            server.WATCH.clear(); self.watch(False); self.watch(True); w = server.WATCH["t.1"]; w["busy"] -= 30
+            commit(self.wt, "b"); Path(self.wt, "u").write_text("u"); server.MERGES["t.1"] = {"at": time.time(), "base": "main"}  # asked while the turn was running
+            self.watch(False); time.sleep(0.2); self.assertEqual(fin, [])  # the turn that was running isn't the answer; the chat isn't ready either
+            self.watch(True); server.WATCH["t.1"]["busy"] = time.time() + 1; self.watch(False); time.sleep(0.2); self.assertEqual(fin, [("t.1", None)])
+        finally: server.finish_merge = orig; server.WATCH.clear()
+    def test_merge_expires_and_idle_ready_finishes(self):
+        fin = []; orig = server.finish_merge; server.finish_merge = lambda p, fail=None: fin.append((p, fail))
+        try:
+            server.WATCH.clear(); self.watch(False); server.MERGES["t.1"] = {"at": time.time() - 7300, "base": "main"}; self.watch(False); time.sleep(0.2)
+            self.assertEqual(fin, [("t.1", "the chat didn't finish getting ready in time.")]); fin.clear(); server.MERGES.clear()
+            commit(self.wt, "b"); server.MERGES["t.1"] = {"at": time.time(), "base": "main"}; self.watch(False); time.sleep(0.2); self.assertEqual(fin, [("t.1", None)])
+        finally: server.finish_merge = orig; server.WATCH.clear()
+    def test_finish_merge_expired_message(self):
+        server.MERGES["t.1"] = {"at": 0, "base": "main"}; got = []; orig = server.push_all; server.push_all = lambda m, skip=(): got.append(m) or []
+        try: server.finish_merge("t.1", "the chat didn't finish getting ready in time.")
+        finally: server.push_all = orig
+        self.assertEqual(got[0]["body"], "Merge needs you: the chat didn't finish getting ready in time."); self.assertEqual(server.MERGES, {})
 
 if __name__ == "__main__": unittest.main()

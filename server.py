@@ -1409,15 +1409,17 @@ def ff(pane, w, ms):
     MERGES.pop(pane, None)
     return {"merged": ms["ahead"], "base": w["base"]}
 
-def finish_merge(pane):
-    """A merge asked of the chat, now its turn has ended: fast-forward if it's ready, else tell the user once. Returns the push message."""
+def finish_merge(pane, fail=None):
+    """A merge asked of the chat, now it has acted: fast-forward if it's ready, else tell the user once (fail: why it can't be). Returns the push message."""
     MERGES.pop(pane, None)
-    s, w = wt_chat(pane); ms = w and "error" not in w and merge_state(w)
-    r = ff(pane, w, ms) if ms and ms["state"] == "ready" else {"error": ms["why"] if ms else "The chat or its worktree is gone."}
-    n = r.get("merged")
-    msg = {"title": s and (s.get("title") or s.get("name")) or pane, "pane": pane, "n": 1,
-           "body": f"Merged {n} commit{'' if n == 1 else 's'} into {r['base']}" if n else "Merge needs you: " + r["error"]}
-    push_all(msg); return msg
+    try:
+        s, w = wt_chat(pane); ms = w and "error" not in w and merge_state(w)
+        r = {"error": fail} if fail else ff(pane, w, ms) if ms and ms["state"] == "ready" else {"error": ms["why"] if ms else "The chat or its worktree is gone."}
+        n = r.get("merged")
+        msg = {"title": s and (s.get("title") or s.get("name")) or pane, "pane": pane, "n": sum(attn(x) is not None for x in chats()),
+               "body": f"Merged {n} commit{'' if n == 1 else 's'} into {r['base']}" if n else "Merge needs you: " + r["error"]}
+        push_all(msg); return msg
+    except Exception as e: print("merge:", e, flush=True)
 
 def done(pane):
     s, w = wt_chat(pane)
@@ -1539,8 +1541,8 @@ def watch_once():
             msg = {"kind": "needs", "body": "Needs you: " + (q if len(q) <= 128 else q[:127] + "…")}
         elif w["busy"] and not busy and a != "needs":
             w["fin"] = now
-            if now - w["busy"] >= 20: msg = {"kind": "done", "body": None}
-        if p in MERGES and w["busy"] and not busy and a != "needs": threading.Thread(target=finish_merge, args=(p,), daemon=True).start()
+            if p in MERGES and w["busy"] > MERGES[p]["at"]: threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # the turn that got the request; the notice replaces "done"
+            elif now - w["busy"] >= 20: msg = {"kind": "done", "body": None}
         if busy and not w["busy"]: w["fin"] = 0  # a new turn: the old reply is no longer the news
         w["need"], w["busy"] = a == "needs", (w["busy"] or now) if busy else None
         if not msg: continue
@@ -1556,6 +1558,10 @@ def watch_once():
         if s.get("remote") and msg["body"] is None: threading.Thread(target=send, daemon=True).start()  # the reply comes over ssh: never hold the watcher
         else: send()
     for p in [p for p in WATCH if p not in {s["pane"] for s in live}]: del WATCH[p]
+    for p, m in list(MERGES.items()):
+        w = WATCH.get(p); s = next((x for x in live if x["pane"] == p), None)
+        if now - m["at"] > 7200: threading.Thread(target=finish_merge, args=(p, "the chat didn't finish getting ready in time."), daemon=True).start()
+        elif s and w and not w["busy"] and attn(s) != "needs" and (wt := worktree_of(s.get("cwd") or "")) and merge_state(wt)["state"] == "ready": threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # a turn too short to see
 
 def end_chat(pane):
     """/exit in the pane, after clearing a question or a draft. Claude may still ask something first."""
