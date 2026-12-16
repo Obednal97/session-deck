@@ -953,8 +953,8 @@ class CodexScreen(unittest.TestCase):
         bar = "\u203a Ask Codex to do anything\n  GPT-6.2-Sol high \u00b7 ~/x\n"
         for screen, working, state in (("\u2022 pong\n" + bar, False, None),
                                        ("\u2022 Working (3s \u2022 esc to interrupt)\n" + bar, True, None),
-                                       ("  Trust this folder?\n\n\u203a 1. Trust and continue\n  2. Back\n", False, "waiting"),
-                                       ("\x1b[1m  Run this command?\x1b[0m\n\u203a \x1b[7m1. Yes, proceed\x1b[0m\n  esc to interrupt\n", False, "waiting")):
+                                       ("\u203a 1. Trust and continue\n  2. Back\n" + bar, False, None),  # a numbered list in the chat
+                                       ("\x1b[1m  Run this command?\x1b[0m\n\u203a \x1b[7m1. Yes, proceed\x1b[0m\n\n  Press enter to confirm or esc to cancel\n", False, "waiting")):
             server.tm = lambda *a, s=screen: s
             sc = server.codex_screen("decktest.1")
             self.assertEqual((sc["working"], sc["state"], sc["menu"]), (working, state, None), screen)

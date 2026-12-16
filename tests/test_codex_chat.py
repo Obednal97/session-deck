@@ -21,8 +21,8 @@ CWD = str(Path(TMP, "demo").resolve())
 
 def rec(kind, payload, ts="2026-12-01T10:00:00.000Z"): return json.dumps({"timestamp": ts, "type": kind, "payload": payload}, separators=(",", ":")) + "\n"
 def done(item, ts="2026-12-01T10:00:01.000Z"): return rec("event_msg", {"type": "item_completed", "thread_id": SID, "turn_id": "t1", "item": item}, ts)
-def meta(sid=SID, cwd=CWD, ts="2026-12-01T10:00:00.000Z"):
-    return rec("session_meta", {"id": sid, "session_id": sid, "timestamp": ts, "cwd": cwd, "originator": "codex-tui", "cli_version": "0.177.4",
+def meta(sid=SID, cwd=CWD, ts="2026-12-01T10:00:00.000Z", orig="codex-tui", src="user"):
+    return rec("session_meta", {"id": sid, "session_id": sid, "timestamp": ts, "cwd": cwd, "originator": orig, "thread_source": src, "cli_version": "0.177.4",
                                 "base_instructions": {"text": "You are a coding agent."}, "git": {"branch": "main"}}, ts)
 
 TURN = (meta()
@@ -53,9 +53,9 @@ TURN = (meta()
         + rec("response_item", {"type": "message", "role": "assistant", "id": "m2", "content": [{"type": "output_text", "text": "Changed it."}], "phase": "final_answer"})
         + rec("event_msg", {"type": "token_count", "rate_limits": {}}) + rec("event_msg", {"type": "task_complete", "turn_id": "t1", "last_agent_message": "Changed it."}))
 
-def rollout(sid=SID, body=None, day="2026/12/01", cwd=CWD, ts="2026-12-01T10:00:00.000Z"):
+def rollout(sid=SID, body=None, day="2026/12/01", cwd=CWD, ts="2026-12-01T10:00:00.000Z", **k):
     f = CH / "sessions" / day / f"rollout-{day.replace('/', '-')}T10-00-00-{sid}.jsonl"; f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(body if body is not None else meta(sid, cwd, ts)); return f
+    f.write_text(body if body is not None else meta(sid, cwd, ts, **k)); return f
 
 class Items(unittest.TestCase):
     def setUp(self):
@@ -110,44 +110,67 @@ class Items(unittest.TestCase):
         finally: server.CATCHUP_CMD = old
         self.assertEqual(ran, [SID])
 
-class Match(unittest.TestCase):
-    """A Codex pane's own rollout: the file its process has open (a chat run without the shared background server, as the deck starts
-    them), else the newest for its folder created since it started that no other pane has (the shared server writes every chat's file)."""
+class Title(unittest.TestCase):
     def setUp(self):
-        import shutil; shutil.rmtree(CH, ignore_errors=True); os.environ["CODEX_HOME"] = str(CH); server._cxm.clear()
-        self.now = time.time(); day = time.strftime("%Y/%m/%d")
-        iso = lambda t: time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(t))
-        self.old = rollout("01a20000-0000-7000-8000-0000000000a1", day=day, ts=iso(self.now - 3600))  # an earlier chat in the folder
-        self.mine = rollout("01a20000-0000-7000-8000-0000000000a2", day=day, ts=iso(self.now - 50))
-        self.other = rollout("01a20000-0000-7000-8000-0000000000a3", day=day, cwd="/work/other", ts=iso(self.now - 40))
-        self.held = rollout("01a20000-0000-7000-8000-0000000000a4", day=day, ts=iso(self.now - 20))
-        for f, t in ((self.old, 3600), (self.mine, 30), (self.other, 10), (self.held, 5)): os.utime(f, (self.now - t, self.now - t))
+        import shutil; shutil.rmtree(CH, ignore_errors=True); os.environ["CODEX_HOME"] = str(CH); server._cache.clear()
+    def test_cached_until_the_index_or_the_rollout_changes(self):
+        f, idx = rollout(), CH / "session_index.jsonl"
+        idx.write_text(json.dumps({"id": SID, "thread_name": "First name"}) + "\n")
+        reads, real = [], open
+        with mock.patch("builtins.open", lambda *a, **k: reads.append(a[0]) or real(*a, **k)):
+            self.assertEqual([server.codex_title(f), server.codex_title(f)], ["First name", "First name"])
+            self.assertEqual(sum(str(r) == str(idx) for r in reads), 1)
+            idx.write_text(json.dumps({"id": SID, "thread_name": "Second name"}) + "\n"); os.utime(idx, (time.time() + 5, time.time() + 5))
+            self.assertEqual(server.codex_title(f), "Second name")
 
-    def test_open_file_wins_then_folder_and_start_time(self):
-        with mock.patch.object(server, "age", lambda pid: {1: 100, 2: 60}[pid]):
-            got = server.codex_match([(0, 1, CWD, None, None), (1, 2, CWD, self.held, None)])
-        self.assertEqual(got, {0: self.mine, 1: self.held})  # the held file is pane 1's even though it's the newest in the folder
+class Match(unittest.TestCase):
+    """A Codex pane's own rollout, never a guess: the id `codex resume` was given, the file its process holds open, a match made before,
+    else the one TUI chat for its folder that began within 10 s of the process starting (or of a start-up question going), when it is the
+    only such file for that pane and that pane the only one it could be."""
+    def setUp(self):
+        import shutil; shutil.rmtree(CH, ignore_errors=True); os.environ["CODEX_HOME"] = str(CH); server._cxm.clear(); server._cxf.clear()
+        server._cxpin.clear(); server._cxdlg.clear()
+        self.t = time.time() - 600; day = time.strftime("%Y/%m/%d")
+        self.mk = lambda n, dt, cwd=CWD, **k: rollout(f"01a20000-0000-7000-8000-0000000000{n}", day=day, cwd=cwd, ts=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(self.t + dt)), **k)
+    def match(self, panes, starts):
+        with mock.patch.object(server, "started", lambda pid: self.t + starts[pid]): return server.codex_match(panes)
 
-    def test_newest_process_never_takes_an_older_chats_file(self):
-        with mock.patch.object(server, "age", lambda pid: {1: 7200, 2: 30}[pid]):
-            self.assertEqual(server.codex_match([(0, 1, CWD, None, None), (1, 2, CWD, None, None)]), {0: self.mine, 1: self.held})
-        with mock.patch.object(server, "age", lambda pid: 30):
-            self.assertEqual(server.codex_match([(0, 1, CWD, None, None)]), {0: self.held})  # started 30 s ago: only the chat made since
-        with mock.patch.object(server, "age", lambda pid: 10):
-            self.assertEqual(server.codex_match([(0, 1, CWD, None, None)]), {})  # nothing asked yet: Codex writes the file with the first message
-        with mock.patch.object(server, "age", lambda pid: 7200):
-            self.assertEqual(server.codex_match([(0, 1, "/work/none", None, None)]), {})
+    def test_pairs_by_start_time_and_folder(self):
+        a, b = self.mk("a1", 4), self.mk("a2", 64)
+        self.mk("a3", 5, cwd="/work/other"); self.mk("a4", -300)  # another folder; an earlier chat
+        self.assertEqual(self.match([(0, 1, CWD, None, "codex"), (1, 2, CWD, None, "codex")], {1: 0, 2: 60}), {0: a, 1: b})
+        self.assertEqual(self.match([(0, 3, CWD, None, "codex")], {3: 100}), {})  # nothing began near its start
 
-    def test_the_name_under_the_box_picks_between_chats_in_one_folder(self):
-        (CH / "session_index.jsonl").write_text(json.dumps({"id": "01a20000-0000-7000-8000-0000000000a2", "thread_name": "Tidy the release notes"}) + "\n")
-        with mock.patch.object(server, "age", lambda pid: 60):
-            self.assertEqual(server.codex_match([(0, 1, CWD, None, "Tidy the release\u2026")]), {0: self.mine})
-            self.assertEqual(server.codex_match([(0, 1, CWD, None, None)]), {0: self.held})
+    def test_only_tui_chats_the_user_started(self):
+        self.mk("b1", 3, orig="codex_exec"); self.mk("b2", 4, src="subagent")
+        self.assertEqual(self.match([(0, 1, CWD, None, "codex")], {1: 0}), {})
+        c = self.mk("b3", 5); server._cxm.clear()
+        self.assertEqual(self.match([(0, 1, CWD, None, "codex")], {1: 0}), {0: c})
+
+    def test_ambiguous_attaches_nothing(self):
+        self.mk("c1", 5); self.mk("c2", 6)
+        self.assertEqual(self.match([(0, 1, CWD, None, "codex")], {1: 0}), {0: None})  # two files fit one chat: flagged, not guessed
+        self.assertEqual(self.match([(0, 1, CWD, None, "codex"), (1, 2, CWD, None, "codex")], {1: 0, 2: 3}), {0: None, 1: None})  # and both chats
+
+    def test_resume_id_open_file_and_sticky(self):
+        r, held, a = self.mk("d1", -9000), self.mk("d2", -8000), self.mk("d3", 4)
+        self.assertEqual(self.match([(0, 1, CWD, None, f"codex resume {server.sid_of(r)}"), (1, 2, CWD, held, "codex"), (2, 3, CWD, None, "codex")], {1: 0, 2: 0, 3: 0}),
+                         {0: r, 1: held, 2: a})
+        self.mk("d4", 5)  # now two would fit pane 2, but its match holds
+        self.assertEqual(self.match([(2, 3, CWD, None, "codex")], {3: 0}), {2: a})
+        self.match([], {}); self.assertEqual(self.match([(2, 3, CWD, None, "codex")], {3: 0}), {2: None})  # a pid that has gone is forgotten
+
+    def test_start_up_question_moves_the_window(self):
+        a = self.mk("e1", 90)  # the update question sat for a minute and a half
+        self.assertEqual(self.match([(0, 1, CWD, None, "codex")], {1: 0}), {0: None})  # a record it could be, outside its window
+        server._cxdlg[1] = self.t + 88
+        self.assertEqual(self.match([(0, 1, CWD, None, "codex")], {1: 0}), {0: a})
 
     def test_proc_reads_cwd_and_open_rollout_from_one_lsof(self):
-        out = f"p42\nfcwd\nn{CWD}\nftxt\nn/opt/codex\nf45\nn{self.mine}\nf7\nn->0x1\n"
-        with mock.patch.object(server, "run", lambda *a, **k: out) as r:
-            self.assertEqual(server.codex_proc(42), (CWD, self.mine))
+        mine = self.mk("f1", 0)
+        out = f"p42\nfcwd\nn{CWD}\nftxt\nn/opt/codex\nf45\nn{mine}\nf7\nn->0x1\n"
+        with mock.patch.object(server, "run", lambda *a, **k: out):
+            self.assertEqual(server.codex_proc(42), (CWD, mine))
         with mock.patch.object(server, "run", lambda *a, **k: f"p42\nfcwd\nn{CWD}\n"):
             self.assertEqual(server.codex_proc(42), (CWD, None))
 
@@ -246,20 +269,28 @@ class Menus(unittest.TestCase):
         self.assertEqual(m["question"], "Would you like to run the following command?")
         self.assertEqual([o["label"] for o in m["options"]], ["Yes, proceed", "Yes, and don't ask again for commands that start with `printf '%s\\n' hello > notes.txt`",
                                                              "No, and tell Codex what to do differently"])
-        self.assertEqual((m["selected"], m["mode"], m["amend"]), (0, "arrows", False))
+        self.assertEqual((m["selected"], m["mode"], m["amend"]), (0, "keys", False))
+        self.assertEqual([o["key"] for o in m["options"]], ["y", "p", "Escape"])  # each button presses its own key
         self.assertEqual(m["detail"], "Environment: local\nReason: May I create notes.txt in the read-only workspace?\n$ printf '%s\\n' hello > notes.txt")
 
     def test_edit_approval_leaves_the_chat_above_out(self):
         m = server.codex_menu(PATCH)
-        self.assertEqual((m["question"], m["selected"]), ("Would you like to make the following edits?", 1))
+        self.assertEqual((m["question"], m["selected"], m["mode"]), ("Would you like to make the following edits?", 1, "keys"))
+        self.assertEqual([o["key"] for o in m["options"]], ["y", "a", "Escape"])
         self.assertEqual(m["detail"], "Description: Apply proposed file edits\nDestination: /work/demo/README.md")
 
     def test_trust_and_update_screens(self):
         m = server.codex_menu(TRUST)
         self.assertEqual((m["question"], [o["label"] for o in m["options"]]), ("Trust this folder?", ["Trust and continue", "Back to Agent Command Center"]))
         self.assertTrue(m["detail"].startswith("Folder access\n/work/demo\nCodex can read, edit, and run files here")); self.assertTrue(m["detail"].endswith("decision will be saved."))
+        self.assertEqual(m["mode"], "arrows")
         m = server.codex_menu(UPDATE)
-        self.assertEqual((m["question"], m["detail"], len(m["options"])), ("Update available · 0.177.4 → 0.178.0", "Release notes: https://example.com/codex/releases", 3))
+        self.assertEqual((m["question"], m["detail"], len(m["options"]), m["mode"]), ("Update available · 0.177.4 → 0.178.0", "Release notes: https://example.com/codex/releases", 3, "arrows"))
+
+    def test_only_one_marked_option_and_known_keys(self):
+        self.assertIsNone(server.codex_menu(APPROVE.replace("  2. Yes", "› 2. Yes")))  # two marked: can't tell where the cursor is
+        self.assertIsNone(server.codex_menu(APPROVE.replace("› 1. Yes", "  1. Yes")))  # none marked
+        self.assertIsNone(server.codex_menu(APPROVE.replace(" (p)\n", "\n")))  # an approval option without its key: arrows only for trust and update
 
     def test_wrapped_option(self):
         s = APPROVE.replace("(p)\n", "\n     hello > notes.txt` (p)\n").replace("start with `printf '%s\\n' hello > notes.txt`", "start with `printf '%s\\n'")
@@ -269,10 +300,14 @@ class Menus(unittest.TestCase):
         for s in (IDLE, WORKING, HEAD, "", "› 1. a quoted list\n  2. in a reply\n\nPress enter to send", "› 3. not from one\n  4. b\n\n  enter continue"):
             self.assertIsNone(server.codex_menu(s), s[-40:])
 
+    def test_a_numbered_message_in_the_history_is_not_a_question(self):
+        s = IDLE.replace("• Done: the build passes?", "› 1. Tidy the notes\n  2. Run the tests\n\n• Done: the build passes?")
+        with mock.patch.object(server, "tm", lambda *a, **k: s): self.assertEqual(server.codex_screen("x.1")["state"], None)
+
     def test_screen(self):
         with mock.patch.object(server, "tm", lambda *a, **k: WORKING), mock.patch.object(server, "perm_plain", lambda m: None):
             s = server.codex_screen("x.1")
-        self.assertEqual((s["working"], s["status"], s["menu"], s["state"], s["model"], s["thread"]), (True, "Working (8s)", None, None, "Example-Model default", "Check the build"))
+        self.assertEqual((s["working"], s["status"], s["menu"], s["state"], s["model"]), (True, "Working (8s)", None, None, "Example-Model default"))
         with mock.patch.object(server, "tm", lambda *a, **k: APPROVE), mock.patch.object(server, "perm_plain", lambda m: {"what": "w", "options": []}):
             s = server.codex_screen("x.1")
         self.assertEqual((s["working"], s["state"], s["menu"]["plain"]), (False, "waiting", {"what": "w", "options": []}))
@@ -282,6 +317,25 @@ class Menus(unittest.TestCase):
         with mock.patch.object(server, "live_sessions", lambda: [{"pane": "x.1", "engine": "codex"}, {"pane": "x.2", "engine": "claude"}]), \
              mock.patch.object(server, "codex_screen", lambda p: "codex"), mock.patch.object(server, "pane_screen", lambda p: "claude"):
             self.assertEqual((server.screen("x.1"), server.screen("x.2")), ("codex", "claude"))
+
+class Choose(unittest.TestCase):
+    def test_the_detail_must_match_and_an_approval_gets_its_own_key(self):
+        import http.client, threading
+        names = ("valid_pane", "remote_chats", "screen", "tm", "TOK")
+        old, sent = {k: getattr(server, k) for k in names}, []
+        m = server.codex_menu(APPROVE)
+        server.valid_pane, server.remote_chats, server.screen, server.TOK = lambda p: True, lambda: [], lambda p: {"menu": m}, "cx-test"
+        server.tm = lambda *a, **k: sent.append(a[-1]) or ""
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H); srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        def post(**b):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=15)
+            c.request("POST", "/api/choose", json.dumps({"pane": "t.1", "question": m["question"], "labels": [o["label"] for o in m["options"]], **b}),
+                      {"X-Deck-Token": server.TOK, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
+            return c.getresponse().status
+        try: got = [post(index=2, detail="$ rm -rf /work/other"), post(index=2, detail=m["detail"])]
+        finally: srv.shutdown(); srv.server_close(); [setattr(server, k, v) for k, v in old.items()]
+        self.assertEqual((got, sent), ([409, 200], ["Escape"]))  # the same question about another command is another question
 
 class Box(unittest.TestCase):
     E = "\x1b[1m\x1b[39m›\x1b[0m "
@@ -301,5 +355,16 @@ class Box(unittest.TestCase):
             self.assertIsNone(server.codex_deliver("x.1", "line one\nline two"))
             self.assertEqual(sent, [("paste", "line one\nline two"), "Enter"])
             state["box"] = "draft"; self.assertIn("text in the terminal", server.codex_deliver("x.1", "hi"))
+
+    def test_a_retried_enter_never_answers_a_question_that_came_up(self):
+        sent, reads = [], []
+        def tm(key, *a, **k):
+            if a[0] == "send-keys": sent.append(a[-1]); return ""
+            reads.append(1)  # 1: empty box; 2: the pasted text, still there after Enter; 3: Codex took it and asks to run a command
+            return self.scr(self.E + "\x1b[2mAsk Codex") if len(reads) == 1 else self.scr(self.E + "hi") if len(reads) == 2 else APPROVE
+        with mock.patch.object(server, "tm", tm), mock.patch.object(server, "type_in", lambda p, t: sent.append("paste") or True), \
+             mock.patch.object(server.time, "sleep", lambda s: None):
+            self.assertIsNone(server.codex_deliver("x.1", "hi"))
+        self.assertEqual(sent, ["paste", "Enter"])
 
 if __name__ == "__main__": unittest.main()

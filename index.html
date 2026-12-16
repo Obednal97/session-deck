@@ -1223,7 +1223,8 @@ function render(items,raw){let out=[],run=[];const flush=()=>{if(run.length&&doc
  for(const x of items){if(x.kind=='tool'&&!artItem(x))run.push(x);else{flush();out.push({h:item(x),x})}}flush();return raw?out:out.map(o=>o.h).join('')}
 function firstMessage(m){
  $('turns').hidden=true;
- if(m.querySelector('.welcome'))return;
+ const w=m.querySelector('.welcome');if(w&&w.classList.contains('unm')==!!cur.unmatched)return;
+ if(cur.unmatched){m.innerHTML='<div class="welcome starter unm"><h2>Can’t tell which Codex record is this chat’s.</h2><div><button>Open Terminal</button></div></div>';return m.querySelector('.unm button').onclick=()=>$('tv').click()}
  m.innerHTML=`<div class="welcome starter">${deckArt}<h2>${cur.ro?'No messages yet':'What would you like to work on?'}</h2>
   <p>${esc(cur.cwd?RH(cur)?rrel(cur.host,cur.cwd):rel(cur.cwd):cur.title)}</p>
   ${cur.ro?'':'<div><button>Explain this project</button><button>Review my changes</button><button>Find failing tests</button></div>'}</div>`;
@@ -1237,7 +1238,7 @@ async function draw(){if(!cur)return;if(cur.aiva)return avPaint();const me=cur;
   if(cur!==me)return;if((d.none||!d.items?.length)&&!cur.pend&&!cur.agent){firstMessage(m);cur.key='';jumpUI();if(!cur.ro)await list2();return}/* a server's chat knows its session id before the transcript exists */if(cur.pend&&!cur.pend.s){const p=cur.pend.t.trim();if(Date.now()-cur.pend.at>6e5||(d.items||[]).slice(-15).some(x=>x.role=='user'&&(x.text||'').trim()==p))cur.pend=null}const key=JSON.stringify(d.items)+(cur.pend?cur.pend.t+cur.pend.s:'');if(key===cur.key&&cur.box&&m.contains(cur.box)){if(!cur.ro)await list2();return}
   if(paint(m,render((d.items||[]).concat(cur.pend?[{kind:'pend',role:'user',text:cur.pend.t,s:cur.pend.s}]:[]),1),(d.items||[]).length>=(cur.n||60)&&!cur.agent,atEnd))cur.key=key;jumpUI()}
  if(cur===me&&!cur.ro&&!cur.agent){await list2()}}
-async function list2(){await list();if(!cur)return;const s=chatOf(cur.pane);if(!s)return;if(s.session&&s.session!==cur.session){cur.session=s.session;cur.key='';cur.n=0};
+async function list2(){await list();if(!cur)return;const s=chatOf(cur.pane);if(!s)return;if(s.session&&s.session!==cur.session){cur.session=s.session;cur.key='';cur.n=0};if(!!s.unmatched!==!!cur.unmatched){cur.unmatched=s.unmatched;if(!cur.session&&!term)firstMessage($('main'))}
  $('title').innerHTML=esc(s.title||s.name)+(s.working?' <span class=work>●</span>':'');}
 /* chat painting: blocks that didn't change keep their DOM (selection, open details, loaded images).
    Line up the new blocks with the longest identical run of old ones and redo only what follows it.
@@ -1490,7 +1491,7 @@ $('login').onclick=async e=>{const b=e.target.closest('button[data-l]');if(!b||!
  try{await api('/api/login',{pane:cur.pane,code:c});$('lcode').value='';setTimeout(()=>{loginKey='';poll()},2500)}// redrawn even if Claude's screen hasn't moved on, so Sign in works again
  catch(x){toast(x.reason||'Couldn\'t send the code. Try again.');b.disabled=false;b.textContent='Sign in';loginKey='';await poll();const f=$('lcode');if(f&&!f.value)f.value=c}};
 $('login').onkeydown=e=>{if(e.key=='Enter'&&e.target.id=='lcode'){e.preventDefault();$('login').querySelector('[data-l=code]').click()}};
-const shown=()=>({question:cur.menu.question,labels:cur.menu.options.map(o=>o.label)});
+const shown=()=>({question:cur.menu.question,detail:cur.menu.detail,labels:cur.menu.options.map(o=>o.label)});
 let tt;function toast(m,recovery=false){const t=$('toast');t.classList.toggle('recovery',recovery);t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,4000)}
 // a 409 means the screen moved on: say why and redraw the menu, keeping the typed text
 async function tell(p,b){try{return await api(p,b)||true}catch(e){if(!e.reason)throw e;toast(e.reason);menuKey=loginKey='';poll();return false}}
