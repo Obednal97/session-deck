@@ -681,6 +681,7 @@ def _live_sessions():
         f = s.pop("file"); s.pop("cmd")
         s.update(session=f.stem if f else None, title=title_of(f) if f else None, mtime=f.stat().st_mtime if f else 0)
         w = worktree_of(s["cwd"]); s["wt"] = w and {"name": w["name"], "branch": w["branch"], "base": w["base"]}
+        s["pr"] = pr_of(s["cwd"])
     return out
 
 _cache = {}
@@ -1759,6 +1760,58 @@ def worktree_of(cwd, fresh=False):
     _wt[cwd] = (time.time(), w)
     return w
 
+GH = shutil.which("gh", path=f"{HOME}/.local/bin:{os.environ.get('PATH', '')}:/usr/local/bin:/opt/homebrew/bin")  # None: no chip, nothing else changes
+_PRB, _PRC, _pr_lock = {}, {}, threading.Lock()  # cwd -> {at, key, busy}; (root, branch) -> {at, pr, busy}
+
+def pr_reduce(j):
+    """gh's `pr view --json` (number, url, state, isDraft, mergedAt, statusCheckRollup) as {number, url, state, checks}, or None."""
+    if not isinstance(j, dict) or not isinstance(j.get("number"), int): return None
+    st = j.get("state") or ""
+    state = "merged" if j.get("mergedAt") or st == "MERGED" else "closed" if st == "CLOSED" else "draft" if j.get("isDraft") else "open"
+    fail = pend = ok = 0
+    for c in j.get("statusCheckRollup") or []:  # a CheckRun has status and conclusion, a commit status has state
+        r = str(c.get("conclusion") or c.get("state") or "").upper()
+        if r in ("FAILURE", "TIMED_OUT", "STARTUP_FAILURE", "ACTION_REQUIRED", "ERROR"): fail += 1
+        elif (c.get("status") and c["status"] != "COMPLETED") or r in ("", "PENDING", "EXPECTED"): pend += 1
+        else: ok += 1  # success, neutral, skipped or cancelled (a superseded run)
+    return {"number": j["number"], "url": j.get("url") or "", "state": state, "checks": "failing" if fail else "pending" if pend else "passing" if ok else "none"}
+
+def pr_fetch(root, branch):
+    """(pr or None, ttl seconds). No PR is cached as well; any other failure (offline, signed out) is tried again soon."""
+    try:
+        r = subprocess.run([GH, "pr", "view", branch, "--json", "number,url,state,isDraft,mergedAt,statusCheckRollup,reviewDecision"], cwd=root, capture_output=True,
+                           text=True, timeout=30, stdin=subprocess.DEVNULL, env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
+        if r.returncode: return None, 300 if "no pull requests found" in r.stderr else 60
+        pr = pr_reduce(json.loads(r.stdout))
+    except (OSError, ValueError, subprocess.SubprocessError): return None, 60
+    return pr, 60 if pr and pr["checks"] == "pending" else 300
+
+def _pr_job(cwd):
+    key = None
+    try:
+        top, br = git(cwd, "rev-parse", "--show-toplevel"), git(cwd, "branch", "--show-current")
+        if not top[0] and not br[0] and br[1].strip():
+            key = (top[1].strip(), br[1].strip())
+            if key[1] == base_branch(key[0]): key = None
+    except OSError: pass
+    with _pr_lock:
+        _PRC[cwd] = {"at": time.time(), "key": key, "busy": False}
+        e = _PRB.setdefault(key, {"at": 0, "pr": None, "busy": False, "ttl": 0}) if key else None
+        if not e or e["busy"] or time.time() - e["at"] < e["ttl"]: return
+        e["busy"] = True
+    try: pr, ttl = pr_fetch(*key)
+    except Exception: pr, ttl = None, 60
+    with _pr_lock: e.update(at=time.time(), pr=pr, ttl=ttl, busy=False)
+
+def pr_of(cwd):
+    """The chat's branch's pull request from the cache; a stale or missing entry is refreshed in the background, never waited for."""
+    if not GH or not cwd or not os.path.isdir(cwd): return None
+    with _pr_lock:
+        c = _PRC.get(cwd) or {"at": 0, "key": None, "busy": False}; e = _PRB.get(c["key"]) if c["key"] else None
+        stale = time.time() - c["at"] > 30 or (e is not None and not e["busy"] and time.time() - e["at"] >= e["ttl"])
+        if stale and not c["busy"]: _PRC[cwd] = {**c, "busy": True}; threading.Thread(target=_pr_job, args=(cwd,), daemon=True).start()
+        return e and e["pr"]
+
 def merge_state(w):
     root, base, br = w["root"], w["base"], w["branch"]
     cur = git(root, "branch", "--show-current")[1].strip()
@@ -2039,7 +2092,7 @@ def watch_once():
         busy = st in ("busy", "waiting") if st else s["working"]
         a = attn(s); w = WATCH.get(p)
         if w is None:  # first sight (or a restart): no notice for what was already on screen
-            WATCH[p] = {"busy": now if busy else None, "need": a == "needs", "fin": 0, "sent": {}}; continue
+            WATCH[p] = {"busy": now if busy else None, "need": a == "needs", "fin": 0, "sent": {}, "ci": (s.get("pr") or {}).get("checks")}; continue
         msg = None
         if a == "needs" and not w["need"]:
             q = (s["menu"] or {}).get("question") or ("Codex" if s.get("engine") == "codex" else "Claude") + " is waiting for your answer."
@@ -2048,6 +2101,8 @@ def watch_once():
             w["fin"] = now; kick_catchup(s)
             if p in MERGES and w["busy"] > MERGES[p]["at"]: MERGES.pop(p, None); threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # the turn that got the request; the notice replaces "done"
             elif now - w["busy"] >= 20: msg = {"kind": "done", "body": None}
+        pr, ci = s.get("pr"), w.get("ci"); w["ci"] = pr and pr["checks"]
+        if not msg and pr and ci == "pending" and pr["checks"] == "failing": msg = {"kind": "ci", "body": f"CI failed on #{pr['number']}"}
         if busy and not w["busy"]: w["fin"] = 0  # a new turn: the old reply is no longer the news
         w["need"], w["busy"] = a == "needs", (w["busy"] or now) if busy else None
         if not msg: continue
