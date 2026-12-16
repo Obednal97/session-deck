@@ -1622,7 +1622,8 @@ def make_catchup(sid, cwd=None):
         except Exception: pass
         return out and res
 
-PERM_PLAIN = {}  # hash of a permission prompt -> {what, options} in plain English, None while Haiku works it out, False if it couldn't
+PERM_PLAIN = {}  # hash of a permission prompt -> {what, options} in plain English, None while Haiku works it out, or when it failed (to retry after a minute)
+_perm_lock, _perm_runs = threading.Lock(), threading.Semaphore(2)  # never held across Haiku: pane_screen asks on every poll
 PERM_PROMPT = ("A coding assistant is waiting for its owner to approve something. Below is what its screen shows: the action, then the question and its numbered options. "
                "The owner isn't technical and wants to know what it will actually do. Reply with only a JSON object: \"what\" (what it wants to do and why, in plain English, "
                "at most 160 characters; no commands or paths unless they matter, and name any real risk such as deleting files, publishing, spending money or changing settings), "
@@ -1634,20 +1635,23 @@ def perm_plain(menu):
     opts = [(o["label"] + " " + (o.get("desc") or "")).strip() for o in menu["options"]]  # a long label wraps into its desc
     text = f"{menu['detail']}\n\n{menu.get('question') or ''}\n" + "\n".join(f"{i + 1}. {l}" for i, l in enumerate(opts))
     h = hashlib.sha256(text.encode()).hexdigest()[:16]
-    with _catch_lock:
-        if h in PERM_PLAIN: return PERM_PLAIN[h] or None
-        if len(PERM_PLAIN) > 200: PERM_PLAIN.clear()
+    with _perm_lock:
+        v = PERM_PLAIN.get(h, 0)
+        if isinstance(v, dict) or v is None: return v
+        if v and time.time() - v < 60: return None
+        if len(PERM_PLAIN) > 200:
+            for k in [k for k, x in PERM_PLAIN.items() if x is not None][:100]: del PERM_PLAIN[k]
         PERM_PLAIN[h] = None
     def run():
-        out = False
+        out = time.time()
         try:
-            r = subprocess.run(CATCHUP_CMD, input=PERM_PROMPT + text[:5000], capture_output=True, text=True, timeout=CATCHUP_TIMEOUT, cwd=tempfile.gettempdir())
+            with _perm_runs: r = subprocess.run(CATCHUP_CMD, input=PERM_PROMPT + text[:5000], capture_output=True, text=True, timeout=CATCHUP_TIMEOUT, cwd=tempfile.gettempdir())
             d = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index("{"):])[0]
             o = d.get("options")
             if isinstance(d.get("what"), str) and isinstance(o, list) and len(o) == len(opts) and all(isinstance(x, str) for x in o):
                 out = {"what": d["what"][:200], "options": [x[:120] for x in o]}
         except Exception: pass
-        if not out: print(f"permission explain {h[:8]}: failed", flush=True)
+        if not isinstance(out, dict): print(f"permission explain {h[:8]}: failed", flush=True); out = time.time()
         PERM_PLAIN[h] = out
     threading.Thread(target=run, daemon=True).start()
     return None

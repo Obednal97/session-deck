@@ -60,6 +60,21 @@ class PermExplain(unittest.TestCase):
         for _ in range(30): time.sleep(0.1)
         self.assertIsNone(server.perm_plain(m))
 
+    def test_never_waits_on_the_catch_up(self):
+        server.CATCHUP_CMD = ["/bin/sh", "-c", "sleep 5"]
+        with server._catch_lock:  # a catch-up holds it while Haiku runs
+            t = time.time(); server.perm_plain(server.parse_menu(SCREEN)); self.assertLess(time.time() - t, 0.5)
+
+    def test_failure_retried_after_a_minute(self):
+        server.CATCHUP_CMD = ["/bin/sh", "-c", "cat >/dev/null; echo nope"]
+        m = server.parse_menu(SCREEN); server.perm_plain(m)
+        for _ in range(30):
+            if any(isinstance(v, float) for v in server.PERM_PLAIN.values()): break
+            time.sleep(0.1)
+        h = next(iter(server.PERM_PLAIN)); self.assertIsInstance(server.PERM_PLAIN[h], float)
+        server.perm_plain(m); self.assertIsInstance(server.PERM_PLAIN[h], float)  # not yet
+        server.CATCHUP_CMD = ["/bin/sh", "-c", "sleep 2"]; server.PERM_PLAIN[h] -= 61; server.perm_plain(m); self.assertIsNone(server.PERM_PLAIN[h])  # running again
+
     def test_no_detail_or_disabled_means_nothing(self):
         self.assertIsNone(server.perm_plain({"question": "Pick one?", "options": [{"label": "A"}, {"label": "B"}], "detail": None}))
         server.CATCHUP_CMD = None; self.assertIsNone(server.perm_plain(server.parse_menu(SCREEN)))
