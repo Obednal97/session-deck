@@ -1760,11 +1760,11 @@ def worktree_of(cwd, fresh=False):
     _wt[cwd] = (time.time(), w)
     return w
 
-# Worktree setup: a worktree's committed .deck/worktree.json {"copy": [globs], "setup": "cmd args" or [argv], "ports": n} is applied once per worktree.
+# Worktree setup: the base branch's committed .deck/worktree.json {"copy": [globs], "setup": "cmd args" or [argv], "ports": n} is applied once per worktree.
 # Claude Code already copies .worktreeinclude files into the worktrees it makes, so that file is not read here.
 WT_DIR = HOME / "Library/Application Support/session-deck/worktree-setup"  # state file and one log per worktree
 WT_TIMEOUT, WT_COPY_BYTES, WT_COPY_FILES, WT_PORTS = 900, 50_000_000, 500, (41000, 49000)
-_WTS, _WT_NO, _wt_lock = None, {}, threading.Lock()  # path -> record; path -> when it was found to have no config
+_WTS, _WT_NO, _WT_BUSY, _wt_lock = None, {}, set(), threading.Lock()  # path -> record; path -> (identity, when) found to have no config; paths whose config is being read
 
 def wt_state():
     global _WTS
@@ -1775,18 +1775,30 @@ def wt_state():
             if v.get("state") == "running": v.update(state="failed", why="The deck restarted while it ran.")  # no job survives a restart
     return _WTS
 
-def _wt_save(): put(WT_DIR / "state.json", json.dumps(_WTS))
+def _wt_save(): put(WT_DIR / "state.json", json.dumps({k: v for k, v in _WTS.items() if not v.get("probing")}))
 
-def wt_config(path):
-    """The worktree's .deck/worktree.json as {copy, setup (argv), ports}, or None. Only a committed file counts: a repo's own, not one dropped in."""
-    f = os.path.join(path, ".deck", "worktree.json")
+def _wt_ident(path):
+    """Who this worktree is: its .git file's inode and creation time. A removed and re-created worktree at the same path differs."""
+    try: s = os.stat(os.path.join(path, ".git"))
+    except OSError: return None
+    return [s.st_ino, int(getattr(s, "st_birthtime", s.st_ctime))]
+
+def _wt_busy_wait(secs=10):
+    end = time.time() + secs
+    while _WT_BUSY and time.time() < end: time.sleep(0.02)
+
+def wt_config(root, base):
+    """The base branch's .deck/worktree.json in the main checkout as {copy, setup (argv), ports}, or None. Only what is merged counts: never the worktree's
+    own file, its index or its branch, which whoever (or whatever) works in the worktree can change."""
+    if not base or base.startswith("-"): return None
+    rc, o = git(root, "show", f"{base}:.deck/worktree.json", cap=20001)
+    if rc or len(o) > 20000: return None
     try:
-        if os.path.islink(f) or not os.path.isfile(f) or os.path.getsize(f) > 20000 or git(path, "ls-files", "--error-unmatch", ".deck/worktree.json")[0]: return None
-        j = json.loads(Path(f).read_text())
+        j = json.loads(o)
         g = [x for x in j.get("copy") or [] if isinstance(x, str) and x and not x.startswith("/") and ".." not in x.split("/")][:50]
         s = j.get("setup"); s = shlex.split(s) if isinstance(s, str) else [x for x in s if isinstance(x, str)] if isinstance(s, list) else []
         n = j.get("ports"); n = min(n, 100) if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
-    except (OSError, ValueError, AttributeError): return None
+    except (ValueError, AttributeError, TypeError): return None
     return {"copy": g, "setup": s, "ports": n} if g or s or n else None
 
 def _glob_re(g):
@@ -1812,8 +1824,8 @@ def wt_copy(root, path, globs):
     for e in filter(None, o.split("\0")):
         if not e.endswith("/"): found.add(e); continue
         for pr, _ in pre:  # dig into an ignored folder only when a glob names it, so `**` never walks node_modules
-            if pr and (pr + "/").startswith(e):
-                for d, ds, fs in os.walk(os.path.join(root, e.rstrip("/"))):
+            if pr and (pr + "/").startswith(e) and not os.path.islink(os.path.join(root, pr)):
+                for d, ds, fs in os.walk(os.path.join(root, pr)):  # just the folder the glob names, not the whole ignored one
                     ds[:] = [x for x in ds if not os.path.islink(os.path.join(d, x))]
                     found.update(os.path.relpath(os.path.join(d, x), root) for x in fs)
                     if len(found) > 5000: break
@@ -1829,8 +1841,10 @@ def wt_copy(root, path, globs):
             if not (os.path.realpath(os.path.dirname(dst)) + "/").startswith(rw + "/"): continue  # a link inside the worktree must not lead out of it
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
-            with os.fdopen(fd, "rb") as a, open(dst, "xb") as b: shutil.copyfileobj(a, b)
-            os.chmod(dst, os.stat(src).st_mode & 0o777); n += 1; size += sz
+            with os.fdopen(fd, "rb") as a:
+                out = os.open(dst, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, os.fstat(a.fileno()).st_mode & 0o777)
+                with os.fdopen(out, "wb") as b: shutil.copyfileobj(a, b)
+            n += 1; size += sz
         except OSError: continue
     return n
 
@@ -1845,58 +1859,89 @@ def wt_ports(st, path, n):
         base = max(base, b)
     return base if base + n <= WT_PORTS[1] else 0
 
-def _wt_job(w, cfg):
-    path = w["path"]; WT_DIR.mkdir(parents=True, exist_ok=True); log = WT_DIR / (hashlib.sha1(path.encode()).hexdigest()[:12] + ".log")
-    env = {k: v for k, v in os.environ.items() if not k.startswith("DECK_")}  # a repo's command gets none of the deck's own settings
-    why, rec = "", {}
+def _wt_env_file(path, env):
+    """.deck/env in the worktree, written by a temp file and a rename; never through a link, never over a tracked file. Returns a line for the log."""
+    d, f = os.path.join(path, ".deck"), os.path.join(path, ".deck", "env")
+    if os.path.islink(d) or os.path.islink(f): raise RuntimeError(".deck or .deck/env is a link: not writing the port file.")
+    if not git(path, "ls-files", "--error-unmatch", ".deck/env")[0]: return ".deck/env is tracked by git: left alone"
+    os.makedirs(d, exist_ok=True)
+    t = os.path.join(d, f".env.{os.getpid()}.tmp")
+    try: os.unlink(t)
+    except OSError: pass
+    fd = os.open(t, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o644)
+    with os.fdopen(fd, "w") as fh: fh.write("".join(f"{k}={env[k]}\n" for k in ("PORT", "DECK_PORT_BASE", "DECK_PORT_COUNT")))
+    os.replace(t, f)
+    ex = git(path, "rev-parse", "--git-path", "info/exclude")[1].strip()
+    if ex:
+        ex = os.path.join(path, ex); Path(ex).parent.mkdir(parents=True, exist_ok=True)
+        if ".deck/env" not in (Path(ex).read_text().split("\n") if os.path.exists(ex) else []):
+            with open(ex, "a") as xf: xf.write("\n.deck/env\n")
+    return "wrote .deck/env"
+
+def _wt_job(w):
+    """Reads the config from the base branch (git, so never on a request), then copies, allocates ports and runs setup. The record always ends done or failed."""
+    path, ident, cfg, why, rec = w["path"], _wt_ident(w["path"]), None, "", {}
     try:
+        try: cfg = wt_config(w["root"], w["base"])
+        except Exception: cfg = None
+        with _wt_lock:
+            st = wt_state()
+            if (st.get(path) or {}).get("id") != ident: return  # replaced meanwhile
+            if not cfg: del st[path]; _WT_NO[path] = (ident, time.time()); return
+            st[path].pop("probing", None)
+            if cfg["ports"]:  # chosen and recorded under the same lock, so two worktrees never get one block
+                b = wt_ports(st, path, cfg["ports"])
+                if b: st[path]["ports"] = rec["ports"] = {"base": b, "n": cfg["ports"]}
+                else: why = "No free block of ports."
+            _wt_save()
+    finally: _WT_BUSY.discard(path)
+    if not cfg or (why and not rec):
+        if why:
+            with _wt_lock: wt_state()[path].update(state="failed", why=why, at=time.time()); _wt_save()
+        return
+    try:
+        WT_DIR.mkdir(parents=True, exist_ok=True); log = WT_DIR / (hashlib.sha1(path.encode()).hexdigest()[:12] + ".log")
+        env = {k: v for k, v in os.environ.items() if not k.startswith("DECK_")}  # a repo's command gets none of the deck's own settings
         with open(log, "wb") as lf:
-            lf.write(f"Setting up {path}\n".encode())
+            say = lambda t: (lf.write(t.encode() + b"\n"), lf.flush())
+            say(f"Setting up {path}")
             rec["copied"] = wt_copy(w["root"], path, cfg["copy"]) if cfg["copy"] else 0
-            lf.write(f"Copied {rec['copied']} ignored file{'s' * (rec['copied'] != 1)} from {w['root']}\n".encode())
-            if cfg["ports"]:
-                with _wt_lock: base = wt_ports(wt_state(), path, cfg["ports"])
-                if not base: raise RuntimeError("No free block of ports.")
-                rec["ports"] = {"base": base, "n": cfg["ports"]}
-                env.update(PORT=str(base), DECK_PORT_BASE=str(base), DECK_PORT_COUNT=str(cfg["ports"]))
-                Path(path, ".deck").mkdir(exist_ok=True); Path(path, ".deck/env").write_text("".join(f"{k}={env[k]}\n" for k in ("PORT", "DECK_PORT_BASE", "DECK_PORT_COUNT")))
-                ex = git(path, "rev-parse", "--git-path", "info/exclude")[1].strip()
-                if ex:
-                    ex = os.path.join(path, ex); Path(ex).parent.mkdir(parents=True, exist_ok=True)
-                    if ".deck/env" not in (Path(ex).read_text().split("\n") if os.path.exists(ex) else []):
-                        with open(ex, "a") as xf: xf.write("\n.deck/env\n")
-                lf.write(f"Ports {base}-{base + cfg['ports'] - 1} (PORT, DECK_PORT_BASE in .deck/env)\n".encode()); lf.flush()
-                with _wt_lock: wt_state()[path].update(ports=rec["ports"]); _wt_save()  # held while it runs, so another worktree doesn't get the same block
+            say(f"Copied {rec['copied']} ignored file{'s' * (rec['copied'] != 1)} from {w['root']}")
+            if rec.get("ports"):
+                b = rec["ports"]["base"]; env.update(PORT=str(b), DECK_PORT_BASE=str(b), DECK_PORT_COUNT=str(cfg["ports"]))
+                say(f"Ports {b}-{b + cfg['ports'] - 1} (PORT, DECK_PORT_BASE): " + _wt_env_file(path, env))
             if cfg["setup"]:
-                lf.write(("$ " + shlex.join(cfg["setup"]) + "\n").encode()); lf.flush()
+                say("$ " + shlex.join(cfg["setup"]))
                 p = subprocess.Popen(cfg["setup"], cwd=path, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
                 try: rc = p.wait(WT_TIMEOUT)
                 except subprocess.TimeoutExpired:
                     os.killpg(p.pid, signal.SIGKILL); p.wait(); rc, why = 1, f"It didn't finish in {WT_TIMEOUT} s."
                 if rc and not why: why = f"The setup command exited with {rc}."
-    except (OSError, RuntimeError) as e: why = why or (str(e) if isinstance(e, RuntimeError) else f"Couldn't run the setup command: {e.strerror or e}.")
+    except RuntimeError as e: why = str(e)
+    except OSError as e: why = f"Couldn't run the setup command: {e.strerror or e}."
+    except Exception as e: why = f"Setup stopped: {type(e).__name__}."
     with _wt_lock:
-        wt_state()[path].update(state="failed" if why else "done", why=why, at=time.time(), **rec); _wt_save()
+        if path in wt_state(): wt_state()[path].update(state="failed" if why else "done", why=why, at=time.time(), **rec); _wt_save()
 
-def wt_setup_of(w):
-    """The worktree's setup record {state: running|done|failed, why, copied, ports} from its repo's .deck/worktree.json; the first sight of a worktree with a config starts it in the background."""
+def wt_setup_of(w, start=True):
+    """The worktree's setup record {state: running|done|failed, why, copied, ports}. With start, the first sight of a worktree begins a background job that reads
+    the repo's config (no git here) and None comes back until it finds one; without start (the info sheet) nothing is ever started."""
     if not w: return None
-    path, now = w["path"], time.time()
+    path, now, ident = w["path"], time.time(), _wt_ident(w["path"])
+    if ident is None: return None
     with _wt_lock:
-        r = wt_state().get(path)
-        if r: return {k: r.get(k) for k in ("state", "why", "copied", "ports")}
-        if now - _WT_NO.get(path, 0) < 60 or not os.path.isfile(os.path.join(path, ".deck", "worktree.json")): return None
-    cfg = wt_config(path)
-    with _wt_lock:
-        if not cfg: _WT_NO[path] = now; return None
-        if path in wt_state(): return wt_setup_of(w)  # another request got there first
-        wt_state()[path] = {"state": "running", "at": now}; _wt_save()
-    threading.Thread(target=_wt_job, args=(w, cfg), daemon=True).start()
-    return {"state": "running", "why": "", "copied": None, "ports": None}
+        st = wt_state(); r = st.get(path)
+        if r and r.get("id") != ident and start: del st[path]; r = None; _wt_save()  # a re-created worktree is a new one
+        if r: return None if r.get("probing") or r.get("id") != ident else {k: r.get(k) for k in ("state", "why", "copied", "ports")}
+        n = _WT_NO.get(path)
+        if not start or (n and n[0] == ident and now - n[1] < 60): return None
+        st[path] = {"state": "running", "at": now, "id": ident, "probing": True}; _WT_BUSY.add(path)
+        threading.Thread(target=_wt_job, args=(w,), daemon=True).start()
+    return None
 
 def wt_info(cwd):
-    """wt_setup_of for the chat info sheet, with the tail of its log; None when the folder isn't a worktree with a setup."""
-    w = worktree_of(cwd) if cwd else None; v = wt_setup_of(w)
+    """The setup record for the chat info sheet, with the tail of its log. Read only: it never starts a setup."""
+    w = worktree_of(cwd) if cwd else None; v = wt_setup_of(w, start=False)
     if not v: return None
     try: log = (WT_DIR / (hashlib.sha1(w["path"].encode()).hexdigest()[:12] + ".log")).read_bytes()[-6000:].decode("utf8", "replace")
     except OSError: log = ""

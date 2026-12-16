@@ -1,5 +1,5 @@
 """Worktree setup: a repo's committed .deck/worktree.json copies ignored files, runs a setup command once and hands out a port block."""
-import json, os, shutil, subprocess, sys, tempfile, time, unittest
+import json, os, shutil, subprocess, sys, tempfile, threading, time, unittest
 from pathlib import Path
 
 TMP = tempfile.mkdtemp()
@@ -36,28 +36,40 @@ def settle(w, secs=15):
     raise AssertionError("setup never finished")
 
 class Fresh(unittest.TestCase):
-    def setUp(self): shutil.rmtree(server.WT_DIR, ignore_errors=True); server._WTS = None; server._WT_NO.clear(); self.t = server.WT_TIMEOUT
+    def setUp(self): shutil.rmtree(server.WT_DIR, ignore_errors=True); server._WTS = None; server._WT_NO.clear(); server._wt_busy_wait(); self.t = server.WT_TIMEOUT
     def tearDown(self): server.WT_TIMEOUT = self.t
 
 class Config(Fresh):
-    def test_only_a_committed_file_counts(self):
-        r, w = repo()
-        Path(w, ".deck").mkdir(); Path(w, ".deck/worktree.json").write_text('{"setup": "true"}')  # there, but not committed
-        self.assertIsNone(server.wt_config(w))
-        sh(w, "add", ".deck/worktree.json"); sh(w, "commit", "-qm", "c")
-        self.assertEqual(server.wt_config(w)["setup"], ["true"])
+    def test_only_the_base_branchs_file_counts(self):
+        r, w = repo()  # nothing on main
+        Path(w, ".deck").mkdir(); Path(w, ".deck/worktree.json").write_text('{"setup": "true"}')  # dropped in the worktree
+        self.assertIsNone(server.wt_config(r, "main"))
+        sh(w, "add", ".deck/worktree.json"); self.assertIsNone(server.wt_config(r, "main"))  # staged
+        sh(w, "commit", "-qm", "c"); self.assertIsNone(server.wt_config(r, "main"))  # committed on the worktree's own branch only
+        sh(r, "merge", "-q", "worktree-feat"); self.assertEqual(server.wt_config(r, "main")["setup"], ["true"])  # merged: now it counts
+
+    def test_a_dirty_or_staged_worktree_file_is_not_used(self):
+        r, w = repo({"setup": "true"})
+        Path(w, ".deck/worktree.json").write_text('{"setup": "touch evil"}'); self.assertEqual(server.wt_config(r, "main")["setup"], ["true"])
+        sh(w, "add", "-A"); self.assertEqual(server.wt_config(r, "main")["setup"], ["true"])
+        v = settle(wt(r, w)); self.assertEqual(v["state"], "done"); self.assertFalse(Path(w, "evil").exists())
+
+    def test_a_branch_only_file_never_runs(self):
+        r, w = repo(); Path(w, ".deck").mkdir(); Path(w, ".deck/worktree.json").write_text('{"setup": "touch evil"}'); sh(w, "add", "-A"); sh(w, "commit", "-qm", "c")
+        self.assertIsNone(server.wt_setup_of(wt(r, w))); server._wt_busy_wait(); time.sleep(.2)
+        self.assertEqual(server.wt_state(), {}); self.assertFalse(Path(w, "evil").exists())
 
     def test_values_are_checked(self):
         r, w = repo({"copy": [".env*", "/etc/passwd", "../x", "a/../b", 5, ""], "setup": "npm ci --silent", "ports": 500})
-        c = server.wt_config(w)
+        c = server.wt_config(r, "main")
         self.assertEqual(c["copy"], [".env*"]); self.assertEqual(c["setup"], ["npm", "ci", "--silent"]); self.assertEqual(c["ports"], 100)
         r, w = repo({"setup": ["sh", "-c", "echo hi"], "ports": "x"})
-        c = server.wt_config(w); self.assertEqual(c["setup"], ["sh", "-c", "echo hi"]); self.assertEqual(c["ports"], 0)
+        c = server.wt_config(r, "main"); self.assertEqual(c["setup"], ["sh", "-c", "echo hi"]); self.assertEqual(c["ports"], 0)
 
     def test_nothing_useful_or_broken_json_is_no_config(self):
-        self.assertIsNone(server.wt_config(repo({"copy": [], "ports": 0})[1]))
-        r, w = repo(); Path(w, ".deck").mkdir(); Path(w, ".deck/worktree.json").write_text("{nope"); sh(w, "add", "-A"); sh(w, "commit", "-qm", "x")
-        self.assertIsNone(server.wt_config(w))
+        self.assertIsNone(server.wt_config(repo({"copy": [], "ports": 0})[0], "main"))
+        r, w = repo(); Path(r, ".deck").mkdir(); Path(r, ".deck/worktree.json").write_text("{nope"); sh(r, "add", "-A"); sh(r, "commit", "-qm", "x")
+        self.assertIsNone(server.wt_config(r, "main")); self.assertIsNone(server.wt_config(r, "-x"))
 
 class Copy(Fresh):
     def go(self, globs, root_files):
@@ -87,6 +99,19 @@ class Copy(Fresh):
         r, w, n = self.go(["config/local/*.json", "**/pkg.json"], {"config/local/x.json": "{}", "node_modules/m/pkg.json": "{}", "secret/pkg.json": "{}"})
         self.assertEqual(n, 1); self.assertTrue(Path(w, "config/local/x.json").exists())  # `**` alone doesn't dig into node_modules or any ignored folder
         self.assertFalse(Path(w, "node_modules").exists())
+
+    def test_only_the_globs_own_folder_is_walked(self):
+        r, w = repo(ignore=".env*\nbig/\n"); [Path(r, f"big/{d}").mkdir(parents=True) for d in "ab"]; Path(r, "big/a/x.json").write_text("{}"); Path(r, "big/b/y.json").write_text("{}")
+        walked, real = [], os.walk
+        server.os.walk = lambda top, *a, **k: (walked.append(top), real(top, *a, **k))[1]
+        try: n = server.wt_copy(r, w, ["big/a/*.json"])
+        finally: server.os.walk = real
+        self.assertEqual(n, 1); self.assertEqual(walked, [f"{r}/big/a"]); self.assertFalse(Path(w, "big/b").exists())
+
+    def test_files_keep_their_mode_and_a_dangling_link_is_not_written_through(self):
+        r, w = repo(); Path(r, ".env").write_text("k"); os.chmod(Path(r, ".env"), 0o600)
+        t = Path(TMP, "dangling-target"); t.unlink(missing_ok=True); os.symlink(t, Path(w, ".env.x")); Path(r, ".env.x").write_text("x")
+        self.assertEqual(server.wt_copy(r, w, [".env*"]), 1); self.assertEqual(os.stat(Path(w, ".env")).st_mode & 0o777, 0o600); self.assertFalse(t.exists())
 
     def test_double_star_matches_any_depth(self):
         r, w = repo(); Path(r, "pkg/sub").mkdir(parents=True); Path(r, "pkg/.env").write_text("1"); Path(r, "pkg/sub/.env").write_text("2")
@@ -133,12 +158,37 @@ class Setup(Fresh):
         self.assertIn("[]", server.wt_info(w)["log"])
 
     def test_no_config_does_nothing_and_records_nothing(self):
-        r, w = repo(); self.assertIsNone(server.wt_setup_of(wt(r, w))); self.assertEqual(server.wt_state(), {})
+        r, w = repo(); self.assertIsNone(server.wt_setup_of(wt(r, w))); server._wt_busy_wait(); self.assertEqual(server.wt_state(), {})
+        self.assertIsNone(server.wt_setup_of(wt(r, w))); self.assertEqual(server._WT_BUSY, set())  # looked at once, then not again for a minute
         self.assertIsNone(server.wt_setup_of(None))
 
     def test_a_restart_during_setup_shows_failed(self):
-        r, w = repo({"setup": "true"}); server.wt_state()[w] = {"state": "running", "at": time.time()}; server._wt_save()
+        r, w = repo({"setup": "true"}); server.wt_state()[w] = {"state": "running", "at": time.time(), "id": server._wt_ident(w)}; server._wt_save()
         server._WTS = None; v = server.wt_setup_of(wt(r, w)); self.assertEqual(v["state"], "failed"); self.assertIn("restarted", v["why"])
+
+    def test_two_threads_start_it_once_and_nothing_deadlocks(self):
+        r, w = repo({"setup": "sh -c 'echo x >> n.txt; sleep .3'", "ports": 4})
+        ts = [threading.Thread(target=lambda: [server.wt_setup_of(wt(r, w)) for _ in range(50)]) for _ in range(4)]
+        [t.start() for t in ts]; [t.join(10) for t in ts]; self.assertFalse(any(t.is_alive() for t in ts))
+        self.assertEqual(settle(wt(r, w))["state"], "done"); self.assertEqual(Path(w, "n.txt").read_text(), "x\n")
+
+    def test_it_never_starts_from_a_read_only_look(self):
+        r, w = repo({"setup": "touch ran"}); self.assertIsNone(server.wt_info(w)); time.sleep(.3)
+        self.assertEqual(server.wt_state(), {}); self.assertFalse(Path(w, "ran").exists())
+        settle(wt(r, w)); self.assertEqual(server.wt_info(w)["state"], "done")
+
+    def test_a_new_kind_of_error_still_ends_in_failed(self):
+        r, w = repo({"copy": [".env"]}); old = server.wt_copy
+        server.wt_copy = lambda *a: 1 / 0
+        try: v = settle(wt(r, w))
+        finally: server.wt_copy = old
+        self.assertEqual(v["state"], "failed")
+
+    def test_a_recreated_worktree_is_set_up_again(self):
+        r, w = repo({"setup": "sh -c 'echo x >> n.txt'"}); settle(wt(r, w)); self.assertEqual(Path(w, "n.txt").read_text(), "x\n")
+        sh(r, "worktree", "remove", "--force", w); sh(r, "worktree", "add", "-q", w, "-b", "worktree-feat2")
+        server._WTS = None; self.assertNotEqual(server.wt_state()[w]["id"], server._wt_ident(w))
+        v = settle(wt(r, w)); self.assertEqual(v["state"], "done"); self.assertEqual(Path(w, "n.txt").read_text(), "x\n")  # a fresh checkout had no n.txt: it ran once more
 
 class Ports(Fresh):
     def test_blocks_dont_overlap_are_stable_and_stay_out_of_git(self):
@@ -149,6 +199,22 @@ class Ports(Fresh):
         server._WTS = None; self.assertEqual(server.wt_setup_of(wt(*a))["ports"], va["ports"])
         env = Path(a[1], ".deck/env").read_text(); self.assertIn(f"PORT={va['ports']['base']}", env); self.assertIn(f"DECK_PORT_BASE={va['ports']['base']}", env)
         self.assertEqual(sh(a[1], "status", "--porcelain").strip(), "")  # .deck/env is excluded
+
+    def test_two_new_worktrees_at_once_get_different_blocks(self):
+        a, b = repo({"ports": 10}), repo({"ports": 10}); out = []
+        ts = [threading.Thread(target=lambda x=x: out.append(settle(wt(*x)))) for x in (a, b)]; [t.start() for t in ts]; [t.join(20) for t in ts]
+        self.assertEqual(len(out), 2); self.assertNotEqual(out[0]["ports"]["base"], out[1]["ports"]["base"])
+
+    def test_deck_env_is_never_written_through_a_link(self):
+        outside = Path(tempfile.mkdtemp(dir=TMP)); Path(outside, "env").write_text("keep")
+        r, w = repo({"ports": 2}); shutil.rmtree(Path(w, ".deck")); os.symlink(outside, Path(w, ".deck"))  # .deck a link out of the worktree
+        self.assertEqual(settle(wt(r, w))["state"], "failed"); self.assertEqual(os.listdir(outside), ["env"]); self.assertEqual(Path(outside, "env").read_text(), "keep")
+        r, w = repo({"ports": 2}); os.symlink(Path(outside, "env"), Path(w, ".deck/env"))  # .deck/env a link
+        self.assertEqual(settle(wt(r, w))["state"], "failed"); self.assertEqual(Path(outside, "env").read_text(), "keep")
+
+    def test_a_tracked_deck_env_is_left_alone(self):
+        r, w = repo({"ports": 2}); Path(r, ".deck/env").write_text("MINE=1\n"); sh(r, "add", "-f", ".deck/env"); sh(r, "commit", "-qm", "env")
+        sh(w, "merge", "-q", "main"); self.assertEqual(settle(wt(r, w))["state"], "done"); self.assertEqual(Path(w, ".deck/env").read_text(), "MINE=1\n")
 
     def test_a_removed_worktrees_ports_are_reused(self):
         a = repo({"ports": 10}); va = settle(wt(*a)); sh(a[0], "worktree", "remove", "--force", a[1])
