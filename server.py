@@ -321,7 +321,7 @@ def parse_menu(plain):
             while j >= 0 and L[j].strip() and not set(L[j].strip()) <= set("\u2500\u2501\u254c\u2594-") and not L[j].lstrip().startswith("\u2190") and len(ql) < 12:
                 ql.insert(0, re.sub(r"^[\u2502\u2503|]\s?", "", L[j].strip())); j -= 1  # a question is drawn with a bar down its left
             q = " ".join(ql)
-            amend = "Tab to amend" in L[F]
+            amend = "tab to amend" in L[F].lower()  # 2.1.348 writes it in lower case
             if len(opts) >= 2: return {"question": q, "options": opts, "selected": sel, "mode": "arrows", "amend": amend,
                                        "detail": amend and perm_detail(L, j)}
 
@@ -490,6 +490,7 @@ def pane_screen(key):
             tabs = [{"label": t.rstrip(" ✔"), "done": t.endswith("✔"), "current": t.rstrip(" ✔") in on[:1]}
                     for t in re.split(r"\s{2,}", bare(row).strip())[1:]]
         if row: menu["tabs"] = [t for t in tabs if t["label"] != "Submit"]
+        menu["plain"] = perm_plain(menu)
     return {"menu": menu, "login": login, "working": not login and ("esc to interrupt" in plain or bool(st)), "status": st[-1].strip() if st else None,
             "suggestion": sug[-1] if sug else None, "model": model.group(1).strip() if model else None,
             "ctx": f"{ctx.group(1)} ({ctx.group(2)})" if ctx else None,
@@ -1620,6 +1621,36 @@ def make_catchup(sid, cwd=None):
         try: CATCHUP_DIR.mkdir(parents=True, exist_ok=True); (CATCHUP_DIR / f"{sid}.json").write_text(json.dumps(res))
         except Exception: pass
         return out and res
+
+PERM_PLAIN = {}  # hash of a permission prompt -> {what, options} in plain English, None while Haiku works it out, False if it couldn't
+PERM_PROMPT = ("A coding assistant is waiting for its owner to approve something. Below is what its screen shows: the action, then the question and its numbered options. "
+               "The owner isn't technical and wants to know what it will actually do. Reply with only a JSON object: \"what\" (what it wants to do and why, in plain English, "
+               "at most 160 characters; no commands or paths unless they matter, and name any real risk such as deleting files, publishing, spending money or changing settings), "
+               "\"options\" (a list with one entry per option, in order: what happens if they pick it, at most 90 characters each). No markdown.\n\n")
+
+def perm_plain(menu):
+    """The plain-English version of a permission prompt, or None until it's ready (worked out once per prompt, in the background)."""
+    if not CATCHUP_CMD or not menu or not menu.get("detail"): return None
+    opts = [(o["label"] + " " + (o.get("desc") or "")).strip() for o in menu["options"]]  # a long label wraps into its desc
+    text = f"{menu['detail']}\n\n{menu.get('question') or ''}\n" + "\n".join(f"{i + 1}. {l}" for i, l in enumerate(opts))
+    h = hashlib.sha256(text.encode()).hexdigest()[:16]
+    with _catch_lock:
+        if h in PERM_PLAIN: return PERM_PLAIN[h] or None
+        if len(PERM_PLAIN) > 200: PERM_PLAIN.clear()
+        PERM_PLAIN[h] = None
+    def run():
+        out = False
+        try:
+            r = subprocess.run(CATCHUP_CMD, input=PERM_PROMPT + text[:5000], capture_output=True, text=True, timeout=CATCHUP_TIMEOUT, cwd=tempfile.gettempdir())
+            d = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index("{"):])[0]
+            o = d.get("options")
+            if isinstance(d.get("what"), str) and isinstance(o, list) and len(o) == len(opts) and all(isinstance(x, str) for x in o):
+                out = {"what": d["what"][:200], "options": [x[:120] for x in o]}
+        except Exception: pass
+        if not out: print(f"permission explain {h[:8]}: failed", flush=True)
+        PERM_PLAIN[h] = out
+    threading.Thread(target=run, daemon=True).start()
+    return None
 
 def catchup(sid):
     c, f = _catch_read(sid), find_file(sid)
