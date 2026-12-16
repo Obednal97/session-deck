@@ -125,11 +125,26 @@ class RichHelpersInNode(unittest.TestCase):
         got = self.run_js(r"""const o=atxt('Totals:\n| What | Amount |\n|---|---:|\n| **Rent** 2023 | £100.00 |\n| a \\| b | £25.50 |\nAfter.\n\nx | y\n---'),
           t=o[1].kids[0].kids[0],row=r=>r.kids.map(c=>[c.text,c.className||'']);
           return [o.map(n=>n.tagName),row(t.kids[0].kids[0]),t.kids[1].kids.map(row),t.kids[1].kids[0].kids[0].kids[0].tagName,o[3].text]""")
-        self.assertEqual(got[0], ["P", "DIV", "P", "P"])  # the line after the rows is a paragraph again
+        self.assertEqual(got[0], ["P", "DIV", "P", "P", "HR"])  # the line after the rows is a paragraph again
         self.assertEqual(got[1], [["What", ""], ["Amount", "r"]])
         self.assertEqual(got[2], [[["Rent 2023", ""], ["£100.00", "r"]], [["a | b", ""], ["£25.50", "r"]]])
         self.assertEqual(got[3], "STRONG")  # cells take inline markdown
-        self.assertEqual(got[4], "x | y---")  # a line of dashes under a header that doesn't match isn't a table
+        self.assertEqual(got[4], "x | y")  # a line of dashes under a header that doesn't match isn't a table: it's a rule
+
+    def test_markdown_blocks(self):  # quotes, rules, small headings, strikethrough and nested lists, as the other chats draw them
+        got = self.run_js(r"""const tr=n=>typeof n=='string'?n:[n.tagName,...(n.start?['start='+n.start]:[]),...n.kids.map(tr)];
+          return atxt('> quoted **bold**\n> > inner\n\n---\n#### Four\n###### Six ##\nold ~~price~~ new\n* * *\n- a\n  1. one\n  2) two\n    - deep\n- b\n3. c').map(tr)""")
+        self.assertEqual(got[0], ["BLOCKQUOTE", ["P", "quoted ", ["STRONG", "bold"]], ["BLOCKQUOTE", ["P", "inner"]]])
+        self.assertEqual(got[1], ["HR"])
+        self.assertEqual(got[2:4], [["H6", "Four"], ["H6", "Six"]])
+        self.assertEqual(got[4], ["P", "old ", ["DEL", "price"], " new"])
+        self.assertEqual(got[5], ["HR"])  # "* * *" is a rule, not a list
+        self.assertEqual(got[6], ["UL", ["LI", "a", ["OL", ["LI", "one"], ["LI", "two", ["UL", ["LI", "deep"]]]]], ["LI", "b"]])
+        self.assertEqual(got[7], ["OL", "start=3", ["LI", "c"]])  # another kind of list at the same level starts a new one
+        got = self.run_js(r"""return [atxt('>'.repeat(9)+' x').length,atxt('        - x\n- y').map(n=>n.tagName),atxt('a ~~ b ~~ c')[0].kids.length]""")
+        self.assertEqual(got[0], 1)  # a deep quote stops nesting instead of recursing
+        self.assertEqual(got[1], ["UL"])  # an item indented further than any list is just an item
+        self.assertEqual(got[2], 1)  # ~~ with spaces inside isn't strikethrough
 
     def test_copy_text_is_the_lead_and_the_parts_drawn(self):
         got = self.run_js(r"""return avPlain('Aiva · Accounting: Receipts (2)',[{type:'table',title:'Receipts',columns:['#','Vendor','Amount'],
