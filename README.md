@@ -119,6 +119,16 @@ Worth knowing:
 - The chosen model can read the key, as every command the chat runs inherits it, so keep a credit limit on the key.
 - Remote Control needs a Claude subscription login, so it isn't available on this engine.
 
+### Connecting accounts
+
+Settings › Connections signs in to the accounts behind the engines from the phone, with no terminal. Each card shows only when its engine is installed:
+
+- **Claude** (`rotate`) lists Claude Rotate's accounts in the order chats use them, with each one's status and 5-hour and weekly use. Drag the handle (or use the arrow keys on it) to reorder. Sign in again renews the main account's login. Add fallback account, or Add token on an account without one, makes a long-lived token with `claude setup-token` and hands it straight to `rclaude add-token` on its standard input; the token is never shown, logged or saved anywhere else. Remove deletes a fallback account and its saved token.
+- **ChatGPT** (`codex`) signs Codex in with a device code: open the link, sign in to ChatGPT and enter the code the card shows. Once connected it shows your plan and use, and Sign out.
+- **OpenRouter** connects and disconnects as described above.
+
+Each sign-in runs on the Mac in a hidden tmux server of its own (`tmux -L deck-auth`), never listed as a chat, one of each kind at a time, and is stopped after 10 minutes. Paste the code the sign-in page gives you into the card.
+
 ## Settings
 
 All optional, as environment variables:

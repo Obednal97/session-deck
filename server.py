@@ -51,6 +51,7 @@ def sockets():
     now, out = time.time(), []
     for s in TMUXDIR.iterdir() if TMUXDIR.exists() else ():
         if s.name.endswith("test") and not os.environ.get("DECK_SHOW_TEST"): continue  # throwaway servers used when testing the deck itself (tmux -L <name>test)
+        if s.name == AUTH_SOCK: continue  # Connections' sign-ins: never chats
         t, ok = _socks.get(s.name, (0, False))
         if now - t > 60: ok = subprocess.run(["tmux", "-L", s.name, "has-session"], capture_output=True).returncode == 0; _socks[s.name] = (now, ok)
         if ok: out.append(s.name)
@@ -706,8 +707,9 @@ ENGINES = {}
 for _e in filter(None, os.environ.get("DECK_ENGINES", "claude,rotate,local,codex,openrouter").replace(" ", "").split(",")):
     _k, _, _c = _e.partition("="); _d = ENGINE_INFO.get(_k, (_k, _k, ""))
     ENGINES[_k] = (_c or _d[0], *_d[1:])
-def engine_exe(e):
-    return shutil.which(os.path.expanduser(ENGINES[e][0]), path=f"{HOME}/.local/bin:{os.environ.get('PATH', '')}:/usr/local/bin:/opt/homebrew/bin")
+def which(c): return shutil.which(os.path.expanduser(c), path=f"{HOME}/.local/bin:{os.environ.get('PATH', '')}:/usr/local/bin:/opt/homebrew/bin")
+def engine_exe(e): return which(ENGINES[e][0])
+def has_engine(e): return e in ENGINES and bool(engine_exe(e))
 TMUX_SOCKS = [s for s in os.environ.get("DECK_TMUX_SOCKET", "ssh,default").replace(" ", "").split(",") if s] or ["default"]
 
 PERMS = {"bypass": ["--dangerously-skip-permissions"], **{m: ["--permission-mode", m] for m in ("default", "acceptEdits", "plan", "auto")}}
@@ -805,6 +807,207 @@ def openrouter_callback(h, state):
         return page(502, f"OpenRouter didn't give Session Deck a key ({st or 'no answer'}). Connect again from Settings.")
     put(OR_ENV, f"OPENROUTER_API_KEY={k}\n"); _oru[0] = 0
     return page(200, "OpenRouter is connected. You can close this tab or go back to Session Deck.")
+
+# --- Connections: signing in to the accounts behind the engines from the phone. Each sign-in runs headless in a tmux server of its own
+# (AUTH_SOCK, which sockets() skips, so it's never listed as a chat), is read off its screen by flow_watch, and is killed after AUTH_TTL.
+AUTH_SOCK, AUTH_TTL, AUTH_TICK = "deck-auth", 600, 0.5
+FLOWS, FLOW_LOCK = {}, threading.Lock()  # kind -> its latest sign-in
+FLOW_PATH = re.compile(r"/api/auth/(claude-login|claude-token|codex)(?:/(code|cancel))?")
+ACCT = re.compile(r"[A-Za-z0-9._@][A-Za-z0-9._@-]{0,63}")  # rclaude's names, but never a leading "-" that its argv would read as a flag
+EMAIL = re.compile(r"[A-Za-z0-9._%+][A-Za-z0-9._%+-]{0,63}@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+OPENAI_HOST = re.compile(r"https://(?:auth\.openai\.com|chatgpt\.com)(?:[/?#]|$)")
+URL_CH = r"[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+"
+
+def claude_exe(): return engine_exe("claude") if "claude" in ENGINES else which("claude")
+
+def rclaude(*a, inp=None):
+    """rclaude's CompletedProcess (argv, never a shell), or None when it isn't this deck's engine or didn't finish."""
+    exe = has_engine("rotate") and engine_exe("rotate")
+    try: return subprocess.run([exe, *a], input=inp, capture_output=True, text=True, timeout=30) if exe else None
+    except (OSError, subprocess.TimeoutExpired): return None
+
+def rotate_list():
+    """`rclaude accounts --json`: its tiers in rotation order, or None (a config error, or no rclaude)."""
+    r = rclaude("accounts", "--json")
+    try: d = json.loads(r.stdout) if r and r.returncode == 0 else None
+    except ValueError: return None
+    return [a for a in d if isinstance(a, dict) and isinstance(a.get("name"), str)] if isinstance(d, list) else None
+
+def said(r, n=200):  # a CLI's own last line, for the page; anything shaped like a Claude token hidden, in case one is ever echoed
+    return next((re.sub(r"sk-ant-\S*", "[hidden]", l.strip())[:n] for l in reversed(((r.stderr or "") + "\n" + (r.stdout or "")).splitlines()) if l.strip()), "") if r else ""
+
+_who = {}
+def claude_who(cdir):
+    """Who a Claude profile is signed in as, {signedIn, email}, from `claude auth status` (JSON), for a minute."""
+    c = _who.get(cdir)
+    if c and time.time() - c[0] < 60: return c[1]
+    exe, w = claude_exe(), None
+    try:
+        d = json.loads(subprocess.run([exe, "auth", "status", "--json"], env={**os.environ, "CLAUDE_CONFIG_DIR": cdir}, capture_output=True, text=True, timeout=15).stdout) if exe else None
+        if isinstance(d, dict): w = {"signedIn": bool(d.get("loggedIn")), "email": d["email"] if isinstance(d.get("email"), str) else None}
+    except (OSError, ValueError, subprocess.TimeoutExpired): pass
+    _who[cdir] = (time.time(), w); return w
+
+def acc_fresh(): _acc[0] = _mod[0] = 0; _who.clear()  # after anything changes rclaude's accounts
+
+def claude_conn():
+    """The Claude card: rclaude's tiers in order, each with its use from `rclaude status`; the first login tier is the one Sign in again renews."""
+    rows = rotate_list()
+    if rows is None: return {"error": "Claude Rotate couldn't list its accounts. Check its config."}
+    use, renew, out = {a["name"]: a for a in accounts()}, True, []
+    for a in rows:
+        u, login = use.get(a["name"], {}), a.get("auth") == "login"
+        x = {"name": a["name"], "auth": "login" if login else "token", "email": a["email"] if isinstance(a.get("email"), str) else None,
+             "token": a["token"] if isinstance(a.get("token"), bool) else None, **{k: u.get(k) for k in ("status", "h5", "week", "until", "models")}}
+        if login and isinstance(a.get("config_dir"), str): x.update(who=claude_who(os.path.expanduser(a["config_dir"])), renew=renew); renew = False
+        out.append(x)
+    return {"accounts": out}
+
+def claude_order(names):
+    if not (isinstance(names, list) and 0 < len(names) <= 50 and all(isinstance(n, str) and ACCT.fullmatch(n) for n in names) and len(set(names)) == len(names)):
+        return 400, "Those account names aren't valid."
+    r = rclaude("order", *names); acc_fresh()
+    return (200, None) if r and r.returncode == 0 else (409, "Claude Rotate didn't take that order. Reload and try again.")
+
+def claude_remove(name):
+    if not (isinstance(name, str) and ACCT.fullmatch(name)): return 400, "That account name isn't valid."
+    if not any(a["name"] == name and a.get("auth") == "token" for a in rotate_list() or ()): return 404, "That fallback account wasn't found."
+    r = rclaude("remove", name); acc_fresh()
+    return (200, None) if r and r.returncode == 0 else (409, said(r) or "Claude Rotate didn't remove it.")
+
+def codex_conn():
+    try: r = subprocess.run([engine_exe("codex"), "login", "status"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired): r = None
+    on = bool(r) and r.returncode == 0 and bool(re.search(r"^Logged in\b", r.stdout + "\n" + r.stderr, re.M))
+    u = codex_usage() if on else None
+    return {"connected": on, "plan": (u or {}).get("plan"), "usage": u}
+
+def codex_logout():
+    try: r = subprocess.run([engine_exe("codex"), "logout"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.TimeoutExpired): r = None
+    _cdx[0] = 0; return bool(r) and r.returncode == 0
+
+def atm(*a):
+    try: return subprocess.run(["tmux", "-L", AUTH_SOCK, *a], capture_output=True, text=True, timeout=8)
+    except (OSError, subprocess.TimeoutExpired): return None
+
+def flow_screen(sess):
+    """(screen and its short scrollback, wrapped lines joined; whether its program has ended; its exit status), or None once it's gone.
+    The scrollback: a pane that has ended shows only tmux's "Pane is dead" on its screen."""
+    d = atm("display-message", "-p", "-t", f"={sess}:", "#{pane_dead}\t#{pane_dead_status}")
+    s = d and not d.returncode and atm("capture-pane", "-p", "-J", "-S", "-", "-t", f"={sess}:")
+    if not s or s.returncode: return None
+    dead, _, st = d.stdout.strip().partition("\t")
+    return s.stdout, dead == "1", int(st) if re.fullmatch(r"-?\d+", st) else None
+
+def auth_screen(kind, plain, dead=False, status=None):
+    """A sign-in's {step, url, code, text} from its screen. setup-token's adds "token" once the whole token shows, for flow_watch to take
+    out before anything reaches the page. The link only on the provider's own hosts, joined back from hard-wrapped lines."""
+    S = [re.sub(r"[─-╿]", " ", l).strip() for l in plain.splitlines() if not l.startswith("Pane is dead")]  # box drawing
+    while S and not S[-1]: S.pop()
+    words, out = [s for s in S if s], {"step": "working", "url": None, "code": None, "text": ""}
+    hide = lambda t: re.sub(r"sk-ant-\S*", "[hidden]", t)[:300]
+    host = OPENAI_HOST if kind == "codex" else LOGIN_HOST
+    u = next((i for i in range(len(S) - 1, -1, -1) if host.match(S[i])), None)
+    if u is not None:
+        v = u + 1
+        while v < len(S) and re.fullmatch(URL_CH, S[v]) and not S[v].startswith("https://"): v += 1
+        url = "".join(S[u:v]); out["url"] = url if host.match(url) and re.fullmatch(URL_CH, url) else None
+        if kind == "codex": out["code"] = next((s for s in S[v:] if re.fullmatch(r"[A-Z0-9]{3,12}(?:-[A-Z0-9]{3,12})+", s)), None)
+    if kind == "claude-token":
+        t = next((i for i, s in enumerate(S) if "sk-ant-oat01-" in s), None)
+        if t is not None:
+            m = re.search(r"sk-ant-oat01-[A-Za-z0-9_-]+", S[t]); tok, j = m.group(0) if m else "", t + 1
+            if m and m.end() == len(S[t]):  # it runs to the end of its line: the rest of it may wrap onto the next ones
+                while j < len(S) and re.fullmatch(r"[A-Za-z0-9_-]+", S[j]): tok += S[j]; j += 1
+            if len(tok) > 40 and (j < len(S) or dead): return {**out, "token": tok}  # something after it, so it's all on screen
+    if kind == "claude-login" and any(s.startswith("Login successful") for s in words) or kind == "codex" and any(s.startswith("Successfully logged in") for s in words):
+        return {**out, "step": "done"}
+    e = next((s for s in reversed(words) if re.match(r"(OAuth error|Error|Login failed)\b", s)), None)
+    if e and (dead or any(w.startswith("Press Enter to retry") for w in words[-3:])): return {**out, "step": "error", "text": hide(e)}
+    if dead:
+        return {**out, "step": "done"} if status == 0 and kind != "claude-token" else \
+               {**out, "step": "error", "text": hide(" ".join(words[-2:])) or "The sign-in stopped."}
+    if re.search(r"Paste code here if prompted\s*>(?:\s*\n(?:Esc to \w+.*))?\Z", "\n".join(words)): return {**out, "step": "code"}
+    return {**out, "step": "link" if kind == "codex" and out["url"] and out["code"] else "working"}
+
+def flow_end(f):
+    atm("kill-session", "-t", f"={f['sess']}")
+    if f.get("tmp"): shutil.rmtree(f["tmp"], ignore_errors=True)
+
+def flow_watch(kind, f):
+    """Follows a sign-in until it's done, fails or expires. setup-token's token goes straight from the screen to rclaude's stdin, and the
+    session (screen and scrollback) is killed first: it's never returned, logged, written elsewhere or put in argv."""
+    while FLOWS.get(kind) is f and f["step"] not in ("done", "error"):
+        s = flow_screen(f["sess"]) if time.time() < f["exp"] else None
+        st = auth_screen(kind, *s) if s else {"step": "error", "url": None, "code": None, "text": "The sign-in timed out. Start again." if time.time() >= f["exp"] else "The sign-in stopped."}
+        tok = st.pop("token", None)
+        if tok:
+            flow_end(f)
+            r = rclaude("add-token", f["name"], "--stdin", *(["--email", f["email"]] if f["email"] else []), inp=tok + "\n"); del tok
+            st = {"step": "done", "url": None, "code": None, "text": ""} if r and r.returncode == 0 else {"step": "error", "url": None, "code": None, "text": said(r) or "Claude Rotate couldn't save the token."}
+        with FLOW_LOCK:
+            if FLOWS.get(kind) is not f: return
+            if not (f.get("sent", 0) > time.time() - 2 and st["step"] == "code"): f.update(st)  # the code just typed may not show yet
+        if f["step"] in ("done", "error"):
+            flow_end(f); acc_fresh(); _cdx[0] = 0; return
+        time.sleep(AUTH_TICK)
+
+def flow_start(kind, b):
+    """Starts a sign-in of this kind: (None, None), or (http code, error)."""
+    name = email = None
+    if kind == "codex":
+        if not has_engine("codex"): return 404, "Codex isn't set up on this deck."
+        argv, env, tmp = [engine_exe("codex"), "login", "--device-auth"], [], None
+    else:
+        exe = has_engine("rotate") and claude_exe()
+        if not exe: return 404, "Claude Rotate isn't set up on this deck."
+        if kind == "claude-token":
+            name, email = b.get("name"), b.get("email") or None
+            if not (isinstance(name, str) and ACCT.fullmatch(name)): return 400, "Use letters, numbers, dots, dashes, underscores or @ in the name."
+            if email is not None and not (isinstance(email, str) and len(email) <= 254 and EMAIL.fullmatch(email)): return 400, "That email doesn't look right."
+            argv, tmp = [exe, "setup-token"], tempfile.mkdtemp(prefix="deck-token.")  # a fresh profile, deleted afterwards: it can't touch a real one
+            cdir = tmp
+        else:
+            cdir = next((os.path.expanduser(a["config_dir"]) for a in rotate_list() or () if a.get("auth") == "login" and isinstance(a.get("config_dir"), str)), None)
+            if not cdir: return 400, "Claude Rotate has no signed-in account to sign in again."
+            argv, tmp = [exe, "auth", "login"], None
+        env = ["-e", "CLAUDE_CONFIG_DIR=" + cdir]
+    with FLOW_LOCK:
+        f = FLOWS.get(kind)
+        if f and f["step"] not in ("done", "error"):
+            if tmp: shutil.rmtree(tmp, ignore_errors=True)
+            return 409, "A sign-in is already running. Finish it or cancel it first."
+        sess = "auth-" + secrets.token_hex(5)  # a small scrollback, as an ended pane shows only that it ended; it goes with the session
+        r = tmux_new(AUTH_SOCK, "start-server", ";", "set-option", "-g", "remain-on-exit", "on", ";", "set-option", "-g", "history-limit", "200", ";",
+                     "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", sess, "-x", "200", "-y", "50", *env, *argv)
+        if not (r or "").strip().startswith("%"):
+            atm("kill-session", "-t", f"={sess}")
+            if tmp: shutil.rmtree(tmp, ignore_errors=True)
+            return 500, "Couldn't start the sign-in."
+        FLOWS[kind] = f = {"sess": sess, "exp": time.time() + AUTH_TTL, "step": "working", "url": None, "code": None, "text": "", "name": name, "email": email, "tmp": tmp}
+    threading.Thread(target=flow_watch, args=(kind, f), daemon=True).start()
+    return None, None
+
+def flow_code(kind, code):
+    """Types the code from the sign-in page into the sign-in, literally (send-keys -l), then Enter."""
+    code = code.strip() if isinstance(code, str) else ""
+    if not re.fullmatch(r"[\x20-\x7e]{1,500}", code): return 400, "That code doesn't look right. Copy it again."
+    with FLOW_LOCK:
+        f = FLOWS.get(kind)
+        if not f or f["step"] != "code": return 409, "The sign-in isn't asking for a code now."
+        f.update(step="working", sent=time.time())
+    ok = (r := atm("send-keys", "-t", f"={f['sess']}:", "-l", "--", code)) and not r.returncode
+    time.sleep(0.15); ok = ok and (r := atm("send-keys", "-t", f"={f['sess']}:", "Enter")) and not r.returncode
+    return (200, None) if ok else (409, "The sign-in has stopped. Start again.")
+
+def flow_cancel(kind):
+    with FLOW_LOCK: f = FLOWS.pop(kind, None)
+    if f: flow_end(f)
+
+def flow_get(kind):
+    f = FLOWS.get(kind)
+    return f and {"step": f["step"], "url": f["url"], "code": f["code"] if kind == "codex" else None, "text": f["text"], "name": f["name"]}
 
 def is_git(cwd):
     return subprocess.run(["git", "-C", cwd, "rev-parse", "--is-inside-work-tree"], capture_output=True).returncode == 0
@@ -3180,7 +3383,7 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, (HERE / path[1:]).read_bytes(), "text/css; charset=utf-8" if path.endswith(".css") else "text/javascript; charset=utf-8")
         if path in PWA:
             return self.send(200, (HERE / path[1:]).read_bytes(), PWA[path])
-        if path.startswith("/api/auth/"): return self.auth(path)
+        if path.startswith("/api/auth/") and not FLOW_PATH.fullmatch(path): return self.auth(path)  # a Connections sign-in: the normal sign-in check below
         m = re.fullmatch(r"/api/openrouter/callback/([\w-]{20,64})", path, re.A)
         if m: return openrouter_callback(self, m.group(1))  # before the sign-in check: openrouter.ai's redirect back can't carry the cookie
         m = re.fullmatch(r"/api/file/(\d+)\.([\w-]+)\.([\w-]+)/[^/]*", path, re.A)
@@ -3271,6 +3474,10 @@ class H(BaseHTTPRequestHandler):
             s = next((s for s in live_sessions() if s["pane"] == m.group(1)), None) or next((s for s in remote_chats() if s["pane"] == m.group(1)), {})
             return self.send(200, {**pane_screen(m.group(1)), "device": device(), "accounts": accounts(), "plan": s.get("plan"), "pinned": s.get("pinned")})
         if path == "/api/usage": return self.send(200, {"plans": accounts(), "codex": codex_usage() if "codex" in ENGINES else None, "openrouter": openrouter_usage()})
+        m = FLOW_PATH.fullmatch(path)
+        if m and not m.group(2): f = flow_get(m.group(1)); return self.send(200, f) if f else self.send(404, {"error": "No sign-in is running."})
+        if path == "/api/connections/claude": return self.send(200, claude_conn()) if has_engine("rotate") else self.send(404, {"error": "Claude Rotate isn't set up on this deck."})
+        if path == "/api/connections/codex": return self.send(200, codex_conn()) if has_engine("codex") else self.send(404, {"error": "Codex isn't set up on this deck."})
         if path == "/api/openrouter": return self.send(200, {"connected": bool(or_key()), "key": openrouter_usage()})
         if path == "/api/openrouter/models": return self.send(200, {"models": openrouter_models(), "default": openrouter_default()})
         if path == "/api/accounts": return self.send(200, {"accounts": accounts(), "models": account_models()})  # rclaude's plans, for the Account choice
@@ -3388,7 +3595,7 @@ class H(BaseHTTPRequestHandler):
         # H12: every other POST is the deck page's own, and all but an upload's raw bytes are JSON
         if not self.same_origin(): return self.send(403, {"error": "Wrong origin."})
         if p != "/api/upload" and self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json": return self.send(415, {"error": "Send JSON."})
-        if p.startswith("/api/auth/"): return self.auth(p, post=True)
+        if p.startswith("/api/auth/") and not FLOW_PATH.fullmatch(p): return self.auth(p, post=True)
         if not self.authed(): return self.send(401, {"error": "token"})
         if self.path.startswith("/api/upload?"): return self.upload()
         raw = read_body(self, QBO_MAX if self.path.split("?")[0] == "/api/aiva/qbo-signin" else 1 << 24)
@@ -3444,6 +3651,20 @@ class H(BaseHTTPRequestHandler):
             else: end_chat(pane)
             _live[0] = _rch[0] = 0; return self.send(200, {"ok": True})  # straight away: the pane may already be gone
         if pages_api(self, self.path, body) or aiva_api(self, self.path.split("?")[0], body): return
+        m = FLOW_PATH.fullmatch(self.path)
+        if m:
+            (k, act), b = m.groups(), body if isinstance(body, dict) else {}
+            if act == "cancel": flow_cancel(k); return self.send(200, {"ok": True})
+            if not act and limited(("auth-flow",), 10, 600): return self.send(429, {"error": "Too many sign-ins started. Wait ten minutes."})
+            code, err = flow_code(k, b.get("code")) if act else flow_start(k, b)
+            return self.send(code or 200, {"error": err} if err else {"ok": True})
+        if self.path.startswith("/api/connections/claude/") and not has_engine("rotate") or self.path.startswith("/api/connections/codex/") and not has_engine("codex"):
+            return self.send(404, {"error": "That engine isn't set up on this deck."})
+        if self.path in ("/api/connections/claude/order", "/api/connections/claude/remove"):
+            b = body if isinstance(body, dict) else {}
+            code, err = claude_order(b.get("names")) if self.path.endswith("/order") else claude_remove(b.get("name"))
+            return self.send(code, {"error": err} if err else {"ok": True})
+        if self.path == "/api/connections/codex/logout": return self.send(200, {"ok": True}) if codex_logout() else self.send(409, {"error": "Codex didn't sign out. Try again."})
         if self.path == "/api/openrouter/start": return self.send(200, {"url": openrouter_start()})
         if self.path == "/api/openrouter/disconnect": put(OR_ENV, ""); _oru[:] = [0, None]; return self.send(200, {"ok": True})  # emptied, not removed: secrets-mount would link a removed one back
         if self.path == "/api/siri/key":  # a new key; the old one stops working at once
@@ -3640,6 +3861,8 @@ if __name__ == "__main__":
     for f in (STORE, PUSH_FILE, JOB_INFO, RUNS_FILE):  # older versions left these 0644
         try: os.chmod(f, 0o600)
         except OSError: pass
+    subprocess.run(["tmux", "-L", AUTH_SOCK, "kill-server"], capture_output=True)  # sign-ins a previous run left waiting
+    for d in Path(tempfile.gettempdir()).glob("deck-token.*"): shutil.rmtree(d, ignore_errors=True)
     srvs = [ThreadingHTTPServer(("127.0.0.1", p), H) for p in (PORT, TS_PORT) if p]  # 0 turns a port off
     if TS_PORT: srvs[-1].ts = True
     if SOCK:
