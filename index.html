@@ -242,6 +242,11 @@ strong.done,em.done{color:var(--c)}
 .card>button+button::before{content:'';position:absolute;top:0;right:10px;left:56px;border-top:1px solid var(--l);opacity:.7}.card>.crow+.crow:not(.lv)::before{left:10px}.card>.lv+.lv::before{left:34px}.card>.cur::before,.card>.cur+button::before,.card>:active::before,.card>:active+button::before{display:none}
 .prow span,.crow span{flex:1;min-width:0}
 .prow b,.crow b{display:block;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.catch{position:relative;margin:0 0 8px;padding:8px 34px 8px 12px;border:1px solid var(--l);border-radius:12px;background:var(--s);font-size:13px}
+.catch dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;align-items:baseline}
+.catch dt{color:var(--m);font-size:12px;white-space:nowrap}.catch dd{margin:0;min-width:0;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+.catch dd.mv{font-weight:600}.catch button{position:absolute;top:2px;right:2px;width:30px;height:30px;font-size:18px;line-height:1;color:var(--m);background:none;border:0}
+.move{color:var(--fg)}
 .prow small,.crow small{display:block;color:var(--m);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .crow.cur{background:var(--r)}.prow:active,.crow:active{background:var(--r)}
 .tl{flex:none;width:34px;height:34px;border-radius:10px;display:grid;place-items:center;font:700 13px system-ui,sans-serif;font-style:normal;letter-spacing:.02em;background:color-mix(in srgb,var(--h) 20%,transparent);color:color-mix(in srgb,var(--h) 39%,var(--fg))}
@@ -590,6 +595,7 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
   <div class=slash id=at hidden></div>
   <div class=kbar id=kbar hidden><button data-k=Escape>Esc</button><button data-k=Tab>Tab</button><button data-k=BTab>&#8679;Tab</button><button data-k=Up aria-label=Up>&#8593;</button><button data-k=Down aria-label=Down>&#8595;</button><button data-k=Enter>Enter</button><button data-k=C-c>Ctrl-C</button><button data-k=C-o>Ctrl-O</button><button data-k=C-b>Ctrl-B</button></div>
   <span class=bang id=bang hidden>Shell command</span>
+  <div class=catch id=catch hidden></div>
   <div class=att id=att hidden></div>
   <input type=file id=fi multiple hidden accept="image/*,.heic,.pdf,.txt,.csv,.tsv,.json,.md,.log,.xml,.yaml,.yml,.docx,.xlsx,.pptx,.doc,.xls,.pages,.numbers,.key,.zip">
   <div class=in><button class=kbt id=kbt title="Terminal keys" aria-label="Terminal keys"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round><rect x=2.5 y=6 width=19 height=12 rx=2.5 /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg></button><button class=clip id=clip title="Attach files" aria-label="Attach files"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button><textarea aria-label="Message" id=ta rows=1 placeholder="Message" enterkeyhint=enter></textarea><button id=commands aria-label="Commands" title="Commands"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round><path d="m15 4-6 16M7 8l-4 4 4 4m10-8 4 4-4 4"/></svg></button>
@@ -639,8 +645,9 @@ const stateName=s=>rank(s)==2?'Needs you':rank(s)==1?'New reply':s.working?'Work
 const crowL=(s,r)=>{
  const k=rank(s),title=esc(s.title||s.name||'Untitled chat'),place=r==null?proj(s.cwd):sub(s.cwd,r);
  const meta=[place&&esc(place),s.wt&&esc(s.wt.name),s.engine&&s.engine!='rotate'&&esc(s.engine),s.mtime?ago(s.mtime):'new'].filter(Boolean).join(' · ');
- return `<button class="crow lv${cur&&cur.pane==s.pane||OPEN.has(s.pane)?' cur':''}" data-pane="${esc(s.pane)}" title="${title}">
-  <i class="sc ${stc(s)}" aria-hidden=true></i><span><b>${title}</b><small>${k||s.working?`<span class=state><strong class="${stc(s)}">${stateName(s)}</strong> · </span>`:''}${bgMark(s)}${meta}</small></span>
+ const mv=s.move&&!s.working;
+ return `<button class="crow lv${cur&&cur.pane==s.pane||OPEN.has(s.pane)?' cur':''}" data-pane="${esc(s.pane)}" title="${mv?title+' · '+meta.replace(/<[^>]*>/g,''):title}">
+  <i class="sc ${stc(s)}" aria-hidden=true></i><span><b>${title}</b><small>${k||s.working||mv?`<span class=state><strong class="${stc(s)}">${stateName(s)}</strong> · </span>`:''}${mv?`<span class=move>${esc(s.move)}</span>`:bgMark(s)+meta}</small></span>
   ${inSplit&&!OPEN.has(s.pane)?`<i class=ncol title="Open in a new column">${SPL}</i>`:''}${MORE}</button>`
 };
 function activeSection(chats,waiting){
@@ -868,7 +875,7 @@ function drawHub(){
    `<button data-view="${id}" aria-pressed=${id==hubFilter}>${label} <span>${a.length}</span></button>`).join('')+'</div>';
   html+=chosen[2].map(s=>`<button class=entry data-state="${stc(s)}" data-live="${esc(s.pane)}">
    ${tile(proj(s.cwd))}<span><b>${esc(s.title||s.name||'Untitled chat')}</b><small>${esc(proj(s.cwd))}${s.model?' · '+esc(s.model):''}</small>
-    ${rank(s)==2&&(s.menu?.question||s.login)?`<span class=question>${esc(s.menu?.question?.slice(0,240)||"Sign in to continue")}</span>`:''}</span>
+    ${rank(s)==2&&(s.menu?.question||s.login)?`<span class=question>${esc(s.menu?.question?.slice(0,240)||"Sign in to continue")}</span>`:s.move&&!s.working?`<span class=move>${esc(s.move)}</span>`:''}</span>
    <em class="${stc(s)}"><i class="sc ${stc(s)}"></i>${stateName(s)}</em><time>${s.mtime?ago(s.mtime):'new'}</time></button>`).join('')
  }else{
   html=`<div class=welcome>${deckArt}<h3>No active sessions</h3><p>Choose a folder in New chat to start working with Claude.</p></div>`
@@ -903,6 +910,16 @@ $('overview').onclick=()=>{
  if(inSplit){const c=COLS[FOC];c.x=null;colShow(c);colSave();colUI()}
  else {home();if(dOpen)drawMenu()}
 };
+let catchN=0;
+function hideCatch(){catchN++;$('catch').hidden=true}
+async function catchUp(s,was){// a model wrote these three lines, so they are only ever shown as text
+ hideCatch();const n=catchN;
+ if(!s.session||s.host||s.aiva||s.ssh||s.agent||s.ro||s.engine=='codex'||was<1)return;
+ let c;try{c=await api('/api/catchup/'+encodeURIComponent(s.session))}catch(e){return}
+ if(n!=catchN||cur!==s||!c||!c.move||c.stale&&s.working)return;
+ const b=$('catch');b.innerHTML=`<dl><dt>You asked</dt><dd>${esc(c.asked||'')}</dd><dt>Where it is</dt><dd>${esc(c.where||'')}</dd><dt>Your move</dt><dd class=mv>${esc(c.move)}</dd></dl><button aria-label=Dismiss title=Dismiss>×</button>`;
+ b.querySelector('button').onclick=hideCatch;b.hidden=false
+}
 function waitingUI(){
  const b=$('nextWait'),waiting=live.filter(s=>rank(s)==2).sort(sessionOrder);
  const at=waiting.findIndex(s=>s.pane===cur?.pane),count=waiting.length-(at>=0?1:0);
@@ -977,7 +994,7 @@ function chatOpts(r){return sel('op','Permissions',PERMO.map(([v,t])=>[v,v=='byp
  sel('oe','Effort',[['','Default'],['low','Low'],['medium','Medium'],['high','High'],['xhigh','Extra high'],['max','Max']])+
  `<div><label class=lbl for=on>Name</label><input id=on type=text maxlength=60 autocomplete=off placeholder="Optional"></div></div>${r?'':'<label class=ck style="margin-top:8px"><input type=checkbox id=ow disabled> New git worktree (fresh chats only)</label>'}</details>`}
 const optVals=()=>({perm:$('op').value,model:$('om').value,effort:$('oe').value,name:$('on').value.trim(),worktree:!!$('ow')&&$('ow').checked});
-function open_(s){termSet(false);s.login=null;if(!s.aiva)AV.cf=null;cur=s;$('title').tabIndex=0;$('title').setAttribute('role','button');$('title').title='Chat details';waitingUI();$('back').hidden=!stack.length&&!s.aiva;$('mb').hidden=!!stack.length||!!s.aiva;document.body.classList.toggle('aiva',!!s.aiva);document.body.classList.toggle('sshv',!!s.ssh);sshUI();agT=0;if(s.pane)try{localStorage.setItem('last',s.pane)}catch(e){};$('title').textContent=s.title||s.name;$('foot').hidden=!!s.ro;$('tv').hidden=!!s.ro||!!s.agent||s.engine=='codex';busy=!!s.working;$('sug').hidden=true;if(s.aiva)$('ta').placeholder='Message Aiva';$('main').dataset.s='';cur.key='';menuKey=loginKey='';$('menu').hidden=$('login').hidden=true;const ro=!!s.ro&&!s.agent;$('stats').hidden=ro||!statsOpen;$('status').hidden=ro;loadDraft();poll();$('main').innerHTML='<div class=h>Loading…</div>';if(s.ssh||s.engine=='codex')return termSet(true);if(!s.aiva)return draw();requestAnimationFrame(()=>requestAnimationFrame(()=>cur===s&&draw()));tick(avLoad)}// Aiva's is painted after the layout settles, or the resize keeping the bottom line in place scrolls it back up
+function open_(s){const was=rank(s);termSet(false);s.login=null;if(!s.aiva)AV.cf=null;cur=s;$('title').tabIndex=0;$('title').setAttribute('role','button');$('title').title='Chat details';waitingUI();$('back').hidden=!stack.length&&!s.aiva;$('mb').hidden=!!stack.length||!!s.aiva;document.body.classList.toggle('aiva',!!s.aiva);document.body.classList.toggle('sshv',!!s.ssh);sshUI();agT=0;if(s.pane)try{localStorage.setItem('last',s.pane)}catch(e){};$('title').textContent=s.title||s.name;$('foot').hidden=!!s.ro;$('tv').hidden=!!s.ro||!!s.agent||s.engine=='codex';busy=!!s.working;$('sug').hidden=true;if(s.aiva)$('ta').placeholder='Message Aiva';$('main').dataset.s='';cur.key='';menuKey=loginKey='';$('menu').hidden=$('login').hidden=true;const ro=!!s.ro&&!s.agent;$('stats').hidden=ro||!statsOpen;$('status').hidden=ro;loadDraft();poll();$('main').innerHTML='<div class=h>Loading…</div>';catchUp(s,was);if(s.ssh||s.engine=='codex')return termSet(true);if(!s.aiva)return draw();requestAnimationFrame(()=>requestAnimationFrame(()=>cur===s&&draw()));tick(avLoad)}// Aiva's is painted after the layout settles, or the resize keeping the bottom line in place scrolls it back up
 let stack=[];$('back').onclick=()=>{if(cur&&cur.aiva&&!stack.length){home();return COL||openMenu()}$('menu').hidden=$('login').hidden=true;menuKey=loginKey='';const p=stack.pop();if(p)open_(p)};
 const tok=n=>(n=n||0)>=1e6?(n/1e6).toFixed(1)+'M':n>=1e4?Math.round(n/1e3)+'k':n>=1e3?(n/1e3).toFixed(1)+'k':String(n);
 const dur=(a,b)=>{const s=Math.max(0,Math.round(((b?new Date(b):Date.now())-new Date(a))/1000));return s<60?s+'s':s<3600?Math.floor(s/60)+'m '+s%60+'s':s<172800?Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m':Math.round(s/86400)+' days'};
@@ -1356,7 +1373,7 @@ $('menu').onclick=async e=>{const g=e.target.closest('[data-t]');if(g&&cur.menu)
  if(await tell('/api/choose',{pane:cur.pane,index:+b.dataset.o,...q,...(note?{text:t}:{})})){if(note&&cur===me&&$('ta').value.trim()===t){$('ta').value='';$('ta').dispatchEvent(new Event('input'))}setTimeout(draw,700)}};
 async function send(t){
  const key=dk();if(!key||cur.ro||pendingSends.has(key))return;
- if(cur.aiva)return avSend(t);if(!cur.menu&&ATT.some(a=>a.av))return toast('Those files were attached in Aiva\'s chat. Remove them first.');/* aiva-intake */if(cur.login)return toast('Use the sign-in card above.');const fs=cur.menu?[]:ATT.map(a=>a.path);if(!t.trim()&&!fs.length)return;if(fs.includes(undefined))return toast('Wait for the uploads to finish.');if(cur.menu){
+ if(cur.aiva)return avSend(t);if(t.trim())hideCatch();if(!cur.menu&&ATT.some(a=>a.av))return toast('Those files were attached in Aiva\'s chat. Remove them first.');/* aiva-intake */if(cur.login)return toast('Use the sign-in card above.');const fs=cur.menu?[]:ATT.map(a=>a.path);if(!t.trim()&&!fs.length)return;if(fs.includes(undefined))return toast('Wait for the uploads to finish.');if(cur.menu){
   const target=cur,question=menuKey;
   pendingSends.set(key,null);sendBtn();
   try{if(!await tell('/api/choose',{pane:target.pane,text:t,...shown()})||key!==dk())return}

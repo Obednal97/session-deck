@@ -6,7 +6,7 @@ const root = path.resolve(__dirname, '..');
 
 test.use({ serviceWorkers: 'block', reducedMotion: 'reduce' });
 
-async function openDeck(page, {allWaiting = false} = {}) {
+async function openDeck(page, {allWaiting = false, catchUp = false} = {}) {
   const cwd = '/Users/demo/projects/notes';
   const menu = { question: 'Which file should I update?', options: [{ label: 'README.md' }, { label: 'index.html' }] };
   const live = [
@@ -14,6 +14,7 @@ async function openDeck(page, {allWaiting = false} = {}) {
     { pane: 'ssh.2', session: 'b', title: 'Review the parser', cwd, working: true },
     { pane: 'ssh.3', session: 'c', title: 'Review the tests', cwd },
   ];
+  if (catchUp) Object.assign(live[2], {attn:'done', move:'Review and merge'});
   if (allWaiting) live.forEach((chat, i) => Object.assign(chat, {
     working:false, attn:'needs', menu, mtime:100 - i,
   }));
@@ -42,6 +43,7 @@ async function openDeck(page, {allWaiting = false} = {}) {
     let json = responses[api];
     if (api.startsWith('status/')) json = live.find(s => api === 'status/' + s.pane);
     if (api.startsWith('session/')) json = {items};
+    if (api.startsWith('catchup/')) json = {asked:'Fix the parser', where:'Tests pass <b>x</b>', move:'Review and merge', stale:false};
     if (api === 'search') json = {results:[]};
     if (api.startsWith('info/')) json = {agents:[]};
     return json ? route.fulfill({json}) : route.fulfill({status:404, json:{}});
@@ -331,4 +333,28 @@ test('an upload that finishes after switching chats stays with its original draf
   await expect(page.locator('#att')).toContainText('example.txt');
   await expect(page.locator('#att')).not.toContainText('%');
   expect(posts).toEqual([]);
+});
+
+test('catch-up line shows in the list', async ({page}) => {
+  await page.setViewportSize({width: 390, height: 844});
+  await openDeck(page, {catchUp: true});
+  await expect(page.locator('[data-live="ssh.3"]')).toContainText('Review and merge');
+  await page.locator('[data-live="ssh.2"]').click();
+  await page.locator('#mb').click();
+  await expect(page.locator('[data-pane="ssh.3"]')).toContainText('Review and merge');
+});
+
+test('catch-up card shows for a chat with news and hides on ×', async ({page}) => {
+  await page.setViewportSize({width: 375, height: 700});
+  await openDeck(page, {catchUp: true});
+  await page.locator('[data-live="ssh.2"]').click();
+  await expect(page.locator('#title')).toContainText('Review the parser');
+  await expect(page.locator('#catch')).toBeHidden();
+  await page.locator('#mb').click();
+  await page.locator('[data-pane="ssh.3"]').click();
+  await expect(page.locator('#catch')).toContainText('Your move');
+  await expect(page.locator('#catch b')).toHaveCount(0);
+  await page.screenshot({path: process.env.SHOT || 'catchup-card.png'});
+  await page.locator('#catch button').click();
+  await expect(page.locator('#catch')).toBeHidden();
 });
