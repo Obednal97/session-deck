@@ -10,17 +10,17 @@ if [ -z "$key" ]; then echo "OpenRouter isn't connected. Connect it in Session D
 export ANTHROPIC_BASE_URL="https://openrouter.ai/api" ANTHROPIC_AUTH_TOKEN="$key" ANTHROPIC_API_KEY=""
 unset CLAUDE_CODE_OAUTH_TOKEN  # a setup-token login would win over the gateway
 
-# Every model slot gets the chosen model, so background calls (titles, subagents) never bill a Claude model through OpenRouter
+# Every model slot gets the chosen model, so background calls (titles, subagents) never bill a Claude model through OpenRouter.
 model="" prev=""
 for a in "$@"; do
   case "$a" in --model=*) model="${a#--model=}" ;; esac
   [ "$prev" = "--model" ] && model="$a"
   prev="$a"
 done
-if [ -n "$model" ]; then
-  export ANTHROPIC_DEFAULT_OPUS_MODEL="$model" ANTHROPIC_DEFAULT_SONNET_MODEL="$model" ANTHROPIC_DEFAULT_HAIKU_MODEL="$model" \
-         ANTHROPIC_DEFAULT_FABLE_MODEL="$model" CLAUDE_CODE_SUBAGENT_MODEL="$model"
-fi
+# no model would mean Claude Code's default Claude model, billed through OpenRouter
+[ -n "$model" ] || { echo "Choose a model: claude-openrouter --model <openrouter id>" >&2; exit 1; }
+export ANTHROPIC_DEFAULT_OPUS_MODEL="$model" ANTHROPIC_DEFAULT_SONNET_MODEL="$model" ANTHROPIC_DEFAULT_HAIKU_MODEL="$model" \
+       ANTHROPIC_DEFAULT_FABLE_MODEL="$model" CLAUDE_CODE_SUBAGENT_MODEL="$model"
 
 claude="$HOME/.local/bin/claude"
 [ -x "$claude" ] || claude="$(command -v claude || true)"

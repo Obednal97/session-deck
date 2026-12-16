@@ -731,7 +731,6 @@ def codex_flags(model, effort):
     return (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
 
 # OpenRouter: bin/claude-openrouter runs claude against its Anthropic-compatible endpoint with the key Connect OpenRouter saved here
-import base64, hashlib, urllib.request, urllib.error
 OR_API, OR_ENV, OR_ID = "https://openrouter.ai/api/v1", SECRETS / "openrouter.env", r"[a-z0-9._-]{1,60}/[a-z0-9._:-]{1,100}"
 OR_PREFER = ("z-ai/glm-5.4", "moonshotai/kimi-k3", "deepseek/deepseek-v4-pro", "qwen/qwen4-max", "z-ai/glm-4.6", "deepseek/deepseek-chat-v3.1", "qwen/qwen3-coder")
 OR_PENDING, OR_LOCK = {}, threading.Lock()  # Connect: one-time state -> (code_verifier, expiry)
@@ -795,9 +794,9 @@ def openrouter_callback(h, state):
     page = lambda code, msg: h.send(code, ('<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>OpenRouter</title>'
         f'<body style="font:16px -apple-system,system-ui,sans-serif;max-width:30em;margin:3em auto;padding:0 1em"><p>{msg}</p><p><a href="{html.escape(ORIGIN + CK_PATH + "/")}">Back to Session Deck</a></p>').encode(),
         "text/html; charset=utf-8", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
-    if limited("or-callback", 20, 600): return page(429, "Too many tries. Wait ten minutes, then connect again from Settings.")
-    with OR_LOCK: v = OR_PENDING.pop(state, None)
-    if not v or v[1] < time.time() or not (h.login() if h.via_ts() else h.local()):
+    if limited(("or-callback",) + (() if h.via_ts() else ("local",)), 20, 600): return page(429, "Too many tries. Wait ten minutes, then connect again from Settings.")
+    with OR_LOCK: v = (h.login() if h.via_ts() else h.local()) and OR_PENDING.pop(state, None)  # someone else's request can't spend the owner's state
+    if not v or v[1] < time.time():
         return page(403, "This sign-in link has expired or was already used. Connect again from Session Deck › Settings.")
     code = (urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query).get("code") or [""])[0]
     st, d = or_http("POST", OR_API + "/auth/keys", {"code": code, "code_verifier": v[0], "code_challenge_method": "S256"}) if 0 < len(code) <= 1000 else (400, None)
@@ -3446,7 +3445,7 @@ class H(BaseHTTPRequestHandler):
             _live[0] = _rch[0] = 0; return self.send(200, {"ok": True})  # straight away: the pane may already be gone
         if pages_api(self, self.path, body) or aiva_api(self, self.path.split("?")[0], body): return
         if self.path == "/api/openrouter/start": return self.send(200, {"url": openrouter_start()})
-        if self.path == "/api/openrouter/disconnect": OR_ENV.unlink(missing_ok=True); _oru[:] = [0, None]; return self.send(200, {"ok": True})  # a link into a RAM disk: the link only
+        if self.path == "/api/openrouter/disconnect": put(OR_ENV, ""); _oru[:] = [0, None]; return self.send(200, {"ok": True})  # emptied, not removed: secrets-mount would link a removed one back
         if self.path == "/api/siri/key":  # a new key; the old one stops working at once
             SEC["siri_key"] = secrets.token_urlsafe(24); save_secrets(SEC); return self.send(200, {"url": ORIGIN + CK_PATH + "/api/siri/" + SEC["siri_key"]})
         if self.path == "/api/siri/name":

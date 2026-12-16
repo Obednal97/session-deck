@@ -116,6 +116,7 @@ Worth knowing:
 - Anthropic doesn't support Claude Code on non-Claude models. It treats them as unrecognised, so there's no adaptive thinking or effort (the deck hides Effort), and tool use is only as good as the model.
 - OpenRouter only guarantees Claude Code with Anthropic as the provider; other models usually work, but not always.
 - It's pay as you go: every request spends OpenRouter credits.
+- The chosen model can read the key, as every command the chat runs inherits it, so keep a credit limit on the key.
 - Remote Control needs a Claude subscription login, so it isn't available on this engine.
 
 ## Settings

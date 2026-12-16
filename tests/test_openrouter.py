@@ -177,18 +177,24 @@ class OpenRouter(unittest.TestCase):
         self.assertEqual(self.callback(st)[0], 200)  # no session cookie: the redirect from openrouter.ai never carries the SameSite=Strict one
         self.assertEqual(self.req("/api/openrouter/models", self.ts, hdrs=(f"Tailscale-User-Login: {ME}",), host="localhost")[0], 401)
         self.assertEqual(self.req("/api/config", self.ts, hdrs=(f"Tailscale-User-Login: {ME}",), host="localhost")[0], 401)
-        _, _, st = self.begin()  # a stranger on the tailnet with a good state still gets nothing
-        self.assertEqual(self.req(f"/api/openrouter/callback/{st}?code=x", self.ts, hdrs=("Tailscale-User-Login: stranger@example.com",), host="localhost")[0], 403)
     def test_callback_rate_limited(self):
         codes = [self.callback("y" * 32)[0] for _ in range(25)]
         self.assertEqual(codes[0], 403); self.assertEqual(codes[-1], 429)
+        _, _, st = self.begin()  # the local port keeps its own count, as the Siri route's
+        self.assertEqual(self.req(f"/api/openrouter/callback/{st}?code=x")[0], 200)
+    def test_stranger_keeps_owner_state(self):  # someone else's request can't burn the owner's sign-in
+        _, _, st = self.begin()
+        self.assertEqual(self.req(f"/api/openrouter/callback/{st}?code=x", self.ts, hdrs=("Tailscale-User-Login: stranger@example.com",), host="localhost")[0], 403)
+        self.assertIn(st, server.OR_PENDING)
+        self.assertEqual(self.callback(st)[0], 200)
 
-    def test_disconnect(self):
+    def test_disconnect(self):  # an empty file, not none: secrets-mount would link a removed one straight back, key and all
         server.OR_ENV.write_text(f"OPENROUTER_API_KEY={KEY}\n")
-        self.assertEqual(self.api("/api/openrouter/disconnect", {}), (200, {"ok": True})); self.assertFalse(server.OR_ENV.exists())
-        ram = self.dir / "ram.env"; ram.write_text("x"); server.OR_ENV.symlink_to(ram)  # a link into the secrets RAM disk: the link goes, not its target
-        self.api("/api/openrouter/disconnect", {}); self.assertFalse(server.OR_ENV.is_symlink()); self.assertTrue(ram.exists())
-        self.assertEqual(self.api("/api/openrouter/disconnect", {})[0], 200)  # already gone
+        self.assertEqual(self.api("/api/openrouter/disconnect", {}), (200, {"ok": True}))
+        self.assertEqual(server.OR_ENV.read_text(), ""); self.assertEqual(stat.S_IMODE(server.OR_ENV.stat().st_mode), 0o600)
+        self.assertEqual(self.api("/api/openrouter")[1], {"connected": False, "key": None})
+        self.assertIsNone(server.openrouter_usage())
+        self.assertEqual(self.api("/api/openrouter/disconnect", {})[0], 200)  # again: still fine
 
     # usage
     def test_usage(self):
@@ -219,12 +225,14 @@ class Wrapper(unittest.TestCase):
         return r, dict(l.split("=", 1) for l in r.stdout.splitlines() if "=" in l and not l.startswith("ARGV")), next((l for l in r.stdout.splitlines() if l.startswith("ARGV")), "")
     def test_env_and_argv(self):
         self.assertTrue(os.access(ROOT / "bin/claude-openrouter", os.X_OK))
-        r, env, argv = self.run_("--dangerously-skip-permissions", "--name=x")
+        r, env, argv = self.run_("--model=z-ai/glm-5.4", "--dangerously-skip-permissions", "--name=x")
         self.assertEqual(r.returncode, 0, r.stderr)
         self.assertEqual((env["ANTHROPIC_BASE_URL"], env["ANTHROPIC_AUTH_TOKEN"], env["ANTHROPIC_API_KEY"]), ("https://openrouter.ai/api", KEY, ""))
         self.assertNotIn("CLAUDE_CODE_OAUTH_TOKEN", env)  # a setup-token login would win over the gateway
-        self.assertNotIn("ANTHROPIC_DEFAULT_OPUS_MODEL", env)
-        self.assertEqual(argv, "ARGV: --dangerously-skip-permissions --name=x"); self.assertNotIn(KEY, argv)
+        self.assertEqual(argv, "ARGV: --model=z-ai/glm-5.4 --dangerously-skip-permissions --name=x"); self.assertNotIn(KEY, argv)
+    def test_no_model(self):  # never a Claude model by default, billed through OpenRouter
+        r, env, argv = self.run_("--name=x")
+        self.assertEqual((r.returncode, argv), (1, "")); self.assertIn("Choose a model: claude-openrouter --model <openrouter id>", r.stderr)
     def test_model_slots(self):
         for a in (["--model=z-ai/glm-5.4"], ["--model", "z-ai/glm-5.4"]):
             r, env, argv = self.run_(*a, "--name=x")
@@ -233,18 +241,20 @@ class Wrapper(unittest.TestCase):
             self.assertIn(" ".join(a), argv)  # passed on to claude as given
     def test_local_bin_claude_first(self):
         lb = self.home / ".local/bin"; lb.mkdir(parents=True); (lb / "claude").write_text('#!/bin/sh\necho "ARGV: local $*"\n'); (lb / "claude").chmod(0o755)
-        self.assertEqual(self.run_("-p")[2], "ARGV: local -p")
+        self.assertEqual(self.run_("--model=x/y")[2], "ARGV: local --model=x/y")
     def test_missing_key(self):
         (self.sec / "openrouter.env").unlink()
         r, env, argv = self.run_()
         self.assertEqual(r.returncode, 1); self.assertIn("OpenRouter isn't connected. Connect it in Session Deck › Settings.", r.stdout + r.stderr); self.assertEqual(argv, "")
+        (self.sec / "openrouter.env").write_text("")  # what Disconnect leaves
+        r, env, argv = self.run_("--model=x/y"); self.assertEqual((r.returncode, argv), (1, "")); self.assertIn("isn't connected", r.stderr)
     def test_secrets_fallback(self):  # no DECK_SECRETS: ~/.secrets when it's a folder, else ~/.config/session-deck
         d = self.home / ".config/session-deck"; d.mkdir(parents=True); (d / "openrouter.env").write_text(f"OPENROUTER_API_KEY={KEY}\n")
-        r = subprocess.run([str(ROOT / "bin/claude-openrouter")], capture_output=True, text=True, timeout=10,
+        r = subprocess.run([str(ROOT / "bin/claude-openrouter"), "--model=x/y"], capture_output=True, text=True, timeout=10,
                            env={"HOME": str(self.home), "PATH": f"{self.home}/fakebin:/usr/bin:/bin"})
         self.assertIn(f"ANTHROPIC_AUTH_TOKEN={KEY}", r.stdout)
         (self.home / ".secrets").mkdir()
-        r = subprocess.run([str(ROOT / "bin/claude-openrouter")], capture_output=True, text=True, timeout=10, env={"HOME": str(self.home), "PATH": f"{self.home}/fakebin:/usr/bin:/bin"})
+        r = subprocess.run([str(ROOT / "bin/claude-openrouter"), "--model=x/y"], capture_output=True, text=True, timeout=10, env={"HOME": str(self.home), "PATH": f"{self.home}/fakebin:/usr/bin:/bin"})
         self.assertEqual(r.returncode, 1)
 
 if __name__ == "__main__": unittest.main()
