@@ -39,6 +39,18 @@ class Catchup(unittest.TestCase):
         self.fake('{"asked":"A","where":"B","move":"' + "m" * 300 + '"}')
         m = server.make_catchup(self.sid)["move"]; self.assertEqual(len(m), 80); self.assertTrue(m.endswith("…"))
 
+    def test_failures_are_logged(self):
+        import contextlib, io
+        def run():
+            b = io.StringIO()
+            with contextlib.redirect_stdout(b): server.make_catchup(self.sid)
+            return b.getvalue().strip()
+        self.fake("nope"); self.assertEqual(run(), f"catchup {self.sid[:8]}: failed (no JSON)")
+        with open(self.f, "a") as fh: fh.write(line("assistant", "more"))
+        self.fake("not signed in", pre="exit 1;"); self.assertEqual(run(), f"catchup {self.sid[:8]}: failed (exit 1)")
+        with open(self.f, "a") as fh: fh.write(line("assistant", "more"))
+        server.CATCHUP_CMD, server.CATCHUP_TIMEOUT = ["/bin/sh", "-c", "sleep 5"], 1; self.assertEqual(run(), f"catchup {self.sid[:8]}: failed (timed out)")
+
     def test_bad_output_not_retried(self):
         self.fake("nope")
         self.assertIsNone(server.make_catchup(self.sid)); self.assertIsNone(server.catchup(self.sid))

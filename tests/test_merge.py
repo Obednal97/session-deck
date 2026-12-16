@@ -77,6 +77,29 @@ class T(unittest.TestCase):
     def test_done_keeps_dirty(self):
         Path(self.wt, "u").write_text("u"); r = server.done("t.1")
         self.assertFalse(r["removed"]); self.assertIn("uncommitted", r["kept"]); self.assertTrue(os.path.isdir(self.wt))
+    def test_done_gone_chat_is_an_error(self):
+        self.chat["pane"] = "t.2"; self.assertEqual(server.done("t.1"), {"error": "That chat isn't running."}); self.assertEqual(self.tmcalls, [])
+    def test_done_refuses_a_question(self):
+        for k, v in (("menu", {"question": "?"}), ("state", "waiting")):
+            self.chat.update(menu=None, state=None); self.chat[k] = v
+            self.assertEqual(server.done("t.1"), {"error": "It's waiting for an answer. Answer it or end it first."})
+        self.assertEqual(self.tmcalls, [])
+    def test_done_keeps_a_worktree_another_chat_uses(self):
+        other = {"pane": "t.2", "cwd": self.wt + "/sub", "working": False, "session": "sid2", "state": None, "menu": None}; os.makedirs(other["cwd"])
+        server.chats = lambda: [self.chat, other]; r = server.done("t.1")
+        self.assertFalse(r["removed"]); self.assertEqual(r["kept"], "The worktree is kept: another chat is using it."); self.assertTrue(os.path.isdir(self.wt))
+    def test_merge_delivery_failure_is_reported(self):
+        commit(self.wt, "b"); commit(self.r, "c"); server.deliver = lambda pane, text, imgs=(): "tmux said no"
+        self.assertEqual(server.merge("t.1"), {"error": "tmux said no"}); self.assertEqual(server.MERGES, {})
+    def test_failed_git_status_is_blocked(self):
+        orig = server.git
+        server.git = lambda cwd, *a, **k: (1, "") if a[:1] == ("status",) and cwd == self.wt else orig(cwd, *a, **k)
+        try: s = self.state()
+        finally: server.git = orig
+        self.assertEqual(s["state"], "blocked")
+    def test_merges_of_gone_chats_are_dropped(self):
+        server.WATCH.clear(); self.watch(False); server.MERGES["t.1"] = {"at": time.time(), "base": "main"}; server.MERGES["t.9"] = {"at": time.time(), "base": "main"}
+        self.watch(False); self.assertNotIn("t.9", server.MERGES); self.assertIn("t.1", server.MERGES); server.WATCH.clear()
     def test_merge_errors_for_blocked_and_nothing(self):
         self.assertIn("Nothing to merge", server.merge("t.1")["error"])
         Path(self.r, "a").write_text("changed"); self.assertIn("uncommitted changes", server.merge("t.1")["error"])

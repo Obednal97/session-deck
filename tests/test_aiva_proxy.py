@@ -208,7 +208,7 @@ class SameOrigin(unittest.TestCase):  # H12: through the real handler, a POST th
         cls.http = ThreadingHTTPServer(("127.0.0.1", 0), server.H); threading.Thread(target=cls.http.serve_forever, daemon=True).start()
     @classmethod
     def tearDownClass(cls): cls.http.shutdown(); cls.http.server_close(); cls.srv.shutdown(); cls.srv.server_close()
-    def setUp(self): GOT.clear(); server.AIVA_SOCK = self.sock
+    def setUp(self): GOT.clear(); server.AIVA_SOCK = self.sock; server.HITS.clear()  # other files leave wrong-key counts behind
 
     def req(self, path, body=b'{"text": "hi"}', ctype="application/json", extra=(), token=True):
         h = [f"POST {path} HTTP/1.1", "Host: 127.0.0.1", f"Content-Length: {len(body)}", *extra] + ([f"Content-Type: {ctype}"] if ctype else [])

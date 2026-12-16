@@ -339,7 +339,7 @@ pre a,.cmdout a{color:var(--c)}
 .col:not(.rail) .hubhead #en{display:none}
 .col .hubhead{margin-bottom:16px}
 .hub .loading{padding:24px 0;color:var(--m)}
-.usage{display:grid;gap:5px;padding:8px 0;font-size:12px;color:var(--m);border-bottom:1px solid var(--l)}.urow{display:grid;grid-template-columns:4.6em 7.4em 7.4em 1fr;align-items:center;gap:4px;white-space:nowrap}.urow>*{min-width:0;overflow:hidden;text-overflow:ellipsis}.urow b{color:var(--fg);font-weight:550}.urow small{font-size:12px;color:var(--o)}.usage .bar{display:inline-block;width:34px;height:6px;border-radius:3px;background:var(--r);vertical-align:middle;margin-right:4px;overflow:hidden}.usage .bar i{display:block;height:100%;background:var(--g)}.usage .bar i.w{background:var(--o)}.usage .bar i.c{background:#e5484d}
+.ustrip{display:grid;gap:5px;padding:8px 0;font-size:12px;color:var(--m);border-bottom:1px solid var(--l)}.urow{display:grid;grid-template-columns:4.6em 7.4em 7.4em 1fr;align-items:center;gap:4px;white-space:nowrap}.urow>*{min-width:0;overflow:hidden;text-overflow:ellipsis}.urow b{color:var(--fg);font-weight:550}.urow small{font-size:12px;color:var(--o)}.ustrip .bar{display:inline-block;width:34px;height:6px;border-radius:3px;background:var(--r);vertical-align:middle;margin-right:4px;overflow:hidden}.ustrip .bar i{display:block;height:100%;background:var(--g)}.ustrip .bar i.w{background:var(--o)}.ustrip .bar i.c{background:#e5484d}
 .filters{gap:20px;overflow:auto;scrollbar-width:none;border-bottom:1px solid var(--l)}
 .filters button{flex:none;white-space:nowrap;border:0;border-bottom:2px solid transparent;background:none;font-weight:550;color:var(--m);padding:9px 1px;font-size:14px}
 .filters button[aria-pressed=true]{border-color:var(--c);color:var(--fg)}
@@ -872,7 +872,7 @@ function usageStrip(){
  const row=(n,a,b,note)=>`<div class=urow><b>${esc(n)}</b><span>5h ${bar(a)}</span><span>wk ${bar(b)}</span>${note?`<small>${esc(note)}</small>`:''}</div>`;
  const rows=(u.plans||[]).map(a=>row(a.name,a.h5,a.week,a.status!='available'&&a.until?'back '+a.until:''));
  if(u.codex){const c=u.codex;rows.push(row('Codex',Math.round(c.h5)+'%',Math.round(c.week)+'%',c.h5>=100?'back '+back(c.h5_reset):''))}
- return rows.length?'<div class=usage>'+rows.join('')+'</div>':''
+ return rows.length?'<div class=ustrip>'+rows.join('')+'</div>':''
 }
 function drawHub(){
  const box=$('hubList');if(!box||inSplit||!sessionsReady)return;

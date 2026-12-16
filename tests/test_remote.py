@@ -717,7 +717,7 @@ class Chats(unittest.TestCase):
         self.assertEqual((st, d["files"]), (200, ["notes.txt"]))
 
     def test_upload_to_remote_chat(self):
-        pane = self.chat(); png = b"\x89PNG\r\n\x1a\n" + os.urandom(200)
+        pane = self.chat(); png = b"\x89PNG\r\n\x1a\n" + os.urandom(200); before = set(server.UPL.glob("*-*-*/*"))  # other files' uploads stay
         st, d = self.upload(pane, "shot.png", png)
         self.assertEqual(st, 200, d)
         self.assertTrue(d["path"].startswith(str(self.home) + "/.cache/session-deck/uploads/"), d)
@@ -728,7 +728,7 @@ class Chats(unittest.TestCase):
         self.assertEqual((st, d["kind"], d["name"]), (200, "file", "notes")); self.assertTrue(d["path"].endswith("/notes.txt"), d)
         st, d = self.upload(pane, "backup.tar.gz", b"\x1f\x8b\x08\x00" + os.urandom(300) + b"\x00")
         self.assertEqual(st, 415, d)
-        self.assertEqual(list(server.UPL.glob("*-*-*/*")), [])  # the Mac keeps no copy
+        self.assertEqual(set(server.UPL.glob("*-*-*/*")), before)  # the Mac keeps no copy
 
     def test_send_remote_files(self):
         pane = self.chat(); sent = []

@@ -40,7 +40,7 @@ class Http(unittest.TestCase):  # through the real handler: the deck's sign-in, 
         cls.http = ThreadingHTTPServer(("127.0.0.1", 0), server.H); threading.Thread(target=cls.http.serve_forever, daemon=True).start()
     @classmethod
     def tearDownClass(cls): cls.http.shutdown(); cls.http.server_close(); cls.srv.shutdown(); cls.srv.server_close()
-    def setUp(self): GOT.clear(); server.AIVA_SOCK = self.sock
+    def setUp(self): GOT.clear(); server.AIVA_SOCK = self.sock; server.HITS.clear()
 
     def req(self, method, path, body=b"", token=True, length=None, chunk=None):
         h = [f"{method} {path} HTTP/1.1", "Host: 127.0.0.1", "Content-Type: application/json", "Sec-Fetch-Site: same-origin"]
