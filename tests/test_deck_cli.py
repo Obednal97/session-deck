@@ -1,5 +1,5 @@
 """bin/deck against server.H on a free port, with a temp DECK_SECRETS; the chat list is patched, nothing starts."""
-import json, os, socket, subprocess, sys, tempfile, threading, unittest
+import json, os, socket, subprocess, sys, tempfile, threading, time, unittest
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 
@@ -33,7 +33,7 @@ class DeckCli(unittest.TestCase):
 
     def deck(self, *a, port=None, secrets=TMP):
         return subprocess.run([sys.executable, DECK, *a], capture_output=True, text=True, timeout=30,
-                              env={**os.environ, "DECK_PORT": str(port or self.port), "DECK_SECRETS": secrets})
+                              env={**os.environ, "DECK_POLL": "0.2", "DECK_SEEN_WAIT": "1.5", "DECK_CATCHUP_WAIT": "1", "DECK_PORT": str(port or self.port), "DECK_SECRETS": secrets})
 
     def test_list(self):
         r = self.deck("list"); self.assertEqual(r.returncode, 0, r.stderr)
@@ -70,6 +70,27 @@ class DeckCli(unittest.TestCase):
         try: r = self.deck("start", TMP, "do it", "--worktree")
         finally: server.start = old; CHATS[:] = [c for c in CHATS if c["pane"] != "ssh.5"]
         self.assertEqual((r.returncode, r.stdout.strip()), (0, "ssh.5"), r.stderr); self.assertEqual(SENT[-1], ("ssh.5", "do it"))
+
+    def test_wait_sees_work_first(self):
+        c = chat("ssh.6", "Busy soon"); CHATS.append(c)
+        def run(): time.sleep(0.8); c["working"] = True; time.sleep(1.2); c["working"] = False
+        threading.Thread(target=run, daemon=True).start(); t = time.time()
+        try: r = self.deck("wait", "ssh.6", "--timeout", "20")
+        finally: CHATS.remove(c)
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertGreater(time.time() - t, 1.9)  # idle at first: not accepted until it has worked
+
+    def test_wait_never_works(self):
+        c = chat("ssh.6", "Quiet"); CHATS.append(c); t = time.time()
+        try: r = self.deck("wait", "ssh.6", "--timeout", "20")
+        finally: CHATS.remove(c)
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertLess(time.time() - t, 8)
+
+    def test_send_to_question(self):
+        CHATS.append(chat("ssh.4", "Asks", menu={"question": "Trust?"}, state="waiting"))
+        old, server.pane_screen = server.pane_screen, lambda p: {"menu": {"question": "Trust?"}, "login": None}
+        try: r = self.deck("send", "ssh.4", "hi")
+        finally: CHATS.pop(); server.pane_screen = old
+        self.assertEqual((r.returncode, r.stderr), (1, "Claude is asking a question. Answer it first.\n"))
 
     def test_usage_and_help(self):
         self.assertEqual(self.deck("usage").returncode, 0)

@@ -10,6 +10,8 @@ BASE = f"http://127.0.0.1:{PORT}"
 
 def die(msg): sys.stderr.write(msg.rstrip("\n") + "\n"); sys.exit(1)
 
+POLL, SEEN_WAIT, CATCH_WAIT = (float(os.environ.get(k, d)) for k, d in (("DECK_POLL", 3), ("DECK_SEEN_WAIT", 20), ("DECK_CATCHUP_WAIT", 15)))  # env only so tests needn't sleep
+
 def call(path, body=None, timeout=60):
     try: tok = json.loads((SECRETS / "session-deck.json").read_text())["token"]
     except (OSError, ValueError, KeyError): die(f"Couldn't read the token in {SECRETS / 'session-deck.json'}.")
@@ -17,12 +19,16 @@ def call(path, body=None, timeout=60):
                                 {"X-Deck-Token": tok, "Origin": BASE, "Content-Type": "application/json"})
     try:
         with urllib.request.urlopen(rq, timeout=timeout) as r: return json.load(r)
+    except ValueError: die(f"Session Deck sent something that isn't JSON for {path}.")
     except urllib.error.HTTPError as e:
         try: msg = json.load(e).get("error")
         except ValueError: msg = None
         if e.code == 401: die(f"Session Deck refused the token in {SECRETS / 'session-deck.json'}.")
-        die(msg or f"Session Deck answered {e.code} to {path}.")
-    except (urllib.error.URLError, OSError): die(f"Session Deck isn't answering on 127.0.0.1:{PORT}.")
+        die(f"Session Deck couldn't start a chat there (check the folder and engine)." if msg == "bad" and path == "/api/new" else msg or f"Session Deck answered {e.code} to {path}.")
+    except TimeoutError: die("Session Deck didn't answer in time; the action may still finish.")
+    except (urllib.error.URLError, OSError) as e:
+        if isinstance(getattr(e, "reason", None), TimeoutError): die("Session Deck didn't answer in time; the action may still finish.")
+        die(f"Session Deck isn't answering on 127.0.0.1:{PORT}.")
 
 def chats(): return call("/api/sessions")["live"]
 
@@ -47,8 +53,9 @@ def cmd_read(a):
     msgs = [i for i in its if i["role"] in ("user", "assistant") and i["kind"] == "text" and i["text"].strip()][-a.n:]
     out(a, msgs, "\n\n".join(f"{'You' if m['role'] == 'user' else 'Claude'}: {m['text'].strip()}" for m in msgs))
 
-def catchup_text(c):
-    k = call(f"/api/catchup/{c['session']}")
+def catchup_text(c, patient=False):
+    end = time.time() + (CATCH_WAIT if patient else 0)  # it's written on Haiku after the turn ends: wait for a fresh one
+    while (k := call(f"/api/catchup/{c['session']}")) is not None and (not k or k.get("stale")) and time.time() < end: time.sleep(1)
     return k, "\n".join(f"{l}: {k[f]}" for f, l in (("asked", "You asked"), ("where", "Where it is"), ("move", "Your move")) if k.get(f)) if k else "No catch-up yet."
 
 def cmd_catchup(a):
@@ -76,17 +83,18 @@ def cmd_send(a):
     c = find(a.chat); call("/api/send", {"pane": c["pane"], "text": a.text}); out(a, {"sent": c["pane"]}, f"Sent to {c['pane']}.")
 
 def cmd_wait(a):
-    c = find(a.chat); end = time.time() + a.timeout
+    c = find(a.chat); end = time.time() + a.timeout; grace = time.time() + SEEN_WAIT; mark = c.get("mtime"); seen = False
     while True:
         c = next((x for x in chats() if x["pane"] == c["pane"]), None)
         if not c: die("That chat has ended.")
-        if not c.get("working") or c.get("attn") == "needs": break
+        seen = seen or c.get("working") or c.get("attn") == "needs" or c.get("mtime") != mark  # right after a send it may not show work yet
+        if c.get("attn") == "needs" or seen and not c.get("working") or time.time() >= grace and not seen: break
         if time.time() >= end: die(f"{c['pane']} is still working after {a.timeout} s.")
-        time.sleep(3)
-    time.sleep(1); k, t = catchup_text(c); out(a, {"pane": c["pane"], "state": status(c), "catchup": k}, f"{c['pane']} ({status(c)})\n{t}")
+        time.sleep(POLL)
+    k, t = catchup_text(c, True); out(a, {"pane": c["pane"], "state": status(c), "catchup": k}, f"{c['pane']} ({status(c)})\n{t}")
 
 def finish(a, route, word):
-    c = find(a.chat); r = call(route, {"pane": c["pane"]}); out(a, r, f"{word} {c['pane']}.")
+    c = find(a.chat); r = call(route, {"pane": c["pane"]}, 180); out(a, r, f"{word} {c['pane']}.")
 def cmd_merge(a): finish(a, "/api/merge", "Merged")
 def cmd_done(a): finish(a, "/api/done", "Finished")
 
