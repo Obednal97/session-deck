@@ -376,15 +376,18 @@ def perm_detail(L, j):
         if len(found) >= 3 and i and "?" in L[i - 1]:
             return {"question": L[i - 1].strip().lstrip("\u25cf ").strip(), "options": [{"label": b, "key": a, "desc": ""} for a, b in found], "mode": "keys"}
 
-def input_box(key, wait=0):
+def input_box(key, wait=0, typed=False):
     """What sits in Claude's input box (the ❯ line between the last two rules), "" when empty, None when no box shows.
-    With wait, polls up to that many seconds for the box to appear (a chat that is still starting up)."""
+    With wait, polls up to that many seconds for the box to appear (a chat that is still starting up).
+    With typed, a dim hint or suggestion in an empty box ("Press up to edit queued messages") counts as empty."""
     end = time.time() + wait
     while True:
-        L = tm(key, "capture-pane", "-p", "-t", "{P}").splitlines()
+        raw = tm(key, "capture-pane", *["-e"] * typed, "-p", "-t", "{P}").splitlines()
+        L = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x1b]*\x1b\\", "", l) for l in raw] if typed else raw
         # a named chat (/rename) has its name in the top rule: "──── Done city App Store v1 ─"
         r = [i for i, l in enumerate(L) if len(l.strip()) >= 20 and (l.strip().count("─") > 0.8 * len(l.strip()) or re.fullmatch(r"─{10,} .+ ─+", l.strip()))]
         if len(r) >= 2 and r[-1] - r[-2] >= 2 and L[r[-2] + 1].lstrip().startswith("❯"):
+            if typed and re.match("\\s*(?:\x1b\\[[0-9;]*m)*❯\u00a0?\x1b\\[2m", raw[r[-2] + 1]): return ""
             return "\n".join(L[r[-2] + 1:r[-1]]).strip().lstrip("❯").strip()
         if time.time() >= end: return None
         time.sleep(0.25)
@@ -395,11 +398,33 @@ def close_viewer(pane):
         if input_box(pane) is not None or not re.search(r"(?i)esc to close", tm(pane, "capture-pane", "-p", "-t", "{P}")[-600:]): return
         tm(pane, "send-keys", "-t", "{P}", "Escape"); time.sleep(0.5)
 
-def deliver(pane, text, imgs=()):
-    """Types a message into a chat and sends it. Returns None once it is sent, else why it wasn't (nothing is left typed in the chat)."""
+PASTED = re.compile(r"\[(?:Pasted text #\d+(?: \+\d+ lines)?|Image #\d+)\]")
+
+def same_prompt(box, text):
+    """Whether the input box holds this prompt: wrapping aside, and a long paste or image shown as its placeholder."""
+    sq = lambda s: re.sub(r"\s+", "", s)
+    return bool(re.fullmatch(".*".join(re.escape(sq(p)) for p in PASTED.split(box)), sq(text), re.S))
+
+STOP_WAIT = 8
+def stop_reply(pane):
+    """Esc, as the terminal stops a reply; None once Claude has stopped, else why not."""
+    tm(pane, "send-keys", "-t", "{P}", "Escape"); end = time.time() + STOP_WAIT
+    while time.time() < end:
+        time.sleep(0.25)
+        if not pane_screen(pane)["working"]: return time.sleep(0.3)  # it puts a prompt stopped before any reply back in the box just after
+    return "Couldn't stop Claude's reply, so the message wasn't sent. Try again."
+
+def deliver(pane, text, imgs=(), known=lambda: ()):
+    """Types a message into a chat and sends it. Returns None once it is sent, else why it wasn't (nothing is left typed in the chat).
+    The input box must be empty first; text in it that is one of known() (Claude Code puts a prompt stopped before any reply back) is cleared."""
     close_viewer(pane)
     if input_box(pane, 15) is None:  # a chat that is still starting: wait for its input box, or the paste lands nowhere
         return "Not sent: Claude's message box isn't showing in this chat's terminal."
+    t = input_box(pane, typed=True)
+    if t:
+        if not any(same_prompt(t, k) for k in known()): return "Not sent: there's text in the terminal's message box. Send or clear it there first."
+        CTRL_C[pane] = time.time(); tm(pane, "send-keys", "-t", "{P}", "C-c"); time.sleep(0.3)  # clears the box; a quick second Ctrl-C would exit
+        if input_box(pane, typed=True): return "Not sent: couldn't clear the terminal's message box. Try again."
     def paste(t): return tm(pane, "set-buffer", "-b", "deck", "--", t, ok=True) and tm(pane, "paste-buffer", "-p", "-d", "-b", "deck", "-t", "{P}", ok=True)
     ok = True
     if imgs:  # pasted on their own, the paths become [Image #N]; the text must be a separate paste after them
@@ -407,10 +432,9 @@ def deliver(pane, text, imgs=()):
     if ok and (text or not imgs): ok = paste((" " if imgs else "") + text)
     for i in range(5 if ok else 0):  # Claude drops an Enter that comes while it is still starting up: press it again until the box empties
         time.sleep(0.15 if i == 0 else 0.8); tm(pane, "send-keys", "-t", "{P}", "Enter"); time.sleep(0.4)
-        if not input_box(pane): return
-    s = pane_screen(pane)
-    if (input_box(pane) or "") not in ("", (s["suggestion"] or "").strip()):  # typed but not taken: clear it, as the page puts the text back in its own box
-        if s["working"]: return  # Claude is busy and will take it when it can; Ctrl-C now would interrupt the turn
+        if not input_box(pane, typed=True): return
+    if input_box(pane, typed=True):  # typed but not taken: clear it, as the page puts the text back in its own box
+        if pane_screen(pane)["working"]: return  # Claude is busy and will take it when it can; Ctrl-C now would interrupt the turn
         tm(pane, "send-keys", "-t", "{P}", "C-c")
     elif ok: return
     return "Not sent: the chat's terminal didn't take the message. Try again."
@@ -1244,7 +1268,7 @@ def messages(f, limit=60, side=False):
                 it = {k: v for k, v in it.items() if k != "_d"}
             elif it["kind"] == "tool" and it["id"] in agents:
                 it = {**it, "agent": agents[it["id"]][0], "summary": agents[it["id"]][1] or it["summary"]}
-            else: it = dict(it)
+            else: it = {k: v for k, v in it.items() if k != "_pu"}
             if "files" in it: it["files"] = [{"name": os.path.basename(p), "rpath": p, "host": remote} for p in it["files"]] if remote else out_files(it["files"])  # nothing on the Mac to stat
             out.append(it)
         return out[::-1][-limit:]
@@ -1282,6 +1306,10 @@ def parse_lines(lines, n0, items, delivered, side, remote=None):
             items.append({"role": "assistant", "kind": "compact", "text": str(c or "")[:20000], "ts": o.get("timestamp")}); continue
         c = msg.get("content")
         if isinstance(c, str): c = [{"type": "text", "text": c}]
+        pu, k0 = t == "user" and "promptId" in o and not o.get("isMeta") and o.get("parentUuid"), len(items)
+        if pu and items and items[-1].get("_pu") == pu:  # Esc before any reply: Claude Code took that prompt back, and this one hangs where it was
+            while items and items[-1].get("_pu") == pu: items.pop()
+            k0 = len(items)
         for bi, b in enumerate(c or []):
             k = b.get("type")
             if k == "image":
@@ -1331,6 +1359,7 @@ def parse_lines(lines, n0, items, delivered, side, remote=None):
                         if pd: it.pop("more", None); it.update(diff_fields(pd))
                         if imgs: it["img"] = [f"{n}/{bi}/{i}" for i in imgs[:4]]
                         break
+        for it in items[k0:] if pu else (): it["_pu"] = pu
 
 CTRL_C = {}  # pane -> when the deck last sent Ctrl-C
 SENT = {}  # session -> [(text, time)] sent from the deck; Claude Code doesn't save text queued during /compact
@@ -1349,7 +1378,7 @@ def with_sent(sid, items, f=None):
     for t, at in SENT.get(sid, []):
         if time.time() - at > 900: continue
         n = norm(t)
-        if any(x.get("role") == "user" and when(x) >= at - 5 and (norm(x.get("text")) == n or len(x.get("text") or "") >= 6000 and n.startswith(norm(x["text"]))) for x in items): continue  # user_item cuts at 6000
+        if any(x.get("role") == "user" and when(x) >= at - 5 and (norm(x.get("text")).endswith(n) or len(x.get("text") or "") >= 6000 and n.startswith(norm(x["text"]))) for x in items): continue  # user_item cuts at 6000
         if f and end is None: end = tail(f)  # read once per call, not once per message
         sp = r'\s|\\[ntr]'  # one space or escaped newline per step: a repeated group of repeats, (?:(?:\s)+)*, backtracks exponentially over a run of blank lines
         if f and re.search(r'"content":"(?:%s|<pasted_content id=\\"\w+\\">|\[Image #\d+\])*' % sp + ("(?:%s)+" % sp).join(re.escape(json.dumps(w, ensure_ascii=False)[1:-1]) for w in n.split()) + r'(?:%s|</pasted_content id=\\"\w+\\">)*"' % sp, end): continue  # pasted text is saved in a wrapper, and an image as [Image #N] before it
@@ -3804,11 +3833,17 @@ class H(BaseHTTPRequestHandler):
                 if not ag: return self.send(404, {"error": "That subagent wasn't found."})
             err = view_agent(pane, ag)
             if err: return self.send(409, {"error": err})
+            sid = c.get("session")
+            if body.get("edit") and not ag and sc["working"]:  # Edit and resend replaces the running reply
+                err = stop_reply(pane); _live[0] = _rch[0] = 0
+                if err: return self.send(409, {"error": err})
+            def known():  # a prompt stopped before any reply is the transcript's last, and Claude Code put it back in the box
+                f = sid and not ag and find_file(sid)
+                return [t for t, _ in SENT.get(sid, [])] + ([x["text"] for x in messages(f, 20) if x["role"] == "user" and x["kind"] == "text"][-1:] if f else [])
             t0 = time.time()  # before delivering: under load Claude Code can record the prompt seconds before deliver returns
-            err = deliver(pane, text, imgs)
+            err = deliver(pane, text, imgs, known)
             if ag: view_agent(pane); _live[0] = _rch[0] = 0  # back to the main agent, where the terminal normally sits
             if err: _live[0] = _rch[0] = 0; return self.send(409, {"error": err})
-            sid = c.get("session")
             if sid and not ag and text.strip() and not text.startswith("!"): SENT.setdefault(sid, []).append((text.strip(), t0))
             r = {"ok": True, "text": text}
             if body.get("id"): SENT_IDS[str(body["id"])[:40]] = r; [SENT_IDS.pop(k) for k in list(SENT_IDS)[:-50]]

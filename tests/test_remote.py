@@ -732,7 +732,7 @@ class Chats(unittest.TestCase):
 
     def test_send_remote_files(self):
         pane = self.chat(); sent = []
-        real = server.deliver; server.deliver = lambda p, text, imgs=(): sent.append((p, text, list(imgs))); self.addCleanup(setattr, server, "deliver", real)
+        real = server.deliver; server.deliver = lambda p, text, imgs=(), *_: sent.append((p, text, list(imgs))); self.addCleanup(setattr, server, "deliver", real)
         img, doc = "/srv/home/.cache/session-deck/uploads/d/shot.png", "/srv/home/.cache/session-deck/uploads/d/report.pdf"
         server.RUPL[pane] = {img: ("shot.png", 2048), doc: ("Report.pdf", 3 << 20)}
         for fs in (["/etc/passwd"], [img, "/etc/passwd"], "x", [5], [img] * 21):

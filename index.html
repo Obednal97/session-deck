@@ -1273,14 +1273,14 @@ $('main').addEventListener('click',e=>{const c=e.target.closest('.cpy');if(c)ret
   const el=a.closest('.avf>.tgb>.a,.chat>*'),x=el._x||{},t=(el.avParts&&el.avParts.length?avPlain(x.text||'',el.avParts):x.text||'').trim();
   a.parentNode.remove();if(a.dataset.act=='copy')return copyText(t);
   const ta=$('ta');if(ta.value.trim()&&ta.value!==t&&!confirm('Replace the current draft with this message?'))return;
-  ta.value=t;ta.dispatchEvent(new Event('input'));return ta.focus()
+  ta.value=t;ta.dispatchEvent(new Event('input'));editKey=dk();return ta.focus()
  }
  const el=e.target.closest('.chat>.a,.chat>.u,.avf>.tgb>.a');if(!el||e.target.closest('a,button')||!getSelection().isCollapsed)return;
  const o=el.querySelector(':scope>.acts');$('main').querySelectorAll('.acts').forEach(x=>x.remove());if(o)return;
  el.insertAdjacentHTML('beforeend','<div class=acts><button data-act=copy>Copy</button>'+(el.matches('.u')&&!cur.ro?'<button data-act=edit>Edit and resend</button>':'')+'</div>')});
 const dk=()=>cur&&(cur.aiva?'draft:aiva':cur.agent?'draft:agent:'+cur.session+':'+cur.agent:cur.pane?'draft:'+cur.pane:'');
 // The list refreshes session objects, so pending sends follow the same stable keys as drafts.
-const pendingSends=new Map(),memoryDrafts=new Map();
+const pendingSends=new Map(),memoryDrafts=new Map();let editKey='';// the chat whose box holds an Edit and resend: sending it stops the reply first
 function keepDraft(){const k=dk(),v=$('ta').value;if(k)try{v.trim()?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(e){}}
 function loadDraft(){
  const key=dk();let v='';try{v=key&&localStorage.getItem(key)||''}catch(e){}
@@ -1469,7 +1469,7 @@ async function send(t){
   return setTimeout(draw,700)
  }// the message shows at once as "sending…" and Send is held until the server answers (it waits for a chat that is still
  // starting), so a slow first send can't be sent twice; a dropped connection is retried with the same id, which the server sends once
- const me=cur,sentFiles=ATT.slice(),b={pane:cur.pane||cur.via,...cur.agent&&{session:cur.session,agent:cur.agent},text:t,files:fs,id:Date.now().toString(36)+Math.random().toString(36).slice(2,8)},show=t.trim()&&!'!/'.includes(t.trim()[0]);
+ const me=cur,sentFiles=ATT.slice(),b={pane:cur.pane||cur.via,...cur.agent&&{session:cur.session,agent:cur.agent},...editKey===key&&{edit:1},text:t,files:fs,id:Date.now().toString(36)+Math.random().toString(36).slice(2,8)},show=t.trim()&&!'!/'.includes(t.trim()[0]);
  pendingSends.set(key,show?{t,at:Date.now(),s:1}:null);sendBtn();
  if(show){me.pend=pendingSends.get(key);$('ta').value='';grow();taUI();draw()}
  let r;
@@ -1480,6 +1480,7 @@ async function send(t){
   me.pend=null;
   if(key===dk()){cur.pend=null;cur.key='';draw();if(e.reason){menuKey=loginKey='';poll()}}
   recoverDraft(key,t,me,e.reason||'Delivery unconfirmed. Check the chat before resending.');
+  if(b.edit&&key===dk()&&$('ta').value===t)editKey=key;
   return
  }finally{pendingSends.delete(key);sendBtn()}
  me.pend=show?{t:r?.text??t,at:Date.now()}:null;sentFiles.forEach(a=>unattach(a));
@@ -1490,7 +1491,7 @@ async function send(t){
  }else if(!show&&t)try{if(localStorage.getItem(key)===t)localStorage.removeItem(key)}catch(e){}
 }
 $('send').onclick=async()=>{if($('send').classList.contains('stop')){await api('/api/key',{pane:cur.pane,key:'Escape'});return setTimeout(poll,300)}send($('ta').value)};
-const grow=()=>{const t=$('ta');t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px';$('commands').hidden=!!t.value;keepDraft();sendBtn()};$('ta').addEventListener('input',grow);
+const grow=()=>{const t=$('ta');if(!t.value.trim())editKey='';t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px';$('commands').hidden=!!t.value;keepDraft();sendBtn()};$('ta').addEventListener('input',grow);
 $('ta').onkeydown=e=>{
  if(e.isComposing)return;
  const list=!$('at').hidden?$('at'):!$('slash').hidden&&!cur?.aiva&&!cur?.menu&&!cur?.login?$('slash'):null;

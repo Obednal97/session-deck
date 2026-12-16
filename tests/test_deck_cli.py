@@ -32,7 +32,7 @@ class DeckCli(unittest.TestCase):
         cls.port = server.PORT = cls.http.server_address[1]  # own_origins() names the port
         server.TOK = "cli-test-token"; cls.secrets = tempfile.mkdtemp(dir=TMP); Path(cls.secrets, "session-deck.json").write_text(json.dumps({"token": server.TOK}))
         server.live_sessions, server.remote_chats, server.proc_summary = lambda: CHATS, lambda: [], lambda: {}
-        server.deliver = lambda pane, text, imgs=(): SENT.append((pane, text))  # no tmux: record what would be typed
+        server.deliver = lambda pane, text, imgs=(), *_: SENT.append((pane, text))  # no tmux: record what would be typed
         server.ssh_state = lambda: {"hosts": [], "terms": []}
 
     def deck(self, *a, port=None, secrets=None):
