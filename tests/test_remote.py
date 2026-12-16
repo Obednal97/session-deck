@@ -916,7 +916,7 @@ class StartArgs(unittest.TestCase):
             {"slug": "gpt-b", "display_name": "GPT B", "visibility": "list", "priority": 2, "supported_reasoning_levels": lv("low", "high", "persistent")},
             {"slug": "gpt-a", "display_name": "GPT A", "visibility": "list", "priority": 1, "supported_reasoning_levels": lv("low", "high")},
             {"slug": "gpt-h", "visibility": "hide", "supported_reasoning_levels": lv("low")}]}))
-        self.assertEqual(server.codex_models(), [{"id": "gpt-a", "name": "GPT A", "efforts": ["low", "high"]}, {"id": "gpt-b", "name": "GPT B", "efforts": ["low", "high", "persistent"]}])
+        self.assertEqual(server.codex_models(), [{"id": "gpt-a", "name": "GPT A"}, {"id": "gpt-b", "name": "GPT B"}])
         table = [
             (dict(engine="claude", resume=None), ["/bin/claude", "--dangerously-skip-permissions"], "proj"),
             (dict(engine="rotate", resume=R, fork=True, perm="plan", model="opus", effort="high", name="  My   chat!\t", account="a1"),
@@ -928,8 +928,7 @@ class StartArgs(unittest.TestCase):
             (dict(engine="claude", resume=R, perm="auto"), ["/bin/claude", "--permission-mode", "auto", "--resume", R], "proj"),
             (dict(engine="codex", resume=None), ["/bin/codex", "--dangerously-bypass-approvals-and-sandbox"], "proj (codex)"),
             (dict(engine="codex", resume=None, perm="plan", name="n", worktree=True), ["/bin/codex", "--sandbox", "read-only"], "n"),
-            (dict(engine="codex", resume=None, model="gpt-b", effort="persistent"), ["/bin/codex", "--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-b", "-c", "model_reasoning_effort=persistent"], "proj (codex)"),
-            (dict(engine="codex", resume=None, effort="high"), ["/bin/codex", "--dangerously-bypass-approvals-and-sandbox", "-c", "model_reasoning_effort=high"], "proj (codex)"),
+            (dict(engine="codex", resume=None, model="gpt-b"), ["/bin/codex", "--dangerously-bypass-approvals-and-sandbox", "-m", "gpt-b"], "proj (codex)"),
             (dict(engine="codex", resume=None, perm="auto"), ["/bin/codex", "--approve-for-me"], "proj (codex)"),
         ]
         for kw, argv, name in table:
@@ -938,8 +937,9 @@ class StartArgs(unittest.TestCase):
         for kw in (dict(engine="claude", resume="nope"), dict(engine="claude", resume=None, perm="root"), dict(engine="claude", resume=None, model="gpt"),
                    dict(engine="claude", resume=None, effort="huge"), dict(engine="claude", resume=None, account="a1"), dict(engine="rotate", resume=None, account="zz"), dict(engine="other", resume=None),
                    dict(engine="codex", resume=R), dict(engine="codex", resume=None, account="a1"), dict(engine="codex", resume=None, system="x"), dict(engine="codex", resume=None, perm="root"),
-                   dict(engine="codex", resume=None, model="opus"), dict(engine="codex", resume=None, model="gpt-h"), dict(engine="codex", resume=None, model="gpt-a", effort="persistent"),
-                   dict(engine="codex", resume=None, effort="persistent"), dict(engine="codex", resume=None, effort="$(x)")):
+                   dict(engine="codex", resume=None, model="opus"), dict(engine="codex", resume=None, model="gpt-h"), dict(engine="codex", resume=None, model="gpt-b", effort="high"),
+                   dict(engine="codex", resume=None, effort="high"), dict(engine="codex", resume=None, effort="$(x)")):  # effort needs -c, which drops Codex's
+            # shared background server, and then its commands fail ("gRPC code-mode host timed out"), so the deck never sets it
             runs.clear(); self.assertIsNone(server.start(str(cwd), **kw), kw); self.assertEqual(runs, [], kw)
         self.assertIsNone(server.start(str(d.parent), "claude", None))  # outside HOME
         self.assertEqual(server.claude_args("local", "plan", "opus", None, "n", R, True, "1" * 36), ["--permission-mode", "plan", "--resume", R, "--fork-session", "--session-id", "1" * 36, "--name=n"])

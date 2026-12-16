@@ -1043,9 +1043,9 @@ function engines(ids,past){const E=ids?ids.map(i=>({id:i,label:RENG[i][0],sub:RE
  (r?`<div id=acw${eng=='rotate'?'':' hidden'}><label class=lbl for=oac>Account</label><select id=oac><option value="">Automatic</option></select><small class=sub2 style="display:block;margin-top:4px">Automatic switches plans when you reach a limit.</small></div>`:'')}
 let MODS={};// rclaude account -> model ids it can use, newest first
 const MFAM=['mythos','fable','opus','sonnet','haiku'],mName=id=>id.slice(7).replace(/^([a-z]+)-/,(m,f)=>f[0].toUpperCase()+f.slice(1)+' ').replace(/-/g,'.');
-const EFF={low:'Low',medium:'Medium',high:'High',xhigh:'Extra high',max:'Max',ultra:'Ultra',persistent:'Persistent'};
-function effOpts(){const e=$('oe'),m=$('om');if(!e)return;const C=CFG.codex||[],v=e.value;e.parentNode.hidden=eng=='openrouter';// Codex: what the chosen model supports (Default: what they all do); OpenRouter's models ignore effort
- const l=eng!='codex'?['low','medium','high','xhigh','max']:m.value?(C.find(x=>x.id==m.value)||{efforts:[]}).efforts:C.reduce((a,x)=>a.filter(i=>x.efforts.includes(i)),C.length?C[0].efforts:[]);
+const EFF={low:'Low',medium:'Medium',high:'High',xhigh:'Extra high',max:'Max'};
+function effOpts(){const e=$('oe');if(!e)return;const v=e.value,no=eng=='openrouter'||eng=='codex';e.parentNode.hidden=no;// OpenRouter's models ignore effort; Codex's is set with /model in Codex
+ const l=no?[]:['low','medium','high','xhigh','max'];
  e.innerHTML=[['','Default'],...l.map(i=>[i,EFF[i]||i])].map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('');e.value=l.includes(v)?v:''}
 function modelOpts(){const m=$('om'),a=$('oac');if(!m)return;m.onchange=effOpts;m.parentNode.style.gridColumn=eng=='openrouter'?'1/-1':'';// room for the price
  if(eng=='openrouter'){m.innerHTML='<option value="">Loading models…</option>';m.closest('details').open=true;orModels().then(d=>{if(eng!='openrouter'||$('om')!==m)return;let v='';try{v=localStorage.getItem('ormodel')||''}catch(e){}// the last one this device used

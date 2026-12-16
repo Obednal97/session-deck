@@ -927,23 +927,21 @@ TMUX_SOCKS = [s for s in os.environ.get("DECK_TMUX_SOCKET", "ssh,default").repla
 
 PERMS = {"bypass": ["--dangerously-skip-permissions"], **{m: ["--permission-mode", m] for m in ("default", "acceptEdits", "plan", "auto")}}
 MODELS, EFFORTS = {"opus", "sonnet", "haiku"}, {"low", "medium", "high", "xhigh", "max"}
-# Codex's equivalents of PERMS. Its model (-m) and effort (-c, which runs it without its shared background server: the chat still lives in tmux)
+# Codex's equivalents of PERMS. Its model is -m; effort isn't set here, as -c (and --profile) run it without its shared background server,
+# where its commands fail, so /model in Codex sets that
 CODEX_PERMS = {"bypass": ["--dangerously-bypass-approvals-and-sandbox"], "default": [], "acceptEdits": ["--sandbox", "workspace-write"],
                "plan": ["--sandbox", "read-only"], "auto": ["--approve-for-me"]}
 
 def codex_models():
-    """The models Codex offers on this login, from the cache it keeps up to date, in its own order: id, name, the efforts each supports."""
+    """The models Codex offers on this login, from the cache it keeps up to date, in its own order: id and name."""
     try: ms = json.loads((Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "models_cache.json").read_text()).get("models") or []
     except Exception: return []
-    return [{"id": m["slug"], "name": m.get("display_name") or m["slug"], "efforts": [e["effort"] for e in m.get("supported_reasoning_levels") or [] if isinstance(e, dict) and e.get("effort")]}
-            for m in sorted(ms, key=lambda m: m.get("priority", 99)) if isinstance(m, dict) and m.get("visibility") == "list" and m.get("slug")]
+    return [{"id": m["slug"], "name": m.get("display_name") or m["slug"]} for m in sorted(ms, key=lambda m: m.get("priority", 99)) if isinstance(m, dict) and m.get("visibility") == "list" and m.get("slug")]
 
 def codex_flags(model, effort):
-    """-m and the effort for a Codex chat, or None for a model or effort Codex doesn't offer. Default model: an effort every model has."""
-    model, effort, ms = str(model or ""), str(effort or ""), {m["id"]: m["efforts"] for m in codex_models()}
-    ok = ms.get(model) if model else set.intersection(*map(set, ms.values())) if ms else set()
-    if model and model not in ms or effort and effort not in (ok or ()): return None
-    return (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
+    """-m for a Codex chat, or None for a model Codex doesn't offer or any effort (see CODEX_PERMS)."""
+    if effort or model and model not in {m["id"] for m in codex_models()}: return None
+    return ["-m", str(model)] if model else []
 
 # OpenRouter: bin/claude-openrouter runs claude against its Anthropic-compatible endpoint with the key Connect OpenRouter saved here
 OR_API, OR_ENV, OR_ID = "https://openrouter.ai/api/v1", SECRETS / "openrouter.env", r"[a-z0-9._-]{1,60}/[a-z0-9._:-]{1,100}"
