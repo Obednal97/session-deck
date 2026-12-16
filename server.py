@@ -1541,7 +1541,7 @@ def watch_once():
             msg = {"kind": "needs", "body": "Needs you: " + (q if len(q) <= 128 else q[:127] + "…")}
         elif w["busy"] and not busy and a != "needs":
             w["fin"] = now
-            if p in MERGES and w["busy"] > MERGES[p]["at"]: threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # the turn that got the request; the notice replaces "done"
+            if p in MERGES and w["busy"] > MERGES[p]["at"]: MERGES.pop(p, None); threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # the turn that got the request; the notice replaces "done"
             elif now - w["busy"] >= 20: msg = {"kind": "done", "body": None}
         if busy and not w["busy"]: w["fin"] = 0  # a new turn: the old reply is no longer the news
         w["need"], w["busy"] = a == "needs", (w["busy"] or now) if busy else None
@@ -1560,8 +1560,8 @@ def watch_once():
     for p in [p for p in WATCH if p not in {s["pane"] for s in live}]: del WATCH[p]
     for p, m in list(MERGES.items()):
         w = WATCH.get(p); s = next((x for x in live if x["pane"] == p), None)
-        if now - m["at"] > 7200: threading.Thread(target=finish_merge, args=(p, "the chat didn't finish getting ready in time."), daemon=True).start()
-        elif s and w and not w["busy"] and attn(s) != "needs" and (wt := worktree_of(s.get("cwd") or "")) and merge_state(wt)["state"] == "ready": threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # a turn too short to see
+        if now - m["at"] > 7200: MERGES.pop(p, None); threading.Thread(target=finish_merge, args=(p, "the chat didn't finish getting ready in time."), daemon=True).start()
+        elif s and w and not w["busy"] and attn(s) != "needs" and (wt := worktree_of(s.get("cwd") or "")) and merge_state(wt)["state"] == "ready": MERGES.pop(p, None); threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # a turn too short to see
 
 def end_chat(pane):
     """/exit in the pane, after clearing a question or a draft. Claude may still ask something first."""
