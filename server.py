@@ -525,6 +525,27 @@ def accounts():
                          "models": c[9] if len(c) > 9 and c[9] != "-" else None})  # e.g. "fable until Fri 04:00 (in 5d9h)": the plan still works on other models
     _acc[1] = rows; _acc[0] = time.time(); return rows
 
+_cdx = [0, None]
+def codex_usage():
+    """Codex's 5-hour and weekly use from the last rate_limits line in its newest rollout file (it writes them as it works)."""
+    if time.time() - _cdx[0] < 60: return _cdx[1]
+    _cdx[0], _cdx[1] = time.time(), None
+    root = Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "sessions"
+    days = sorted((d for d in root.glob("*/*/*") if d.is_dir()), key=lambda d: d.parts[-3:], reverse=True)
+    for d in days:
+        files = sorted(d.glob("rollout-*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)
+        for f in files:
+            try:
+                with open(f, "rb") as fh:
+                    fh.seek(0, 2); fh.seek(max(0, fh.tell() - 512 * 1024)); tail = fh.read().decode("utf-8", "replace")
+                rl = next(json.loads(l)["payload"]["rate_limits"] for l in reversed(tail.splitlines()) if '"rate_limits"' in l and l.endswith("}"))
+                p, w, now = rl["primary"], rl["secondary"], time.time()
+                pct = lambda x: float(x["used_percent"]) if x["resets_at"] > now else 0.0  # a window that has reset is empty
+                _cdx[1] = {"h5": pct(p), "week": pct(w), "h5_reset": int(p["resets_at"]), "week_reset": int(w["resets_at"]), "plan": rl.get("plan_type"), "at": f.stat().st_mtime}
+                return _cdx[1]
+            except (StopIteration, ValueError, KeyError, TypeError, OSError): continue
+    return None
+
 _mod = [0, None]
 def account_models():
     """rclaude's account -> the model ids it can use, newest first (`rclaude models`, which caches Anthropic's list)."""
@@ -3087,6 +3108,7 @@ class H(BaseHTTPRequestHandler):
             if q.get("f") == ["1"] and DEV_RE.fullmatch((q.get("d") or [""])[0]): VIEW[(m.group(1), q["d"][0])] = time.time()
             s = next((s for s in live_sessions() if s["pane"] == m.group(1)), None) or next((s for s in remote_chats() if s["pane"] == m.group(1)), {})
             return self.send(200, {**pane_screen(m.group(1)), "device": device(), "accounts": accounts(), "plan": s.get("plan"), "pinned": s.get("pinned")})
+        if path == "/api/usage": return self.send(200, {"plans": accounts(), "codex": codex_usage() if "codex" in ENGINES else None})
         if path == "/api/accounts": return self.send(200, {"accounts": accounts(), "models": account_models()})  # rclaude's plans, for the Account choice
         m = re.fullmatch(r"/api/procs/(" + PANE_RE + ")", path)
         if m and valid_pane(m.group(1)): return self.send(200, procs_view(m.group(1)))

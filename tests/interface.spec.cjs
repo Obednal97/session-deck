@@ -28,6 +28,7 @@ async function openDeck(page, {allWaiting = false, catchUp = false} = {}) {
     git: {git:false},
     scheduled: {jobs:[], loops:[]},
     artifacts: {artifacts:[]},
+    usage: {plans:[{name:'work',status:'available',h5:'40%',week:'12%'},{name:'personal',status:'limited',h5:'100%',week:'93%',until:'Fri 04:00'}], codex:{h5:12,week:40,h5_reset:1797306596,week_reset:1797672681,plan:'team'}},
   };
   const posts = [];
   await page.addInitScript(() => localStorage.setItem('deck', 'fixture'));
