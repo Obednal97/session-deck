@@ -34,14 +34,15 @@ esac
 """
 CLAUDE = f"""L={LOG}
 if [ "$1 $2" = "auth status" ]; then
+  [ -z "${{CLAUDE_CONFIG_DIR+x}}" ] && {{ echo '{{"loggedIn": true, "email": "default@example.com"}}'; exit 0; }}
   [ -f "$CLAUDE_CONFIG_DIR/in" ] && echo '{{"loggedIn": true, "authMethod": "claude.ai", "email": "main@example.com"}}' || echo '{{"loggedIn": false}}'; exit 0
 fi
-echo "$CLAUDE_CONFIG_DIR" > $L/claude.cfg; [ -d "$CLAUDE_CONFIG_DIR" ] && echo yes > $L/claude.cfgexists
+echo "${{CLAUDE_CONFIG_DIR-UNSET}}" > $L/claude.cfg; [ -d "$CLAUDE_CONFIG_DIR" ] && echo yes > $L/claude.cfgexists
 if [ "$1 $2" = "auth login" ]; then
   echo "Opening browser to sign in…"; echo "If the browser didn't open, visit:"
   echo "https://claude.ai/oauth/authorize?code=true&client_id=abc&state=$(printf 'x%.0s' {{1..300}})"
   printf "Paste code here if prompted > "; read code; echo "$code" > $L/claude.code
-  [ "$code" = "good-code#1" ] && {{ echo "Login successful."; exit 0; }}
+  [ "$code" = "good-code#1;" ] && {{ echo "Login successful."; exit 0; }}
   echo "OAuth error: Invalid code"; exit 1
 fi
 if [ "$1" = "setup-token" ]; then
@@ -49,6 +50,7 @@ if [ "$1" = "setup-token" ]; then
   echo "https://claude.com/cai/oauth/authorize?code=true&client_id=abc&response_type=code&scope=user%3Ainfer"
   echo "ence&state=xyz"; echo; echo "Paste code here if prompted"; printf " > "; read code; echo "$code" > $L/claude.code
   [ "$code" = "fail" ] && {{ echo "OAuth error: Invalid code"; echo "Press Enter to retry."; sleep 30; }}
+  [ "$code" = "die" ] && {{ echo "Something on screen the page must not get"; exit 1; }}
   echo; echo "✓ Long-lived authentication token created successfully!"; echo
   t={TOKEN}; echo "${{t:0:72}}"; echo "${{t:72}}"; echo; echo "Store this token securely."
   sleep 30
@@ -120,10 +122,10 @@ class Base(unittest.TestCase):
     def wait(self, kind, steps, t=10):
         end = time.time() + t
         while time.time() < end:
-            c, d = self.req(f"/api/auth/{kind}")
+            c, d = self.req(f"/api/connections/{kind}/signin")
             if c == 200 and d["step"] in steps: return d
             time.sleep(0.1)
-        self.fail(f"{kind} never reached {steps}: {self.req(f'/api/auth/{kind}')}")
+        self.fail(f"{kind} never reached {steps}: {self.req(f'/api/connections/{kind}/signin')}")
     def alive(self, sess): return subprocess.run(["tmux", "-L", SOCK, "has-session", "-t", f"={sess}"], capture_output=True).returncode == 0
 
 class Accounts(Base):
@@ -135,6 +137,10 @@ class Accounts(Base):
         self.assertEqual((a[1]["status"], a[1]["until"], a[1]["email"], a[1]["token"]), ("limited", "Fri 04:00", "spare@example.com", True))
         self.assertEqual((a[2]["token"], a[2]["h5"], a[2]["week"]), (False, "4%", "72%")); self.assertNotIn("who", a[2])
         self.assertNotIn("config_dir", json.dumps(d))
+    def test_merge_default_profile(self):  # rclaude's null config_dir: the default profile, so CLAUDE_CONFIG_DIR is unset, never ~/.claude
+        a = accounts_json(None); (LOG / "accounts.json").write_text(json.dumps(a))
+        x = self.req("/api/connections/claude")[1]["accounts"][0]
+        self.assertEqual((x["who"], x["renew"]), ({"signedIn": True, "email": "default@example.com"}, True))
     def test_config_error(self):
         (LOG / "accounts.json").write_text('{"error": "bad config"}'); (LOG / "accounts.rc").write_text("2")
         c, d = self.req("/api/connections/claude"); self.assertEqual(c, 200); self.assertIn("couldn't list", d["error"])
@@ -159,18 +165,19 @@ class Accounts(Base):
     def test_needs_same_origin_and_token(self):
         self.assertEqual(self.req("/api/connections/claude/order", {"names": ["main"]}, origin=False)[0], 403)
         self.assertEqual(self.req("/api/connections/claude", token=False)[0], 401)
-        self.assertEqual(self.req("/api/auth/codex", token=False)[0], 401)  # not the passkey routes' public handling
-        self.assertEqual(self.req("/api/auth/codex", {}, token=False)[0], 401)
+        self.assertEqual(self.req("/api/connections/codex/signin", token=False)[0], 401)
+        self.assertEqual(self.req("/api/connections/codex/signin", {}, token=False)[0], 401)
+        self.assertEqual(self.req("/api/auth/codex"), (404, {"ts": False}))  # /api/auth/ is only the passkey routes again
         self.assertEqual(self.req("/api/auth/state", token=False), (200, {"ts": False}))
     def test_hidden_without_engine(self):
         server.ENGINES = {k: v for k, v in self.engines.items() if k != "rotate"}
         self.assertEqual(self.req("/api/connections/claude")[0], 404)
         self.assertEqual(self.req("/api/connections/claude/order", {"names": ["main"]})[0], 404)
-        self.assertEqual(self.req("/api/auth/claude-token", {"name": "x"})[0], 404)
-        self.assertEqual(self.req("/api/auth/claude-login", {})[0], 404)
+        self.assertEqual(self.req("/api/connections/claude-token/signin", {"name": "x"})[0], 404)
+        self.assertEqual(self.req("/api/connections/claude-login/signin", {})[0], 404)
         self.assertEqual([e["id"] for e in self.req("/api/config")[1]["engines"]], ["claude", "codex"])
         server.ENGINES = {k: v for k, v in self.engines.items() if k != "codex"}
-        self.assertEqual(self.req("/api/connections/codex")[0], 404); self.assertEqual(self.req("/api/auth/codex", {})[0], 404)
+        self.assertEqual(self.req("/api/connections/codex")[0], 404); self.assertEqual(self.req("/api/connections/codex/signin", {})[0], 404)
         self.assertEqual(self.req("/api/connections/codex/logout", {})[0], 404)
         server.ENGINES = {**self.engines, "rotate": (str(BIN / "missing"), "", "")}  # listed, but not installed
         self.assertEqual(self.req("/api/connections/claude")[0], 404)
@@ -210,31 +217,56 @@ class Screens(unittest.TestCase):
         self.assertEqual(server.auth_screen("claude-token", f"Created!\n\n{a}\n{b}\n\nStore this token securely.\n")["token"], TOKEN)
         self.assertEqual(server.auth_screen("claude-token", f"{a}\n{b}", dead=True, status=0)["token"], TOKEN)
         e = server.auth_screen("claude-token", f"Error: {TOKEN[:30]}", dead=True, status=1); self.assertNotIn("sk-ant", json.dumps(e))
+        for scr in ("Error: something", "OAuth error: x\nPress Enter to retry.", "whatever"):
+            e = server.auth_screen("claude-token", scr, dead=True, status=1); self.assertEqual(e["text"], "The sign-in stopped without a token.")
 
 class Runner(Base):
     def test_claude_login(self):
-        c, d = self.req("/api/auth/claude-login", {}); self.assertEqual((c, d), (200, {"ok": True}))
+        c, d = self.req("/api/connections/claude-login/signin", {}); self.assertEqual((c, d), (200, {"ok": True}))
         d = self.wait("claude-login", {"code"}); self.assertEqual(d["url"], "https://claude.ai/oauth/authorize?code=true&client_id=abc&state=" + "x" * 300)  # wider than the screen
         self.assertIsNone(d["code"])
         self.assertEqual((LOG / "claude.cfg").read_text().strip(), str(self.cfg))  # the login tier's own profile
         for bad in ("", "a\x1b[2J", "x" * 501, "é", None, 5):
-            self.assertEqual(self.req("/api/auth/claude-login/code", {"code": bad})[0], 400, bad)
+            self.assertEqual(self.req("/api/connections/claude-login/signin/code", {"code": bad})[0], 400, bad)
         sess = server.FLOWS["claude-login"]["sess"]
-        self.assertEqual(self.req("/api/auth/claude-login/code", {"code": " good-code#1 "}), (200, {"ok": True}))
-        self.wait("claude-login", {"done"}); self.assertEqual((LOG / "claude.code").read_text().strip(), "good-code#1")
+        self.assertEqual(self.req("/api/connections/claude-login/signin/code", {"code": " good-code#1; "}), (200, {"ok": True}))
+        self.wait("claude-login", {"done"}); self.assertEqual((LOG / "claude.code").read_text().strip(), "good-code#1;")  # a trailing ";" survives (tmux would read it as a separator)
         self.assertFalse(self.alive(sess))
-        self.assertEqual(self.req("/api/auth/claude-login/code", {"code": "again"})[0], 409)  # not asking any more
+        self.assertEqual(self.req("/api/connections/claude-login/signin/code", {"code": "again"})[0], 409)  # not asking any more
+    def test_claude_login_default_profile(self):
+        (LOG / "accounts.json").write_text(json.dumps(accounts_json(None)))
+        self.assertEqual(self.req("/api/connections/claude-login/signin", {})[0], 200); self.wait("claude-login", {"code"})
+        self.assertEqual((LOG / "claude.cfg").read_text().strip(), "UNSET")  # though the deck's own environment (and tmux's) sets one
+    def test_watcher_error_cleans_up(self):
+        real = server.auth_screen; self.addCleanup(setattr, server, "auth_screen", real)
+        def boom(*a, **k): raise RuntimeError("parser broke")
+        server.auth_screen = boom
+        self.assertEqual(self.req("/api/connections/claude-token/signin", {"name": "x1"})[0], 200)
+        f = server.FLOWS["claude-token"]; d = self.wait("claude-token", {"error"})
+        self.assertEqual(d["text"], "The sign-in stopped."); self.assertFalse(self.alive(f["sess"])); self.assertFalse(os.path.exists(f["tmp"]))
+    def test_start_timeout_cleans_up(self):
+        real = server.tmux_new; self.addCleanup(setattr, server, "tmux_new", real)
+        def slow(*a, **k): raise subprocess.TimeoutExpired("tmux", 8)
+        server.tmux_new = slow
+        before = set(Path(tempfile.gettempdir()).glob(server.AUTH_SOCK + "-token.*"))
+        self.assertEqual(self.req("/api/connections/claude-token/signin", {"name": "x1"})[0], 500)
+        self.assertEqual(set(Path(tempfile.gettempdir()).glob(server.AUTH_SOCK + "-token.*")), before); self.assertNotIn("claude-token", server.FLOWS)
+        server.tmux_new = real; self.assertEqual(self.req("/api/connections/claude-token/signin", {"name": "x1"})[0], 200)  # not left blocked
+    def test_setup_token_ends_without_token(self):
+        self.req("/api/connections/claude-token/signin", {"name": "x1"}); self.wait("claude-token", {"code"})
+        self.req("/api/connections/claude-token/signin/code", {"code": "die"})
+        self.assertEqual(self.wait("claude-token", {"error"})["text"], "The sign-in stopped without a token.")
     def test_claude_login_error(self):
-        self.req("/api/auth/claude-login", {}); self.wait("claude-login", {"code"})
-        self.req("/api/auth/claude-login/code", {"code": "wrong"})
+        self.req("/api/connections/claude-login/signin", {}); self.wait("claude-login", {"code"})
+        self.req("/api/connections/claude-login/signin/code", {"code": "wrong"})
         d = self.wait("claude-login", {"error"}); self.assertEqual(d["text"], "OAuth error: Invalid code")
     def test_setup_token(self):
-        c, _ = self.req("/api/auth/claude-token", {"name": "new@example.com", "email": "new@example.com"}); self.assertEqual(c, 200)
+        c, _ = self.req("/api/connections/claude-token/signin", {"name": "new@example.com", "email": "new@example.com"}); self.assertEqual(c, 200)
         d = self.wait("claude-token", {"code"}); self.assertEqual(d["url"], "https://claude.com/cai/oauth/authorize?code=true&client_id=abc&response_type=code&scope=user%3Ainference&state=xyz")
         f = server.FLOWS["claude-token"]; sess, tmp = f["sess"], f["tmp"]
         self.assertEqual((LOG / "claude.cfg").read_text().strip(), tmp); self.assertTrue((LOG / "claude.cfgexists").exists())  # a fresh profile
         self.assertNotEqual(tmp, str(self.cfg))
-        self.req("/api/auth/claude-token/code", {"code": "abc"})
+        self.req("/api/connections/claude-token/signin/code", {"code": "abc"})
         d = self.wait("claude-token", {"done", "error"}); self.assertEqual(d["step"], "done", d)
         self.assertEqual((LOG / "rclaude.stdin").read_text().strip(), TOKEN)  # on stdin, whole
         self.assertIn(["add-token", "new@example.com", "--stdin", "--email", "new@example.com"], self.calls())
@@ -244,39 +276,42 @@ class Runner(Base):
         self.assertFalse(os.path.exists(tmp))
     def test_setup_token_no_email_and_save_fails(self):
         (LOG / "add.rc").write_text("2")
-        self.assertEqual(self.req("/api/auth/claude-token", {"name": "spare2"})[0], 200)
-        self.wait("claude-token", {"code"}); self.req("/api/auth/claude-token/code", {"code": "abc"})
+        self.assertEqual(self.req("/api/connections/claude-token/signin", {"name": "spare2"})[0], 200)
+        self.wait("claude-token", {"code"}); self.req("/api/connections/claude-token/signin/code", {"code": "abc"})
         d = self.wait("claude-token", {"done", "error"}); self.assertEqual(d["step"], "error")
         self.assertIn(["add-token", "spare2", "--stdin"], self.calls()); self.assertNotIn("sk-ant", json.dumps(d))
     def test_setup_token_validation(self):
         for b in ({}, {"name": "-x"}, {"name": "a b"}, {"name": "ok", "email": "no-at-sign"}, {"name": "ok", "email": "a@b"}, {"name": "x" * 65}):
-            self.assertEqual(self.req("/api/auth/claude-token", b)[0], 400, b)
+            self.assertEqual(self.req("/api/connections/claude-token/signin", b)[0], 400, b)
         self.assertNotIn("claude-token", server.FLOWS)
     def test_one_flow_per_kind_and_cancel(self):
-        self.assertEqual(self.req("/api/auth/codex", {})[0], 200)
-        self.assertEqual(self.req("/api/auth/codex", {})[0], 409)
-        self.assertEqual(self.req("/api/auth/claude-login", {})[0], 200)  # another kind may run alongside
+        self.assertEqual(self.req("/api/connections/codex/signin", {})[0], 200)
+        self.assertEqual(self.req("/api/connections/codex/signin", {})[0], 409)
+        self.assertEqual(self.req("/api/connections/claude-login/signin", {})[0], 200)  # another kind may run alongside
         sess = server.FLOWS["codex"]["sess"]
-        self.assertEqual(self.req("/api/auth/codex/cancel", {}), (200, {"ok": True})); self.assertFalse(self.alive(sess))
-        self.assertEqual(self.req("/api/auth/codex")[0], 404)
-        self.assertEqual(self.req("/api/auth/codex", {})[0], 200)
+        self.assertEqual(self.req("/api/connections/codex/signin/cancel", {}), (200, {"ok": True})); self.assertFalse(self.alive(sess))
+        self.assertEqual(self.req("/api/connections/codex/signin")[0], 404)
+        self.assertEqual(self.req("/api/connections/codex/signin", {})[0], 200)
     def test_start_is_rate_limited(self):
-        for i in range(10): self.req("/api/auth/codex", {}); self.req("/api/auth/codex/cancel", {})
-        self.assertEqual(self.req("/api/auth/codex", {})[0], 429)
+        for i in range(10): self.req("/api/connections/codex/signin", {}); self.req("/api/connections/codex/signin/cancel", {})
+        self.assertEqual(self.req("/api/connections/codex/signin", {})[0], 429)
     def test_expiry(self):
         server.AUTH_TTL = 1; self.addCleanup(setattr, server, "AUTH_TTL", 600)
-        self.req("/api/auth/codex", {}); sess = server.FLOWS["codex"]["sess"]
+        self.req("/api/connections/codex/signin", {}); sess = server.FLOWS["codex"]["sess"]
         d = self.wait("codex", {"error"}, 5); self.assertIn("timed out", d["text"]); self.assertFalse(self.alive(sess))
     def test_hidden_from_chat_lists(self):
-        self.req("/api/auth/codex", {}); self.wait("codex", {"link"})
+        self.req("/api/connections/codex/signin", {}); self.wait("codex", {"link"})
         self.assertNotIn(SOCK, server.sockets())
+        subprocess.run(["tmux", "-L", "deck-auth-9999", "new-session", "-d", "sleep 30"]); self.addCleanup(subprocess.run, ["tmux", "-L", "deck-auth-9999", "kill-server"])
+        self.assertNotIn("deck-auth-9999", server.sockets())  # another deck's sign-ins neither
+        self.assertRegex(_SAVED["AUTH_SOCK"], r"^deck-auth-\d+$")  # one per deck, so one deck's start-up can't kill another's
         self.assertFalse(any(s["engine"] == "codex" for s in server._live_sessions()))
 
 class Codex(Base):
     def test_status_login_logout(self):
         server._cdx[:] = [time.time(), {"h5": 12.0, "week": 40.0, "plan": "plus", "h5_reset": 1, "week_reset": 2}]
         self.assertEqual(self.req("/api/connections/codex"), (200, {"connected": False, "plan": None, "usage": None}))
-        self.req("/api/auth/codex", {}); d = self.wait("codex", {"link"})
+        self.req("/api/connections/codex/signin", {}); d = self.wait("codex", {"link"})
         self.assertEqual((d["url"], d["code"]), ("https://auth.openai.com/codex/device", "ABCD-12EFG"))
         (LOG / "codex.approve").write_text("yes"); self.wait("codex", {"done"})
         server._cdx[:] = [time.time(), {"h5": 12.0, "week": 40.0, "plan": "plus", "h5_reset": 1, "week_reset": 2}]
@@ -284,7 +319,7 @@ class Codex(Base):
         self.assertEqual(self.req("/api/connections/codex/logout", {}), (200, {"ok": True}))
         self.assertFalse(self.req("/api/connections/codex")[1]["connected"])
     def test_device_flow_error(self):
-        self.req("/api/auth/codex", {}); self.wait("codex", {"link"})
+        self.req("/api/connections/codex/signin", {}); self.wait("codex", {"link"})
         (LOG / "codex.approve").write_text("no"); d = self.wait("codex", {"error"}); self.assertIn("expired", d["text"])
 
 if __name__ == "__main__": unittest.main()

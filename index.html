@@ -621,7 +621,7 @@ const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,
 // connection state: 2+ failed rounds show the banner; timers wait out a growing backoff (see tick)
 let fails=0,retryAt=0;const net=ok=>{if(ok){fails=0;retryAt=0}else if(Date.now()>=retryAt){fails++;retryAt=Date.now()+[1,2,5,10,15][Math.min(fails,5)-1]*1e3}$('off').hidden=fails<2};
 async function api(p,b,ms=2e4){let r;const av=p.startsWith('/api/aiva/');try{r=await fetch(p.replace(/^\//,''),{method:b?'POST':'GET',headers:{'X-Deck-Token':TOK,'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined,signal:AbortSignal.timeout?AbortSignal.timeout(ms):undefined})}catch(e){net(0);throw Object.assign(e,{st:0})}
- if(r.status>=502&&r.status<=504&&!av){net(0);throw Object.assign(new Error(r.status),{st:r.status})}net(1);if(r.status==401){if(TS!==false){if(TS)lock();throw new Error('401')}localStorage.removeItem('deck');alert('Token not accepted. Paste it again.');location.reload()}if(r.status==409){const e=new Error('409');e.reason=(await r.json().catch(()=>({}))).error||'The screen changed.';throw e}if(!r.ok)throw Object.assign(new Error(r.status),{st:r.status},(av||/^\/api\/(ssh|connections|auth)\//.test(p)||p=='/api/login')&&{reason:(await r.json().catch(()=>({}))).error});return r.json()}
+ if(r.status>=502&&r.status<=504&&!av){net(0);throw Object.assign(new Error(r.status),{st:r.status})}net(1);if(r.status==401){if(TS!==false){if(TS)lock();throw new Error('401')}localStorage.removeItem('deck');alert('Token not accepted. Paste it again.');location.reload()}if(r.status==409){const e=new Error('409');e.reason=(await r.json().catch(()=>({}))).error||'The screen changed.';throw e}if(!r.ok)throw Object.assign(new Error(r.status),{st:r.status},(av||/^\/api\/(ssh|connections)\//.test(p)||p=='/api/login')&&{reason:(await r.json().catch(()=>({}))).error});return r.json()}
 let cur=null,term=false,live=[],sessionsReady=false,timer,SSH={hosts:[],terms:[],chats:[]};// SSH: saved and throwaway hosts, open SSH terminals and remote Claude chats, from /api/sessions
 // a live chat by pane: the Mac's own (live), or one on a server (SSH.chats, listed only in the SSH section); RH: a chat's server, '' for the Mac's and for SSH terminals
 const chatOf=p=>p&&(live.find(x=>x.pane==p)||(SSH.chats||[]).find(x=>x.pane==p)),RH=s=>s&&!s.ssh&&s.host||'',hq=(c='?')=>RH(cur)?c+'host='+encodeURIComponent(cur.host):'';// hq: session routes read a server's transcript
@@ -734,28 +734,30 @@ const hasE=id=>CFG.engines.some(e=>e.id==id);let CC=null,FL=null;// CC: rclaude'
 const DHI='<svg viewBox="0 0 24 24" fill=currentColor aria-hidden=true><circle cx=9 cy=6 r=1.6 /><circle cx=15 cy=6 r=1.6 /><circle cx=9 cy=12 r=1.6 /><circle cx=15 cy=12 r=1.6 /><circle cx=9 cy=18 r=1.6 /><circle cx=15 cy=18 r=1.6 /></svg>';
 async function ccUI(){const el=$('cclb');if(!el)return;let d;try{d=await api('/api/connections/claude')}catch(e){return el.innerHTML='<small class=orn>Couldn’t load the Claude accounts. Try again in a moment.</small>'}
  if(d.error)return el.innerHTML=`<small class=orn>${esc(d.error)}</small>`;CC=d.accounts;ccDraw()}
-function ccDraw(){const el=$('cclb');if(!el||!CC)return;const f=document.activeElement?.closest?.('.acr')?.dataset.n;
+function ccDraw(){const el=$('cclb');if(!el||!CC)return;if(CD){CD.redraw=1;return}// not under the finger: once it's dropped
+ const f=document.activeElement?.closest?.('.acr')?.dataset.n;
  el.innerHTML=`<div class=acl id=acl>${CC.map(a=>{const em=a.who?.email||a.email,st=a.who&&!a.who.signedIn?'signed out':a.auth=='token'&&a.token===false?'no token saved':a.until?'limited until '+a.until:a.status||'';
   return`<div class=acr data-n="${esc(a.name)}"><button class=dh aria-label="Move ${esc(a.name)}. Use the up and down arrow keys." title="Drag to reorder">${DHI}</button><div class=acm><div class=act><b>${esc(a.name)}</b><span>${a.h5?'5h '+esc(a.h5):''}${a.week?' · wk '+esc(a.week):''}</span></div>
   <small>${em?esc(em)+' · ':''}<span class="${st=='available'?'ok':'warn'}">${esc(st)}</span></small><div class=acb>${a.renew?'<button class=chip data-cc=renew>Sign in again</button>':''}${a.auth=='token'?(a.token===false?'<button class=chip data-cc=tok>Add token</button>':'')+'<button class="chip red" data-cc=rm>Remove</button>':''}</div></div></div>`}).join('')}</div>
   <button class=srow id=ccadd><span>Add fallback account</span><i>+</i></button><small class=orn>Chats use these accounts from the top, moving down when one reaches its limit. Drag to change the order.</small><div id=ccf></div>`;
  if(f)el.querySelector(`.acr[data-n="${CSS.escape(f)}"] .dh`)?.focus();if(FL&&FL.kind!='codex')flowDraw(1)}
-function ccMove(i,n){if(n<0||n>=CC.length||n==i)return;const old=CC.slice();CC.splice(n,0,CC.splice(i,1)[0]);ccDraw();$('acl').children[n].querySelector('.dh').focus();
- api('/api/connections/claude/order',{names:CC.map(a=>a.name)}).then(()=>{usageAt=0},x=>{CC=old;ccDraw();toast(x.reason||'Couldn’t change the order. Try again.')})}
+let CQ=Promise.resolve(),CQN=0;// order saves go one at a time; one a later move has overtaken is skipped, so the latest wins
+function ccMove(i,n){if(i<0||n<0||n>=CC.length||n==i)return;const old=CC.slice(),q=++CQN;CC.splice(n,0,CC.splice(i,1)[0]);ccDraw();$('acl').children[n].querySelector('.dh').focus();const names=CC.map(a=>a.name);
+ CQ=CQ.then(()=>q===CQN&&api('/api/connections/claude/order',{names}).then(()=>{usageAt=0},x=>{if(q===CQN){CC=old;ccDraw()}toast(x.reason||'Couldn’t change the order. Try again.')}))}
 let CD=null;// a drag in progress: the row lifts and follows the finger, the rows it passes make room
-$('sbody').addEventListener('pointerdown',e=>{const h=e.target.closest('.dh');if(!h||e.button>0)return;e.preventDefault();const row=h.parentNode,rows=[...row.parentNode.children];
- h.setPointerCapture(e.pointerId);CD={row,rows,i:rows.indexOf(row),n:rows.indexOf(row),y:e.clientY,mid:rows.map(r=>r.offsetTop+r.offsetHeight/2),step:row.offsetHeight+6};row.classList.add('lift')});
-$('sbody').addEventListener('pointermove',e=>{if(!CD)return;const{row,rows,i,mid,step}=CD,dy=e.clientY-CD.y,c=mid[i]+dy;row.style.transform=`translateY(${dy}px)`;
+$('sbody').addEventListener('pointerdown',e=>{const h=e.target.closest('.dh');if(!h||e.button>0||CD)return;e.preventDefault();const row=h.parentNode,rows=[...row.parentNode.children];
+ h.setPointerCapture(e.pointerId);CD={id:e.pointerId,row,rows,i:rows.indexOf(row),n:rows.indexOf(row),y:e.clientY,mid:rows.map(r=>r.offsetTop+r.offsetHeight/2),step:row.offsetHeight+6};row.classList.add('lift')});
+$('sbody').addEventListener('pointermove',e=>{if(!CD||e.pointerId!==CD.id)return;const{row,rows,i,mid,step}=CD,dy=e.clientY-CD.y,c=mid[i]+dy;row.style.transform=`translateY(${dy}px)`;
  CD.n=rows.filter((r,j)=>j!=i&&mid[j]<c).length;rows.forEach((r,j)=>{if(j!=i)r.style.transform=j>i&&j<=CD.n?`translateY(${-step}px)`:j<i&&j>=CD.n?`translateY(${step}px)`:''})});
-const cdEnd=ok=>()=>{if(!CD)return;const{rows,i,n}=CD;CD=null;rows.forEach(r=>{r.style.transform='';r.classList.remove('lift')});if(ok)ccMove(i,n)};
+const cdEnd=ok=>e=>{if(!CD||e.pointerId!==CD.id)return;const{rows,i,n,redraw}=CD;CD=null;rows.forEach(r=>{r.style.transform='';r.classList.remove('lift')});if(ok&&n!=i)ccMove(CC.findIndex(a=>a.name==rows[i].dataset.n),n);else if(redraw)ccDraw()};// by name: the list may have reloaded under the finger
 $('sbody').addEventListener('pointerup',cdEnd(1));$('sbody').addEventListener('pointercancel',cdEnd(0));
 $('sbody').addEventListener('keydown',e=>{const h=e.target.closest('.dh');if(!h||!/^Arrow(Up|Down)$/.test(e.key))return;e.preventDefault();const i=[...$('acl').children].indexOf(h.parentNode);ccMove(i,i+(e.key=='ArrowUp'?-1:1))});
 async function cxUI(){const el=$('ccxb');if(!el)return;let d;try{d=await api('/api/connections/codex')}catch(e){return el.innerHTML='<small class=orn>Couldn’t check Codex. Try again in a moment.</small>'}
  const u=d.usage;el.innerHTML=d.connected?`<div class=srow><span>Connected</span><small>${esc(d.plan?d.plan[0].toUpperCase()+d.plan.slice(1)+' plan':'ChatGPT')}</small></div>${u?`<small class=orn>5-hour ${Math.round(u.h5)}% used · weekly ${Math.round(u.week)}% used</small>`:''}<button class="srow red" id=cxo><span>Sign out</span></button>`
   :`<button class=srow id=cxi><span>Sign in to ChatGPT</span><i>›</i></button><small class=orn>Run Codex chats on your ChatGPT plan.</small><div id=cxf></div>`;if(FL&&FL.kind=='codex')flowDraw(1)}
-async function flowGo(kind,body){try{await api('/api/auth/'+kind,body||{})}catch(x){if(x.message!='409')return toast(x.reason||'Couldn’t start the sign-in. Try again.')}// 409: one is running already, so show it
+async function flowGo(kind,body){try{await api(`/api/connections/${kind}/signin`,body||{})}catch(x){if(x.message!='409')return toast(x.reason||'Couldn’t start the sign-in. Try again.')}// 409: one is running already, so show it
  FL={kind,key:''};await flowPoll();$('sbody').querySelector('.flw')?.scrollIntoView({block:'nearest',behavior:'smooth'})}
-async function flowPoll(){const f=FL;if(!f)return;clearTimeout(f.t);let d;try{d=await api('/api/auth/'+f.kind)}catch(x){d=x.st==404?{step:'gone'}:null}if(FL!==f)return;
+async function flowPoll(){const f=FL;if(!f)return;clearTimeout(f.t);let d;try{d=await api(`/api/connections/${f.kind}/signin`)}catch(x){d=x.st==404?{step:'gone'}:null}if(FL!==f)return;
  if(d){f.d=d;flowDraw()}if(d&&/^(done|gone)$/.test(d.step)){FL=null;if(d.step=='done')toast(f.kind=='codex'?'Signed in to ChatGPT.':f.kind=='claude-token'?'Account added.':'Signed in again.');return f.kind=='codex'?cxUI():ccUI()}
  if(!d||d.step!='error')f.t=setTimeout(flowPoll,1500)}
 function flowDraw(force){const f=FL,el=f&&$(f.kind=='codex'?'cxf':'ccf');if(!el)return;const d=f.d||{step:'working'},k=JSON.stringify(d);if(k===f.key&&!force&&el.firstChild)return;f.key=k;
@@ -777,9 +779,9 @@ $('sbody').addEventListener('click',async e=>{const b=e.target.closest('[data-cc
  if(c=='rm'){if(!confirm(`Remove ${a}? This deletes its saved token from this Mac.`))return;return api('/api/connections/claude/remove',{name:a}).then(()=>{toast('Removed '+a+'.');ccUI()},x=>{toast(x.reason||'Couldn’t remove it. Try again.');ccUI()})}
  if(!FL)return;
  if(f=='copy')return copyText(FL.d.code);
- if(f=='cancel'){const k=FL.kind;clearTimeout(FL.t);FL=null;api('/api/auth/'+k+'/cancel',{}).catch(()=>{});return k=='codex'?cxUI():ccDraw()}
+ if(f=='cancel'){const k=FL.kind;clearTimeout(FL.t);FL=null;api(`/api/connections/${k}/signin/cancel`,{}).catch(()=>{});return k=='codex'?cxUI():ccDraw()}
  if(f=='code'){const v=$('fcode').value.trim();if(!v)return toast('Paste the code first.');b.disabled=true;b.textContent='Checking…';
-  try{await api('/api/auth/'+FL.kind+'/code',{code:v});$('fcode').value='';FL.key='';flowPoll()}catch(x){toast(x.reason||'Couldn’t send the code. Try again.');flowDraw(1);$('fcode').value=v}}});
+  try{await api(`/api/connections/${FL.kind}/signin/code`,{code:v});$('fcode').value='';FL.key='';flowPoll()}catch(x){toast(x.reason||'Couldn’t send the code. Try again.');flowDraw(1);$('fcode').value=v}}});
 $('sbody').addEventListener('keydown',e=>{if(e.key=='Enter'&&e.target.id=='fcode'){e.preventDefault();$('sbody').querySelector('[data-fl=code]')?.click()}});
 $('sbody').addEventListener('click',e=>{const t=e.target,th=t.closest('#seg [data-t]');if(th){theme(th.dataset.t);const de=document.documentElement,lt=de.dataset.theme=='light'||(!de.dataset.theme&&matchMedia('(prefers-color-scheme: light)').matches);return $('sw')&&$('sw').querySelectorAll('button').forEach(b=>{const x=ACC.find(a=>a[0]==b.dataset.a);b.style.background=lt?x[2]:x[1]})}
  const tm=t.closest('#stm [data-m]');if(tm)return avTmSet(tm.dataset.m);

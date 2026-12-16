@@ -127,7 +127,7 @@ Settings › Connections signs in to the accounts behind the engines from the ph
 - **ChatGPT** (`codex`) signs Codex in with a device code: open the link, sign in to ChatGPT and enter the code the card shows. Once connected it shows your plan and use, and Sign out.
 - **OpenRouter** connects and disconnects as described above.
 
-Each sign-in runs on the Mac in a hidden tmux server of its own (`tmux -L deck-auth`), never listed as a chat, one of each kind at a time, and is stopped after 10 minutes. Paste the code the sign-in page gives you into the card.
+Each sign-in runs on the Mac in a hidden tmux server of its own (`tmux -L deck-auth-<port>`), never listed as a chat, one of each kind at a time, and is stopped after 10 minutes. Paste the code the sign-in page gives you into the card.
 
 ## Settings
 
