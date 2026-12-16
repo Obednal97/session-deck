@@ -1556,26 +1556,48 @@ CATCHUP_DIR = HOME / "Library/Caches/session-deck/catchup"
 CATCHUP_TIMEOUT = 90
 CATCHUP_PROMPT = ("Summarise where this coding chat is up to for its owner, who is coming back to it. Reply with only a JSON object with three short plain-English fields: "
                   "\"asked\" (what they asked for, at most 140 characters), \"where\" (what has been done and what state it is in, at most 140 characters), "
-                  "\"move\" (what the owner needs to do next, at most 80 characters, e.g. \"Review and merge\", \"Answer the question about the schema\", \"Nothing: still running tests\"). No markdown.\n\n")
+                  "\"move\" (what the owner needs to do next, at most 80 characters, e.g. \"Review and merge\", \"Answer the question about the schema\", \"Nothing: still running tests\"). "
+                  "Base them only on what is shown below (requests, the tools it ran with their first line of output, git state and its reply); don't guess about anything not shown. No markdown.\n\n")
 CATCHUP_LIMITS = {"asked": 140, "where": 140, "move": 80}
 # No --bare: it skips the keychain, so a subscription sign-in fails. Haiku, no tools, no settings, no saved session.
 _cl = shutil.which("claude", path=f"{HOME}/.local/bin:{os.environ.get('PATH', '')}:/usr/local/bin:/opt/homebrew/bin")  # not engine_exe: a deck may not offer the claude engine
 CATCHUP_CMD = [_cl, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", ""] if os.environ.get("DECK_CATCHUP") != "0" and _cl else None
 _catch_lock = threading.Lock()
 
-def catchup_input(f):
+def catchup_git(cwd):
+    """One line on the chat's folder: branch, uncommitted files and, in a worktree, commits not yet in its base. "" when it isn't a repo."""
+    if not cwd or not os.path.isdir(cwd): return ""
+    rc, st = git(cwd, "status", "--porcelain=v1", "-b")
+    if rc or not st.startswith("## "): return ""
+    L = st.splitlines(); br = re.split(r"\.\.\.| ", L[0][3:])[0]; n = len(L) - 1
+    t = f"Git: on {br}, " + (f"{n} uncommitted file{'s' * (n != 1)}" if n else "nothing uncommitted")
+    w = worktree_of(cwd)
+    if w and w["branch"]:
+        rc, c = git(w["root"], "rev-list", "--count", f"{w['base']}..{w['branch']}")
+        if not rc and c.strip().isdigit(): t += f", {c.strip()} commit{'s' * (c.strip() != '1')} not yet in {w['base']}"
+    return t + "\n\n"
+
+def catchup_input(f, cwd=None):
     its = messages(f, 200)
-    asks = [i["text"].strip() for i in its if i["role"] == "user" and i["kind"] == "text" and not i.get("queued") and i["text"].strip()]
+    ask = [k for k, i in enumerate(its) if i["role"] == "user" and i["kind"] == "text" and not i.get("queued") and i["text"].strip()]
+    first, last = (its[ask[0]]["text"].strip(), its[ask[-1]]["text"].strip()) if ask else ("", "")
     reply = next((i["text"].strip() for i in reversed(its) if i["role"] == "assistant" and i["kind"] == "text"), "")
-    first, last = (asks[0], asks[-1]) if asks else ("", "")
-    head = f"First request:\n{first}\n\nLatest request:\n{last}\n\nLatest reply:\n"
+    acts, room = [], 2400  # what the latest turn did, newest kept: the reply alone can't show whether a commit or a test really happened
+    for i in reversed(its[ask[-1] + 1:] if ask else its):
+        if i["kind"] != "tool": continue
+        out = next((x.strip() for x in str(i.get("result") or "").splitlines() if x.strip()), "") if i.get("name") == "Bash" or i.get("name") in DIFF_TOOLS else ""
+        a = f"- {i.get('name')}: {(i.get('summary') or '')[:100]}" + (f" \u2192 {out[:80]}" if out else "")
+        if len(a) + 1 > room: break
+        acts.insert(0, a); room -= len(a) + 1
+    head = f"First request:\n{first}\n\nLatest request:\n{last}\n\n" + ("What it did since the latest request:\n" + "\n".join(acts) + "\n\n" if acts else "")
+    head = head[:4500] + catchup_git(cwd or cached(f, file_cwd)) + "Latest reply:\n"
     return head + reply[max(0, len(reply) - max(0, 6000 - len(head))):]  # the reply's start goes first
 
 def _catch_read(sid):
     try: return json.loads((CATCHUP_DIR / f"{sid}.json").read_text())
     except Exception: return None
 
-def make_catchup(sid):
+def make_catchup(sid, cwd=None):
     f = CATCHUP_CMD and find_file(sid)
     if not f: return None
     with _catch_lock:
@@ -1584,7 +1606,7 @@ def make_catchup(sid):
         out, why = None, "no JSON"
         try:
             cwd = Path(tempfile.gettempdir(), "deck-catchup"); cwd.mkdir(parents=True, exist_ok=True)
-            r = subprocess.run(CATCHUP_CMD, input=CATCHUP_PROMPT + catchup_input(f), capture_output=True, text=True, timeout=CATCHUP_TIMEOUT, cwd=cwd)
+            r = subprocess.run(CATCHUP_CMD, input=CATCHUP_PROMPT + catchup_input(f, cwd), capture_output=True, text=True, timeout=CATCHUP_TIMEOUT, cwd=cwd)
             why = f"exit {r.returncode}" if r.returncode else "no JSON"
             d = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index("{"):])[0]
             if all(isinstance(d.get(k), str) for k in CATCHUP_LIMITS): out = {k: (d[k] if len(d[k]) <= n else d[k][:n - 1] + "…") for k, n in CATCHUP_LIMITS.items()}
@@ -1604,7 +1626,7 @@ def catchup(sid):
 
 def kick_catchup(s):
     if CATCHUP_CMD and s.get("engine") != "codex" and not s.get("remote") and not s.get("host") and s.get("session"):
-        threading.Thread(target=make_catchup, args=(s["session"],), daemon=True).start()
+        threading.Thread(target=make_catchup, args=(s["session"], s.get("cwd")), daemon=True).start()
 
 def watch_once():
     now, live = time.time(), [s for s in chats() if not s.get("dropped")]  # a dropped remote chat: no news until it is back (then it's a first sight)

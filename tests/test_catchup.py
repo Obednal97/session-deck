@@ -16,6 +16,11 @@ server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "pus
 def line(role, text):
     return json.dumps({"type": role, "cwd": "/root", "timestamp": "2026-11-18T10:00:00Z", "message": {"role": role, "content": [{"type": "text", "text": text}]}}) + "\n"
 
+def tool(name, inp, tid, out):
+    a = {"type": "assistant", "cwd": "/root", "timestamp": "2026-11-18T10:00:00Z", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": tid, "name": name, "input": inp}]}}
+    u = {"type": "user", "cwd": "/root", "timestamp": "2026-11-18T10:00:00Z", "message": {"role": "user", "content": [{"type": "tool_result", "tool_use_id": tid, "content": out}]}}
+    return json.dumps(a) + "\n" + json.dumps(u) + "\n"
+
 class Catchup(unittest.TestCase):
     def setUp(self):
         self.sid = str(uuid.uuid4())
@@ -67,6 +72,27 @@ class Catchup(unittest.TestCase):
         self.f.write_text(line("user", "first " * 5) + line("user", "latest ask") + line("assistant", "r" * 20000))
         t = server.catchup_input(self.f)
         self.assertLessEqual(len(t), 6000); self.assertIn("first first first first first", t); self.assertTrue(t.startswith("First request:"))
+
+    def test_input_has_the_latest_turns_activity(self):
+        self.f.write_text(line("user", "build it") + tool("Bash", {"command": "rm -rf old"}, "t0", "gone") + line("user", "commit hello")
+                          + tool("Write", {"file_path": "/r/hello.txt", "content": "hi"}, "t1", "ok") + tool("Bash", {"command": "git commit -m 'add hello'"}, "t2", "\n[main d9b8970] add hello\n 1 file changed")
+                          + line("assistant", "done"))
+        t = server.catchup_input(self.f)
+        self.assertIn("What it did since the latest request:", t); self.assertIn("- Write: /r/hello.txt", t)
+        self.assertIn("- Bash: git commit -m 'add hello' → [main d9b8970] add hello", t); self.assertNotIn("rm -rf old", t)  # an earlier turn's
+        self.assertLess(t.index("What it did"), t.index("Latest reply:"))
+
+    def test_input_has_git_state(self):
+        r = Path(tempfile.mkdtemp()); g = lambda *a: subprocess.run(["git", "-C", str(r), *a], capture_output=True, check=True)
+        g("init", "-q", "-b", "main"); (r / "a").write_text("x"); g("add", "."); g("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "init")
+        (r / "b").write_text("y")
+        t = server.catchup_input(self.f, str(r))
+        self.assertIn("Git: on main, 1 uncommitted file", t)
+        self.assertNotIn("Git:", server.catchup_input(self.f, TMP))  # not a repo: no line
+
+    def test_input_cut_with_activity(self):
+        self.f.write_text(line("user", "ask") + "".join(tool("Bash", {"command": f"step {i} " + "x" * 150}, f"t{i}", "ok") for i in range(80)) + line("assistant", "r" * 20000))
+        t = server.catchup_input(self.f); self.assertLessEqual(len(t), 6000); self.assertIn("step 79", t)  # the newest steps kept
 
     def test_disabled(self):
         server.CATCHUP_CMD = None; self.assertIsNone(server.make_catchup(self.sid))
