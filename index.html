@@ -260,7 +260,7 @@ small .tl{display:inline-grid;vertical-align:-3px;width:16px;height:16px;border-
 @media(prefers-reduced-motion:no-preference){.sc.work{animation:spin 1.6s linear infinite}}
 .ap{flex:none;font:600 11.5px system-ui,sans-serif;font-style:normal;padding:3px 9px;border-radius:99px}.ap.a2{background:color-mix(in srgb,var(--o) 20%,transparent);color:var(--o)}.ap.a1{background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--c)}
 .pr{flex:none;border:0;font:600 11.5px system-ui,sans-serif;font-style:normal;padding:3px 9px;border-radius:99px;--pc:var(--c);color:var(--pc);background:color-mix(in srgb,var(--pc) 18%,transparent);white-space:nowrap}
-.pr[hidden]{display:none}small>.pr{margin-right:7px;vertical-align:1px}.pr.pending{--pc:light-dark(#a35008,#f0b25e)}.pr.failing{--pc:light-dark(#d23a3f,#ff7a7f)}.pr.passing{--pc:var(--g)}.pr.merged{--pc:light-dark(#7a52d6,#b79bff)}.pr.closed,.pr.draft{--pc:var(--m)}
+.sfail{color:#e5484d}.wlog{margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--r);font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}.pr[hidden]{display:none}small>.pr{margin-right:7px;vertical-align:1px}.pr.pending{--pc:light-dark(#a35008,#f0b25e)}.pr.failing{--pc:light-dark(#d23a3f,#ff7a7f)}.pr.passing{--pc:var(--g)}.pr.merged{--pc:light-dark(#7a52d6,#b79bff)}.pr.closed,.pr.draft{--pc:var(--m)}
 .lvp{flex:none;font:600 11.5px system-ui,sans-serif;font-style:normal;padding:3px 9px;border-radius:99px;background:color-mix(in srgb,var(--g) 18%,transparent);color:var(--g)}
 .crow .pill{margin:0 6px 0 0;padding:0 6px;font-size:10px}
 .dback{border:0;background:none;color:var(--c);padding:6px 4px;font-size:15px}
@@ -659,7 +659,7 @@ const prChip=s=>{const p=s.pr;return p&&/^https:\/\/github\.com\//.test(p.url)?`
 function prUI(){const b=$('prc'),s=cur&&cur.pane&&chatOf(cur.pane),p=s&&s.pr,h=prChip(s||{});b.hidden=!h;if(h){b.className='pr '+prCls(p);b.dataset.pr=p.url;b.textContent='#'+p.number;b.title=h.match(/title="([^"]*)"/)[1]}}
 const crowL=(s,r)=>{
  const k=rank(s),title=esc(s.title||s.name||'Untitled chat'),place=r==null?proj(s.cwd):sub(s.cwd,r);
- const meta=[place&&esc(place),s.wt&&esc(s.wt.name),s.engine&&s.engine!='rotate'&&esc(s.engine),s.mtime?ago(s.mtime):'new'].filter(Boolean).join(' · ');
+ const meta=[place&&esc(place),s.wt&&esc(s.wt.name),s.wsetup&&s.wsetup.state=='failed'&&'<span class=sfail>Setup failed</span>',s.engine&&s.engine!='rotate'&&esc(s.engine),s.mtime?ago(s.mtime):'new'].filter(Boolean).join(' · ');
  const mv=s.move&&!s.working;
  return `<button class="crow lv${cur&&cur.pane==s.pane||OPEN.has(s.pane)?' cur':''}" data-pane="${esc(s.pane)}" title="${mv?title+' · '+meta.replace(/<[^>]*>/g,''):title}">
   <i class="sc ${stc(s)}" aria-hidden=true></i><span><b>${title}</b><small>${k||s.working||mv?`<span class=state><strong class="${stc(s)}">${stateName(s)}</strong> · </span>`:''}${mv?`<span class=move>${esc(s.move)}</span>`:bgMark(s)+meta}</small></span>
@@ -1108,12 +1108,14 @@ function openAgent(id,desc){hideSheet();if(rOpen)closeRP();if(COL&&COL!='agp'&&p
 sb.addEventListener('click',e=>agTap(e,()=>{if(info&&$('agl'))$('agl').innerHTML=agentsBlock(info.agents||[],agFull)}));
 function agentsBlock(all,full){const t=kidsOf(all,null),n=all.filter(a=>a.running).length,show=full?t:t.slice(0,6);
  return all.length?`<button class=srow id=agopen><span>Subagents</span><small>${n?n+' running of ':''}${all.length} ›</small></button>`:''}
+const setupRows=u=>u?drow('Worktree setup',u.state=='running'?'Running…':u.state=='failed'?`<span class=sfail>Setup failed</span>${u.why?' · '+esc(u.why):''}`:'Done'+(u.copied?` · ${u.copied} file${u.copied==1?'':'s'} copied`:''))+drow('Ports',u.ports?`${u.ports.base}-${u.ports.base+u.ports.n-1} (<code>PORT</code>, <code>DECK_PORT_BASE</code>)`:''):'';
+const setupLog=u=>u&&u.log?`<details class=more2${u.state=='failed'?' open':''}><summary>Setup log</summary><pre class=wlog>${esc(u.log)}</pre></details>`:'';
 let info=null,agFull=false;
 async function showInfo(){if(cur&&cur.ssh)return sshMenu();if(!cur||(!cur.session&&!cur.pane))return;if(cur.agent)return $('status').click();const me=cur;
  const d=cur.session?await api('/api/info/'+cur.session+(cur.pane?'?pane='+cur.pane+hq('&'):hq())):{session:'(not saved yet)',file:'(created on first message)',agents:[]};if(cur!==me)return;info=d;agFull=false;
  sb.innerHTML=`<h2>${esc(cur.title||'Chat')}</h2><small class=sub2>${esc(rel(d.cwd||cur.cwd||''))}${d.branch?' · '+esc(d.branch):''}</small><dl class=info>`+
   drow('Model',esc(cur.model||d.model||''))+drow('Plan',esc(cur.plan||'')+(cur.plan&&cur.pinned?' (pinned)':''))+drow('Context',esc(cur.ctx||''))+drow(d.running?'Running for':'Age',esc(d.running||(d.first&&d.last?dur(d.first,d.last):'')))+
-  drow('Messages',d.prompts!=null?`${d.prompts} from you · ${d.replies} replies · ${d.tools} tool calls`:'')+`</dl><div id=agl>${agentsBlock(d.agents||[])}</div>
+  drow('Messages',d.prompts!=null?`${d.prompts} from you · ${d.replies} replies · ${d.tools} tool calls`:'')+setupRows(d.setup)+`</dl><div id=agl>${agentsBlock(d.agents||[])}</div>`+setupLog(d.setup)+`
  <details class=more2><summary>More details</summary><dl class=info>`+drow('Started',when(d.first))+drow('Last activity',when(d.last))+drow('Size',d.bytes?mb(d.bytes):'')+
   drow('Engine',esc(cur.engine||''))+drow('Claude Code',esc(d.version||''))+drow('Window',esc(d.pane||''))+drow('Session ID',`<code>${esc(d.session)}</code>`)+drow('Transcript',d.file&&`<code>${esc(d.file)}</code>`)+`</dl></details>
  <button class=pick id=chg style="text-align:center">Changes</button><button class=pick id=rnb style="text-align:center">Rename…</button>`+(cur.session&&!RH(cur)?'<div class=two><button class=pick id=ipin style="text-align:center"></button><button class=pick id=iarc style="text-align:center"></button></div>':'');showSheet(-1);

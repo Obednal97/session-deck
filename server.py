@@ -681,7 +681,7 @@ def _live_sessions():
         f = s.pop("file"); s.pop("cmd")
         s.update(session=f.stem if f else None, title=title_of(f) if f else None, mtime=f.stat().st_mtime if f else 0)
         w = worktree_of(s["cwd"]); s["wt"] = w and {"name": w["name"], "branch": w["branch"], "base": w["base"]}
-        s["pr"] = pr_of(s["cwd"])
+        s["pr"] = pr_of(s["cwd"]); s["wsetup"] = wt_setup_of(w)
     return out
 
 _cache = {}
@@ -1759,6 +1759,148 @@ def worktree_of(cwd, fresh=False):
             w = {"path": path, "name": m[2], "root": root, "branch": git(path, "branch", "--show-current")[1].strip(), "base": base_branch(root)}
     _wt[cwd] = (time.time(), w)
     return w
+
+# Worktree setup: a worktree's committed .deck/worktree.json {"copy": [globs], "setup": "cmd args" or [argv], "ports": n} is applied once per worktree.
+# Claude Code already copies .worktreeinclude files into the worktrees it makes, so that file is not read here.
+WT_DIR = HOME / "Library/Application Support/session-deck/worktree-setup"  # state file and one log per worktree
+WT_TIMEOUT, WT_COPY_BYTES, WT_COPY_FILES, WT_PORTS = 900, 50_000_000, 500, (41000, 49000)
+_WTS, _WT_NO, _wt_lock = None, {}, threading.Lock()  # path -> record; path -> when it was found to have no config
+
+def wt_state():
+    global _WTS
+    if _WTS is None:
+        try: _WTS = json.loads((WT_DIR / "state.json").read_text())
+        except (OSError, ValueError): _WTS = {}
+        for v in _WTS.values():
+            if v.get("state") == "running": v.update(state="failed", why="The deck restarted while it ran.")  # no job survives a restart
+    return _WTS
+
+def _wt_save(): put(WT_DIR / "state.json", json.dumps(_WTS))
+
+def wt_config(path):
+    """The worktree's .deck/worktree.json as {copy, setup (argv), ports}, or None. Only a committed file counts: a repo's own, not one dropped in."""
+    f = os.path.join(path, ".deck", "worktree.json")
+    try:
+        if os.path.islink(f) or not os.path.isfile(f) or os.path.getsize(f) > 20000 or git(path, "ls-files", "--error-unmatch", ".deck/worktree.json")[0]: return None
+        j = json.loads(Path(f).read_text())
+        g = [x for x in j.get("copy") or [] if isinstance(x, str) and x and not x.startswith("/") and ".." not in x.split("/")][:50]
+        s = j.get("setup"); s = shlex.split(s) if isinstance(s, str) else [x for x in s if isinstance(x, str)] if isinstance(s, list) else []
+        n = j.get("ports"); n = min(n, 100) if isinstance(n, int) and not isinstance(n, bool) and n > 0 else 0
+    except (OSError, ValueError, AttributeError): return None
+    return {"copy": g, "setup": s, "ports": n} if g or s or n else None
+
+def _glob_re(g):
+    out, i = "", 0
+    while i < len(g):
+        if g.startswith("**/", i): out += "(?:.*/)?"; i += 3
+        elif g.startswith("**", i): out += ".*"; i += 2
+        else: out += "[^/]*" if g[i] == "*" else "[^/]" if g[i] == "?" else re.escape(g[i]); i += 1
+    return re.compile(out + r"\Z")
+
+def wt_copy(root, path, globs):
+    """Copies the files git ignores in root that match a glob into the worktree: never over a file, never through a link, within a size and count cap. Returns how many."""
+    rc, o = git(root, "ls-files", "-o", "-i", "--exclude-standard", "--directory", "-z", cap=5_000_000)  # an ignored folder comes as one "dir/" entry
+    if rc: return 0
+    pre = []  # (the folder a glob names before its first wildcard, its regex)
+    for g in globs:
+        d = []
+        for x in g.split("/")[:-1]:
+            if re.search(r"[*?\[]", x): break
+            d.append(x)
+        pre.append(("/".join(d), _glob_re(g)))
+    found = set()
+    for e in filter(None, o.split("\0")):
+        if not e.endswith("/"): found.add(e); continue
+        for pr, _ in pre:  # dig into an ignored folder only when a glob names it, so `**` never walks node_modules
+            if pr and (pr + "/").startswith(e):
+                for d, ds, fs in os.walk(os.path.join(root, e.rstrip("/"))):
+                    ds[:] = [x for x in ds if not os.path.islink(os.path.join(d, x))]
+                    found.update(os.path.relpath(os.path.join(d, x), root) for x in fs)
+                    if len(found) > 5000: break
+                break
+    rr, rw, n, size = os.path.realpath(root), os.path.realpath(path), 0, 0
+    for rel in sorted(x for x in found if any(r.match(x) for _, r in pre)):
+        src, dst = os.path.join(root, rel), os.path.join(path, rel)
+        try:
+            if n >= WT_COPY_FILES: break
+            if not os.path.realpath(src).startswith(rr + "/") or os.path.islink(src) or not os.path.isfile(src) or os.path.lexists(dst): continue
+            sz = os.lstat(src).st_size
+            if size + sz > WT_COPY_BYTES: continue
+            if not (os.path.realpath(os.path.dirname(dst)) + "/").startswith(rw + "/"): continue  # a link inside the worktree must not lead out of it
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            fd = os.open(src, os.O_RDONLY | os.O_NOFOLLOW)
+            with os.fdopen(fd, "rb") as a, open(dst, "xb") as b: shutil.copyfileobj(a, b)
+            os.chmod(dst, os.stat(src).st_mode & 0o777); n += 1; size += sz
+        except OSError: continue
+    return n
+
+def wt_ports(st, path, n):
+    """The first free block of n ports above 41000 not held by another worktree that still exists (the same block again for this one)."""
+    cur = st.get(path) or {}
+    if (cur.get("ports") or {}).get("n") == n: return cur["ports"]["base"]
+    used = sorted((v["ports"]["base"], v["ports"]["base"] + v["ports"]["n"]) for k, v in st.items() if k != path and v.get("ports") and os.path.isdir(k))
+    base = WT_PORTS[0]
+    for a, b in used:
+        if base + n <= a: break
+        base = max(base, b)
+    return base if base + n <= WT_PORTS[1] else 0
+
+def _wt_job(w, cfg):
+    path = w["path"]; WT_DIR.mkdir(parents=True, exist_ok=True); log = WT_DIR / (hashlib.sha1(path.encode()).hexdigest()[:12] + ".log")
+    env = {k: v for k, v in os.environ.items() if not k.startswith("DECK_")}  # a repo's command gets none of the deck's own settings
+    why, rec = "", {}
+    try:
+        with open(log, "wb") as lf:
+            lf.write(f"Setting up {path}\n".encode())
+            rec["copied"] = wt_copy(w["root"], path, cfg["copy"]) if cfg["copy"] else 0
+            lf.write(f"Copied {rec['copied']} ignored file{'s' * (rec['copied'] != 1)} from {w['root']}\n".encode())
+            if cfg["ports"]:
+                with _wt_lock: base = wt_ports(wt_state(), path, cfg["ports"])
+                if not base: raise RuntimeError("No free block of ports.")
+                rec["ports"] = {"base": base, "n": cfg["ports"]}
+                env.update(PORT=str(base), DECK_PORT_BASE=str(base), DECK_PORT_COUNT=str(cfg["ports"]))
+                Path(path, ".deck").mkdir(exist_ok=True); Path(path, ".deck/env").write_text("".join(f"{k}={env[k]}\n" for k in ("PORT", "DECK_PORT_BASE", "DECK_PORT_COUNT")))
+                ex = git(path, "rev-parse", "--git-path", "info/exclude")[1].strip()
+                if ex:
+                    ex = os.path.join(path, ex); Path(ex).parent.mkdir(parents=True, exist_ok=True)
+                    if ".deck/env" not in (Path(ex).read_text().split("\n") if os.path.exists(ex) else []):
+                        with open(ex, "a") as xf: xf.write("\n.deck/env\n")
+                lf.write(f"Ports {base}-{base + cfg['ports'] - 1} (PORT, DECK_PORT_BASE in .deck/env)\n".encode()); lf.flush()
+                with _wt_lock: wt_state()[path].update(ports=rec["ports"]); _wt_save()  # held while it runs, so another worktree doesn't get the same block
+            if cfg["setup"]:
+                lf.write(("$ " + shlex.join(cfg["setup"]) + "\n").encode()); lf.flush()
+                p = subprocess.Popen(cfg["setup"], cwd=path, env=env, stdin=subprocess.DEVNULL, stdout=lf, stderr=subprocess.STDOUT, start_new_session=True)
+                try: rc = p.wait(WT_TIMEOUT)
+                except subprocess.TimeoutExpired:
+                    os.killpg(p.pid, signal.SIGKILL); p.wait(); rc, why = 1, f"It didn't finish in {WT_TIMEOUT} s."
+                if rc and not why: why = f"The setup command exited with {rc}."
+    except (OSError, RuntimeError) as e: why = why or (str(e) if isinstance(e, RuntimeError) else f"Couldn't run the setup command: {e.strerror or e}.")
+    with _wt_lock:
+        wt_state()[path].update(state="failed" if why else "done", why=why, at=time.time(), **rec); _wt_save()
+
+def wt_setup_of(w):
+    """The worktree's setup record {state: running|done|failed, why, copied, ports} from its repo's .deck/worktree.json; the first sight of a worktree with a config starts it in the background."""
+    if not w: return None
+    path, now = w["path"], time.time()
+    with _wt_lock:
+        r = wt_state().get(path)
+        if r: return {k: r.get(k) for k in ("state", "why", "copied", "ports")}
+        if now - _WT_NO.get(path, 0) < 60 or not os.path.isfile(os.path.join(path, ".deck", "worktree.json")): return None
+    cfg = wt_config(path)
+    with _wt_lock:
+        if not cfg: _WT_NO[path] = now; return None
+        if path in wt_state(): return wt_setup_of(w)  # another request got there first
+        wt_state()[path] = {"state": "running", "at": now}; _wt_save()
+    threading.Thread(target=_wt_job, args=(w, cfg), daemon=True).start()
+    return {"state": "running", "why": "", "copied": None, "ports": None}
+
+def wt_info(cwd):
+    """wt_setup_of for the chat info sheet, with the tail of its log; None when the folder isn't a worktree with a setup."""
+    w = worktree_of(cwd) if cwd else None; v = wt_setup_of(w)
+    if not v: return None
+    try: log = (WT_DIR / (hashlib.sha1(w["path"].encode()).hexdigest()[:12] + ".log")).read_bytes()[-6000:].decode("utf8", "replace")
+    except OSError: log = ""
+    return {**v, "log": log}
 
 GH = shutil.which("gh", path=f"{HOME}/.local/bin:{os.environ.get('PATH', '')}:/usr/local/bin:/opt/homebrew/bin")  # None: no chip, nothing else changes
 _PRB, _PRC, _pr_lock, _pr_gate = {}, {}, threading.Lock(), threading.BoundedSemaphore(3)  # cwd -> {at, key, busy, seen}; (root, branch) -> {at, pr, busy, ttl, seen}; at most 3 gh runs at once
@@ -3606,7 +3748,7 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {"session": m.group(1), "file": None, "agents": [], "running": pane_elapsed(q), "pane": q})
             if not f: return self.send(404, {"error": "none"})
             d = cached(f, info)
-            d = {**d, "agents": agents(f)}
+            d = {**d, "agents": agents(f), "setup": wt_info(d.get("cwd"))}
             if re.fullmatch(PANE_RE, q): d = {**d, "running": pane_elapsed(q), "pane": q}
             return self.send(200, d)
         m = re.fullmatch(r"/api/diff/([0-9a-f-]{36})(?:/([0-9a-z]+))?/([\w-]{6,100})", path)
