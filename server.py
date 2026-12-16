@@ -1569,28 +1569,30 @@ def catchup_git(cwd):
     if not cwd or not os.path.isdir(cwd): return ""
     rc, st = git(cwd, "status", "--porcelain=v1", "-b")
     if rc or not st.startswith("## "): return ""
-    L = st.splitlines(); br = re.split(r"\.\.\.| ", L[0][3:])[0]; n = len(L) - 1
+    L = st.splitlines(); h = re.sub(r"^No commits yet on ", "", L[0][3:]); n = len(L) - 1
+    br = "no branch" if h.startswith("HEAD (no branch)") else re.split(r"\.\.\.| ", h)[0]
     t = f"Git: on {br}, " + (f"{n} uncommitted file{'s' * (n != 1)}" if n else "nothing uncommitted")
     w = worktree_of(cwd)
     if w and w["branch"]:
         rc, c = git(w["root"], "rev-list", "--count", f"{w['base']}..{w['branch']}")
         if not rc and c.strip().isdigit(): t += f", {c.strip()} commit{'s' * (c.strip() != '1')} not yet in {w['base']}"
-    return t + "\n\n"
+    return t[:200] + "\n\n"
 
 def catchup_input(f, cwd=None):
     its = messages(f, 200)
     ask = [k for k, i in enumerate(its) if i["role"] == "user" and i["kind"] == "text" and not i.get("queued") and i["text"].strip()]
-    first, last = (its[ask[0]]["text"].strip(), its[ask[-1]]["text"].strip()) if ask else ("", "")
+    clip = lambda t, n: t if len(t) <= n else t[:n - 1] + "\u2026"
+    first, last = (clip(its[ask[0]]["text"].strip(), 1500), clip(its[ask[-1]]["text"].strip(), 1500)) if ask else ("", "")
     reply = next((i["text"].strip() for i in reversed(its) if i["role"] == "assistant" and i["kind"] == "text"), "")
-    acts, room = [], 2400  # what the latest turn did, newest kept: the reply alone can't show whether a commit or a test really happened
+    acts, room = [], 2200  # what the latest turn did, newest kept: the reply alone can't show whether a commit or a test really happened
     for i in reversed(its[ask[-1] + 1:] if ask else its):
         if i["kind"] != "tool": continue
         out = next((x.strip() for x in str(i.get("result") or "").splitlines() if x.strip()), "") if i.get("name") == "Bash" or i.get("name") in DIFF_TOOLS else ""
-        a = f"- {i.get('name')}: {(i.get('summary') or '')[:100]}" + (f" \u2192 {out[:80]}" if out else "")
+        a = f"- {i.get('name')}: {' '.join(str(i.get('summary') or '').split())[:100]}" + (f" \u2192 {out[:80]}" if out else "")
         if len(a) + 1 > room: break
         acts.insert(0, a); room -= len(a) + 1
     head = f"First request:\n{first}\n\nLatest request:\n{last}\n\n" + ("What it did since the latest request:\n" + "\n".join(acts) + "\n\n" if acts else "")
-    head = head[:4500] + catchup_git(cwd or cached(f, file_cwd)) + "Latest reply:\n"
+    head += catchup_git(cwd or cached(f, file_cwd)) + "Latest reply:\n"  # at most 1500 + 1500 + 2200 + 200 and labels: the reply gets the rest
     return head + reply[max(0, len(reply) - max(0, 6000 - len(head))):]  # the reply's start goes first
 
 def _catch_read(sid):
@@ -1605,8 +1607,8 @@ def make_catchup(sid, cwd=None):
         if c and c.get("size") == size: return None if c.get("failed") else c
         out, why = None, "no JSON"
         try:
-            cwd = Path(tempfile.gettempdir(), "deck-catchup"); cwd.mkdir(parents=True, exist_ok=True)
-            r = subprocess.run(CATCHUP_CMD, input=CATCHUP_PROMPT + catchup_input(f, cwd), capture_output=True, text=True, timeout=CATCHUP_TIMEOUT, cwd=cwd)
+            tmp = Path(tempfile.gettempdir(), "deck-catchup"); tmp.mkdir(parents=True, exist_ok=True)
+            r = subprocess.run(CATCHUP_CMD, input=CATCHUP_PROMPT + catchup_input(f, cwd), capture_output=True, text=True, timeout=CATCHUP_TIMEOUT, cwd=tmp)
             why = f"exit {r.returncode}" if r.returncode else "no JSON"
             d = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index("{"):])[0]
             if all(isinstance(d.get(k), str) for k in CATCHUP_LIMITS): out = {k: (d[k] if len(d[k]) <= n else d[k][:n - 1] + "…") for k, n in CATCHUP_LIMITS.items()}

@@ -94,6 +94,17 @@ class Catchup(unittest.TestCase):
         self.f.write_text(line("user", "ask") + "".join(tool("Bash", {"command": f"step {i} " + "x" * 150}, f"t{i}", "ok") for i in range(80)) + line("assistant", "r" * 20000))
         t = server.catchup_input(self.f); self.assertLessEqual(len(t), 6000); self.assertIn("step 79", t)  # the newest steps kept
 
+    def test_make_catchup_passes_the_chat_folder(self):
+        r = Path(tempfile.mkdtemp()); subprocess.run(["git", "-C", str(r), "init", "-q", "-b", "main"], check=True)
+        got = Path(TMP, f"stdin-{self.sid}")
+        server.CATCHUP_CMD = ["/bin/sh", "-c", f"cat > {got}; printf '%s' '{{\"asked\":\"A\",\"where\":\"B\",\"move\":\"C\"}}'"]
+        server.make_catchup(self.sid, str(r)); self.assertIn("Git: on main", got.read_text())
+
+    def test_long_requests_keep_the_activity(self):
+        self.f.write_text(line("user", "a" * 5000) + line("user", "b" * 5000) + tool("Bash", {"command": "make test\n  --all"}, "t1", "ok: 12 passed") + line("assistant", "r" * 9000))
+        t = server.catchup_input(self.f)
+        self.assertLessEqual(len(t), 6000); self.assertIn("- Bash: make test --all \u2192 ok: 12 passed", t); self.assertIn("Latest reply:", t)
+
     def test_disabled(self):
         server.CATCHUP_CMD = None; self.assertIsNone(server.make_catchup(self.sid))
 
