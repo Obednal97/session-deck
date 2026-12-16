@@ -1401,10 +1401,23 @@ def merge(pane):
     if ms["state"] == "needs-chat":
         deliver(pane, MERGE_PROMPT.format(base=base)); MERGES[pane] = {"at": time.time(), "base": base}
         return {"asked": True, "why": ms["why"]}
+    return ff(pane, w, ms)
+
+def ff(pane, w, ms):
     rc, o = gitw(w["root"], "merge", "--ff-only", w["branch"])
     if rc: return {"error": o.splitlines()[-1] if o else "The merge didn't go through."}
     MERGES.pop(pane, None)
-    return {"merged": ms["ahead"], "base": base}
+    return {"merged": ms["ahead"], "base": w["base"]}
+
+def finish_merge(pane):
+    """A merge asked of the chat, now its turn has ended: fast-forward if it's ready, else tell the user once. Returns the push message."""
+    MERGES.pop(pane, None)
+    s, w = wt_chat(pane); ms = w and "error" not in w and merge_state(w)
+    r = ff(pane, w, ms) if ms and ms["state"] == "ready" else {"error": ms["why"] if ms else "The chat or its worktree is gone."}
+    n = r.get("merged")
+    msg = {"title": s and (s.get("title") or s.get("name")) or pane, "pane": pane, "n": 1,
+           "body": f"Merged {n} commit{'' if n == 1 else 's'} into {r['base']}" if n else "Merge needs you: " + r["error"]}
+    push_all(msg); return msg
 
 def done(pane):
     s, w = wt_chat(pane)
@@ -1527,6 +1540,7 @@ def watch_once():
         elif w["busy"] and not busy and a != "needs":
             w["fin"] = now
             if now - w["busy"] >= 20: msg = {"kind": "done", "body": None}
+        if p in MERGES and w["busy"] and not busy and a != "needs": threading.Thread(target=finish_merge, args=(p,), daemon=True).start()
         if busy and not w["busy"]: w["fin"] = 0  # a new turn: the old reply is no longer the news
         w["need"], w["busy"] = a == "needs", (w["busy"] or now) if busy else None
         if not msg: continue

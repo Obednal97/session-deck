@@ -638,7 +638,7 @@ const sessionOrder=(a,b)=>rank(b)-rank(a)||Number(!!b.working)-Number(!!a.workin
 const stateName=s=>rank(s)==2?'Needs you':rank(s)==1?'New reply':s.working?'Working':'Idle';
 const crowL=(s,r)=>{
  const k=rank(s),title=esc(s.title||s.name||'Untitled chat'),place=r==null?proj(s.cwd):sub(s.cwd,r);
- const meta=[place&&esc(place),s.engine&&s.engine!='rotate'&&esc(s.engine),s.mtime?ago(s.mtime):'new'].filter(Boolean).join(' · ');
+ const meta=[place&&esc(place),s.wt&&esc(s.wt.name),s.engine&&s.engine!='rotate'&&esc(s.engine),s.mtime?ago(s.mtime):'new'].filter(Boolean).join(' · ');
  return `<button class="crow lv${cur&&cur.pane==s.pane||OPEN.has(s.pane)?' cur':''}" data-pane="${esc(s.pane)}" title="${title}">
   <i class="sc ${stc(s)}" aria-hidden=true></i><span><b>${title}</b><small>${k||s.working?`<span class=state><strong class="${stc(s)}">${stateName(s)}</strong> · </span>`:''}${bgMark(s)}${meta}</small></span>
   ${inSplit&&!OPEN.has(s.pane)?`<i class=ncol title="Open in a new column">${SPL}</i>`:''}${MORE}</button>`
@@ -807,9 +807,9 @@ function rowItem(b){const d=b.dataset;if(d.p)return{type:'project',id:d.p,title:
  const s=d.pane?live.find(x=>x.pane==d.pane):hist.find(x=>x.session==d.h)||PREFS.pins.find(x=>x.type=='chat'&&x.id==d.h);return s&&(s.session||s.id||d.pane)?{type:'chat',id:s.session||s.id||'',title:s.title||s.name||'',cwd:s.cwd||''}:null}
 function rowMenu(b){const x=rowItem(b);if(!x||Date.now()-lpAt<700)return;lpAt=Date.now();const lp=x.type=='chat'&&(b.dataset.pane||(live.find(l=>l.session==x.id)||{}).pane),c=x.type=='chat',pr=x.type=='project',a=c?isArc(x.id):pr&&arcP(x.id);
  sb.innerHTML=`<h2>${esc(x.title||x.id)}</h2><small class=sub2>${c?esc(x.cwd?proj(x.cwd):'Chat'):pr?'Project':x.type=='job'?'Schedule':'Artifact'}</small>`+(x.id?`<button class=pick id=apin style="text-align:center">${isPinned(x.type,x.id)?'Unpin':'Pin'}</button>`:'')+
-  ((c||pr)&&x.id?`<button class=pick id=aarc style="text-align:center">${a?'Unarchive':'Archive'}${c&&!a&&live.some(l=>l.session==x.id)?'<small>It stays under Active until it ends</small>':''}</button>`:'')+(c&&(x.id||lp)?'<button class=pick id=arn style="text-align:center">Rename</button>':'')+(lp?'<button class=pick id=endb style="text-align:center;color:#e5484d">End chat</button>':'');showSheet();
+  ((c||pr)&&x.id?`<button class=pick id=aarc style="text-align:center">${a?'Unarchive':'Archive'}${c&&!a&&live.some(l=>l.session==x.id)?'<small>It stays under Active until it ends</small>':''}</button>`:'')+(c&&(x.id||lp)?'<button class=pick id=arn style="text-align:center">Rename</button>':'')+(lp?wtBtns(lp,(live.find(l=>l.pane==lp)||{}).wt)+'<button class=pick id=endb style="text-align:center;color:#e5484d">End chat</button>':'');showSheet();
  if($('arn'))$('arn').onclick=()=>renameStep({id:x.id,pane:lp||'',title:x.title});
- if($('apin'))$('apin').onclick=()=>{hideSheet();pinToggle(x)};if($('aarc'))$('aarc').onclick=()=>{hideSheet();arcSet(x,!a)};if(lp)twice($('endb'),'Tap again to end this chat',()=>endChat(lp))}
+ if($('apin'))$('apin').onclick=()=>{hideSheet();pinToggle(x)};if($('aarc'))$('aarc').onclick=()=>{hideSheet();arcSet(x,!a)};if(lp){wtWire(lp);twice($('endb'),'Tap again to end this chat',()=>endChat(lp))}}
 $('dl').addEventListener('contextmenu',e=>{const b=rowAt(e);if(b){e.preventDefault();rowMenu(b)}});
 $('dl').addEventListener('touchstart',e=>{const b=rowAt(e),t=e.touches[0];clearTimeout(lpT);lpOn=0;if(b&&e.touches.length==1){lpX=t.clientX;lpY=t.clientY;lpT=setTimeout(()=>{lpOn=1;rowMenu(b)},500)}},{passive:true});
 $('dl').addEventListener('touchmove',e=>{const t=e.touches[0];if(Math.hypot(t.clientX-lpX,t.clientY-lpY)>10)clearTimeout(lpT)},{passive:true});
@@ -1009,11 +1009,18 @@ async function showInfo(){if(cur&&cur.ssh)return sshMenu();if(!cur||(!cur.sessio
  const x={type:'chat',id:cur.session,title:cur.title||cur.name||'',cwd:d.cwd||cur.cwd||''},up=()=>{if(!$('ipin'))return;$('ipin').textContent=isPinned('chat',x.id)?'Unpin':'Pin';$('iarc').textContent=isArc(x.id)?'Unarchive':'Archive'};up();
  $('ipin').onclick=()=>pinToggle(x).then(up);$('iarc').onclick=()=>arcSet(x,!isArc(x.id)).then(up)}
 function lifeButtons(d){const p=cur.pane,id=cur.session,cwd=d.cwd||cur.cwd,t=cur.title,rh=RH(cur);// rh: a fork of a server's chat starts on that server
- sb.insertAdjacentHTML('beforeend',(id?'<button class=pick id=fkb style="text-align:center">Fork into a new chat</button>':'')+(p?'<button class=pick id=endb style="text-align:center;color:#e5484d">End chat</button>':''));
+ sb.insertAdjacentHTML('beforeend',(id?'<button class=pick id=fkb style="text-align:center">Fork into a new chat</button>':'')+(p?wtBtns(p,cur.wt)+'<button class=pick id=endb style="text-align:center;color:#e5484d">End chat</button>':''));
  if(id)$('fkb').onclick=async()=>{let E;if(rh)try{E=(await rReady(rh)).engines}catch(e){if($('rcon'))hideSheet();return toast(e.reason||'Couldn\'t reach the server.')}
   sb.innerHTML=`<button class=dback id=fback style="padding:0;text-align:left">‹ Chat info</button><h2>Fork into a new chat</h2><small class=sub2>A copy of “${esc(t||'this chat')}” with its own session ID, in ${esc(rh?rrel(rh,cwd):rel(cwd))}. The original stays as it is.</small>${engines(E,1)}<button class=go id=fgo>Start the fork</button>`;showSheet(1);
   $('fback').onclick=showInfo;$('fgo').onclick=()=>launch(cwd,id,{fork:1,...rh&&{host:rh}})};
- if(p)twice($('endb'),'Tap again to end this chat',()=>endChat(p))}
+ if(p){wtWire(p);twice($('endb'),'Tap again to end this chat',()=>endChat(p))}}
+// Merge into the base branch and Done, for a local chat only (a server's chats are not in live)
+const wtBtns=(p,wt)=>live.some(x=>x.pane==p)?(wt?`<button class=pick id=mgb style="text-align:center">Merge into ${esc(wt.base)}</button>`:'')+'<button class=pick id=dnb style="text-align:center">Done</button>':'';
+function wtWire(p){
+ if($('mgb'))$('mgb').onclick=async()=>{const b=$('mgb');b.onclick=null;b.textContent='Merging…';let r;try{r=await api('/api/merge',{pane:p})}catch(e){hideSheet();return toast(e.reason||'Couldn\'t merge.')}
+  hideSheet();toast(r.asked?'Asked the chat to rebase and commit. You\'ll get a notification when it\'s merged.':`Merged ${r.merged} commit${r.merged==1?'':'s'} into ${r.base}`)}
+ if($('dnb'))twice($('dnb'),'Tap again to finish and archive',async()=>{$('dnb').onclick=null;let r;try{r=await api('/api/done',{pane:p})}catch(e){hideSheet();return toast(e.reason||'Couldn\'t finish the chat.')}
+  await list();hideSheet();toast(r.kept?'Done: archived. Worktree kept: '+r.kept.replace(/^The worktree is kept: /,''):'Done: archived'+(r.removed?' and worktree removed':''));if(cur&&cur.pane==p)home()})}
 function twice(b,label,fn){const t=b.textContent;b.onclick=()=>{if(b.dataset.armed){delete b.dataset.armed;return fn()}b.dataset.armed=1;b.textContent=label;setTimeout(()=>{if(b.dataset.armed){delete b.dataset.armed;b.textContent=t}},4000)}}
 async function endChat(p){const b=$('endb'),gone=()=>!chatOf(p),done=m=>{hideSheet();toast(m);if(cur&&cur.pane==p)home()};
  b.onclick=null;b.textContent='Ending…';if((await api('/api/end',{pane:p})).gone)return done('Chat already ended');

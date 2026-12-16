@@ -80,5 +80,18 @@ class T(unittest.TestCase):
     def test_merge_errors_for_blocked_and_nothing(self):
         self.assertIn("Nothing to merge", server.merge("t.1")["error"])
         Path(self.r, "a").write_text("changed"); self.assertIn("uncommitted changes", server.merge("t.1")["error"])
+    def finish(self):
+        got = []; orig = server.push_all; server.push_all = lambda m, skip=(): got.append(m) or []
+        try: msg = server.finish_merge("t.1")
+        finally: server.push_all = orig
+        self.assertEqual(got, [msg]); return msg
+    def test_finish_merge_ready(self):
+        server.MERGES["t.1"] = {"at": 0, "base": "main"}; commit(self.wt, "b"); self.chat["title"] = "Feat"
+        m = self.finish(); self.assertEqual((m["body"], m["title"], m["pane"]), ("Merged 1 commit into main", "Feat", "t.1"))
+        self.assertEqual(sh(self.r, "rev-parse", "HEAD"), sh(self.wt, "rev-parse", "HEAD")); self.assertEqual(server.MERGES, {})
+        commit(self.wt, "c"); commit(self.wt, "d"); server.MERGES["t.1"] = {"at": 0, "base": "main"}; self.assertEqual(self.finish()["body"], "Merged 2 commits into main")
+    def test_finish_merge_still_dirty(self):
+        server.MERGES["t.1"] = {"at": 0, "base": "main"}; commit(self.wt, "b"); Path(self.wt, "u").write_text("u")
+        self.assertTrue(self.finish()["body"].startswith("Merge needs you: ")); self.assertEqual(server.MERGES, {}); self.assertEqual(self.sent, [])
 
 if __name__ == "__main__": unittest.main()
