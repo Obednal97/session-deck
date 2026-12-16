@@ -546,13 +546,83 @@ def pane_screen(key):
             "ctx": f"{ctx.group(1)} ({ctx.group(2)})" if ctx else None,
             "perm": pm.group(1).strip() if pm else "default (asks before acting)"}
 
+CX_OPT = re.compile(r"^(\u203a| ) (\d+)\. (.+)$")
+def codex_menu(plain):
+    """A numbered choice Codex shows over its key hint ("Press enter to confirm", "enter continue"): a command or edit to approve, a folder
+    to trust, an update. Same shape as parse_menu's, so the answer buttons and the plain-English line work. The question is the dialog's
+    first line with a "?" in it; the dialog is the 2-space-indented run of lines around it (the chat above is at column 0, or indented more)."""
+    L = [l.rstrip() for l in plain.replace("\u00a0", " ").splitlines()]
+    while L and not L[-1].strip(): L.pop()
+    if len(L) < 3 or not re.search(r"(?i)\benter\b", L[-1]) or not L[-1].startswith("  "): return None
+    e = len(L) - 2
+    while e >= 0 and not L[e].strip(): e -= 1
+    s = e
+    while s >= 0 and (CX_OPT.match(L[s]) or L[s].startswith("     ") and L[s].strip()): s -= 1  # a long option wraps onto indented lines
+    s += 1
+    while s <= e and not CX_OPT.match(L[s]): s += 1
+    opts, sel = [], 0
+    for l in L[s:e + 1]:
+        m = CX_OPT.match(l)
+        if m and int(m.group(2)) == len(opts) + 1:
+            if m.group(1) != " ": sel = len(opts)
+            opts.append({"label": m.group(3).strip(), "desc": ""})
+        elif opts: opts[-1]["label"] += " " + l.strip()
+    if len(opts) < 2: return None
+    for o in opts: o["label"] = re.sub(r" \((?:[a-z]|esc)\)$", "", o["label"])  # its key: y, p, esc
+    B, j = [], s - 1
+    while j >= 0 and len(B) < 40 and not L[j][:1].strip(): B.insert(0, L[j]); j -= 1
+    q, question = next((i for i, l in enumerate(B) if re.match(r"  \S.*\?", l)), None), None
+    if q is not None:
+        a = q
+        while a > 0 and (not B[a - 1].strip() or re.match(r"  \S", B[a - 1])): a -= 1
+        k = B[q].index("?") + 1
+        question, B = B[q][:k].strip(), B[a:q] + ["  " + B[q][k:].strip()] + B[q + 1:]
+    B = [l[2:] if l.startswith("  ") else l.strip() for l in B if l.strip()]
+    if question is None:
+        if not B: return None
+        question, B = B[0], B[1:]
+    return {"question": question, "options": opts, "selected": sel, "mode": "arrows", "amend": False, "detail": "\n".join(B) or None}
+
 def codex_screen(key):
-    """pane_screen's fields for a Codex chat: working while it shows "esc to interrupt", waiting while a numbered choice is up (a command to
-    approve, a folder to trust). Its questions aren't parsed: they're answered in the terminal view."""
+    """pane_screen's fields for a Codex chat: working while it shows "esc to interrupt", waiting while a numbered choice is up."""
     plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", tm(key, "capture-pane", "-p", "-t", "{P}"))
-    ask = bool(re.search(r"^\s*\u203a \d+\. ", plain, re.M))
-    return {"menu": None, "login": None, "working": not ask and "esc to interrupt" in plain, "status": None, "suggestion": None, "model": None,
-            "ctx": None, "perm": None, "state": "waiting" if ask else None}
+    menu = codex_menu(plain)
+    if menu: menu["plain"] = perm_plain(menu)
+    ask = bool(menu) or bool(re.search(r"^\s*› \d+\. ", plain, re.M))  # a choice it can't read still means it's waiting
+    st = re.findall(r"^\S (.+?) \((\S+) • esc to interrupt\)", plain, re.M)
+    foot = (re.findall(r"^\u2500{20,}\n {2}(\S.* \u00b7 .*)$", plain, re.M) or [""])[-1].split(" \u00b7 ")  # under its box: "Model effort · folder · chat name"
+    return {"menu": menu, "login": None, "working": not ask and "esc to interrupt" in plain, "status": f"{st[-1][0]} ({st[-1][1]})" if st else None,
+            "suggestion": None, "model": foot[0] or None, "ctx": None, "perm": None, "state": "waiting" if ask else None, "thread": foot[2].strip() if len(foot) > 2 else None}
+
+def screen(pane):
+    """The pane's screen as /api/status, the answer buttons and sending read it: Codex's parse for a Codex chat, else Claude's."""
+    return codex_screen(pane) if any(s["pane"] == pane and s.get("engine") == "codex" for s in live_sessions()) else pane_screen(pane)
+
+def codex_box(pane, wait=0):
+    """What sits in Codex's message box (the › line between its last two rules), "" when empty (it shows a dim placeholder), None when no
+    box shows (a choice is up, or it is still starting). With wait, polls up to that many seconds for the box."""
+    end = time.time() + wait
+    while True:
+        raw = tm(pane, "capture-pane", "-e", "-p", "-t", "{P}").splitlines()
+        L = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x1b]*\x1b\\", "", l) for l in raw]
+        r = [i for i, l in enumerate(L) if len(l.strip()) >= 20 and l.strip().count("─") > 0.8 * len(l.strip())]
+        if len(r) >= 2 and r[-1] - r[-2] >= 2 and L[r[-2] + 1].startswith("›"):
+            if re.match(r"(?:\x1b\[[0-9;]*m)*›(?:\x1b\[[0-9;]*m)* ?\x1b\[2m", raw[r[-2] + 1]): return ""
+            return "\n".join(L[r[-2] + 1:r[-1]]).strip().lstrip("›").strip()
+        if time.time() >= end: return None
+        time.sleep(0.25)
+
+def codex_deliver(pane, text):
+    """deliver for a Codex chat: an empty box, then a paste (several lines stay one message) and Enter. A running turn takes it too."""
+    t = codex_box(pane, 15)
+    if t is None: return "Not sent: Codex's message box isn't showing in this chat's terminal."
+    if t: return "Not sent: there's text in the terminal's message box. Send or clear it there first."
+    if not type_in(pane, text): return "Not sent: the chat's terminal didn't take the message. Try again."
+    for i in range(4):
+        time.sleep(0.15 if i == 0 else 0.8); tm(pane, "send-keys", "-t", "{P}", "Enter"); time.sleep(0.4)
+        if not codex_box(pane): return
+    CTRL_C[pane] = time.time(); tm(pane, "send-keys", "-t", "{P}", "C-c")  # typed but not taken: clear it, as the page puts the text back in its own box
+    return "Not sent: the chat's terminal didn't take the message. Try again."
 
 _dev = [0, None]
 def device():
@@ -576,26 +646,89 @@ def accounts():
                          "models": c[9] if len(c) > 9 and c[9] != "-" else None})  # e.g. "fable until Fri 04:00 (in 5d9h)": the plan still works on other models
     _acc[1] = rows; _acc[0] = time.time(); return rows
 
+def codex_home(): return Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
+
+def codex_rollouts(since=0):
+    """Codex's session records (~/.codex/sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl), newest day first and, within a day, the latest
+    written first. With since, it stops at days before then (a file sits under the day its chat began, and a chat never began before its process)."""
+    for d in sorted((d for d in (codex_home() / "sessions").glob("*/*/*") if d.is_dir()), key=lambda d: d.parts[-3:], reverse=True):
+        try:
+            if since and time.mktime(time.strptime("/".join(d.parts[-3:]), "%Y/%m/%d")) + 2 * 86400 < since: return  # a day's slack for time zones
+        except ValueError: continue
+        yield from sorted(d.glob("rollout-*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)
+
 _cdx = [0, None]
 def codex_usage():
     """Codex's 5-hour and weekly use from the last rate_limits line in its newest rollout file (it writes them as it works)."""
     if time.time() - _cdx[0] < 60: return _cdx[1]
     _cdx[0], _cdx[1] = time.time(), None
-    root = Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "sessions"
-    days = sorted((d for d in root.glob("*/*/*") if d.is_dir()), key=lambda d: d.parts[-3:], reverse=True)
-    for d in days:
-        files = sorted(d.glob("rollout-*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)
-        for f in files:
-            try:
-                with open(f, "rb") as fh:
-                    fh.seek(0, 2); fh.seek(max(0, fh.tell() - 512 * 1024)); tail = fh.read().decode("utf-8", "replace")
-                rl = next(json.loads(l)["payload"]["rate_limits"] for l in reversed(tail.splitlines()) if '"rate_limits"' in l and l.endswith("}"))
-                p, w, now = rl["primary"], rl["secondary"], time.time()
-                pct = lambda x: float(x["used_percent"]) if x["resets_at"] > now else 0.0  # a window that has reset is empty
-                _cdx[1] = {"h5": pct(p), "week": pct(w), "h5_reset": int(p["resets_at"]), "week_reset": int(w["resets_at"]), "plan": rl.get("plan_type"), "at": f.stat().st_mtime}
-                return _cdx[1]
-            except (StopIteration, ValueError, KeyError, TypeError, OSError): continue
+    for f in codex_rollouts():
+        try:
+            with open(f, "rb") as fh:
+                fh.seek(0, 2); fh.seek(max(0, fh.tell() - 512 * 1024)); tail = fh.read().decode("utf-8", "replace")
+            rl = next(json.loads(l)["payload"]["rate_limits"] for l in reversed(tail.splitlines()) if '"rate_limits"' in l and l.endswith("}"))
+            p, w, now = rl["primary"], rl["secondary"], time.time()
+            pct = lambda x: float(x["used_percent"]) if x["resets_at"] > now else 0.0  # a window that has reset is empty
+            _cdx[1] = {"h5": pct(p), "week": pct(w), "h5_reset": int(p["resets_at"]), "week_reset": int(w["resets_at"]), "plan": rl.get("plan_type"), "at": f.stat().st_mtime}
+            return _cdx[1]
+        except (StopIteration, ValueError, KeyError, TypeError, OSError): continue
     return None
+
+def iso_ts(x):
+    import datetime
+    try: return datetime.datetime.fromisoformat(str(x).replace("Z", "+00:00")).timestamp()
+    except ValueError: return 0
+
+_cxm = {}
+def codex_meta(f):
+    """A rollout's session_meta, its first line: folder, when the chat began, Codex's version, git branch. It never changes, so it's kept."""
+    k = str(f)
+    if k not in _cxm:
+        try:
+            with open(f, "rb") as fh: p = json.loads(fh.readline(8 << 20))["payload"]
+            _cxm[k] = {"cwd": os.path.realpath(p.get("cwd") or "/"), "created": iso_ts(p.get("timestamp")), "version": p.get("cli_version"), "branch": (p.get("git") or {}).get("branch")}
+        except (OSError, ValueError, KeyError, TypeError, AttributeError): return {"cwd": None, "created": 0, "version": None, "branch": None}  # not kept: half written
+    return _cxm[k]
+
+def sid_of(f): return f.stem[-36:] if f.name.startswith("rollout-") else f.stem  # a Codex chat's id ends its rollout's name
+
+def codex_proc(pid):
+    """(folder, the rollout file it has open) of a Codex process, from one lsof. A chat run without Codex's shared background server
+    (as the deck starts them) keeps its own rollout open; on the shared server it doesn't, as the server writes every chat's."""
+    cwd = rf = fd = None
+    for l in run("lsof", "-p", str(pid), "-Fn").splitlines():
+        if l[:1] == "f": fd = l[1:]
+        elif l[:1] == "n" and fd == "cwd": cwd = l[1:]
+        elif l[:1] == "n" and re.search(r"/sessions/\d{4}/\d\d/\d\d/rollout-[^/]+\.jsonl$", l): rf = Path(l[1:])
+    return cwd, rf
+
+def codex_match(panes):
+    """{index: rollout} for [(index, pid, folder, the rollout it has open, the chat name under its box)]: that file (a chat run without
+    the shared background server), else, as the shared server writes every chat's, the latest written for its folder that began since
+    its process did and that no other pane has, preferring the one with its name. The newest process chooses first, so it can't take an
+    older chat's file. Two unnamed chats in one folder can still swap, if the older one's first message came after the newer one started."""
+    got = {x[0]: x[3] for x in panes if x[3]}
+    rest = sorted(((i, time.time() - age(p), os.path.realpath(c), n) for i, p, c, f, n in panes if not f and c), key=lambda x: -x[1])
+    if rest:
+        since = rest[-1][1] - 5
+        cands = sorted((f for f in codex_rollouts(since) if f.stat().st_mtime >= since), key=lambda f: f.stat().st_mtime, reverse=True)
+        for i, t0, cwd, n in rest:
+            fs = [f for f in cands if f not in got.values() and codex_meta(f)["cwd"] == cwd and codex_meta(f)["created"] >= t0 - 5]
+            f = next((f for f in fs if n and (codex_title(f) or "").startswith(n.rstrip("\u2026"))), fs[0] if fs else None)  # a long name is cut with …
+            if f: got[i] = f
+    return got
+
+def codex_title(f):
+    """A Codex chat's name as Codex shows it (the newest in its session_index.jsonl), else the first thing asked."""
+    sid, t = sid_of(f), None
+    try:
+        with open(codex_home() / "session_index.jsonl", encoding="utf8", errors="ignore") as fh:
+            for l in fh:
+                if sid in l:
+                    try: t = json.loads(l).get("thread_name") or t
+                    except ValueError: pass
+    except OSError: pass
+    return t or next((i["text"].replace("\n", " ")[:80] for i in messages(f, 0) if i["role"] == "user" and i["kind"] == "text"), None)
 
 _mod = [0, None]
 def account_models():
@@ -636,17 +769,19 @@ def _live_sessions():
     for sock in sockets():
         for l in run("tmux", "-L", sock, "list-panes", "-a", "-F", "#{pane_id}\t#{session_name}:#{window_index}\t#{@deck_ssh}\t#{window_name}\t#{pane_pid}").splitlines():
             if l.startswith("%"): panes.append(f"{sock}.{l[1:]}")
-    out, claimed, fallback, lau = [], set(), [], None
+    out, claimed, fallback, lau, cxs = [], set(), [], None, []
     for l in panes:
         pid_, loc, mark, wname, ppid = l.split("\t")
         if not ppid.isdigit() or mark or loc.startswith("deck-view-"): continue  # still starting (no pid yet), or an SSH terminal or a terminal viewer
         ds = descendants(table, int(ppid)) + [(int(ppid), table.get(int(ppid), (0, ''))[1])]
         claude = [(p, c) for p, c in ds if re.search(r"(^|/)claude( |$)", c) and "bg-pty" not in c and "daemon" not in c and "remote-control" not in c]
         if not claude:
-            cx = [(p, c) for p, c in ds if re.match(r"(\S*/)?codex( |$)", c)]  # OpenAI's Codex: the terminal view only
+            cx = [(p, c) for p, c in ds if re.match(r"(\S*/)?codex( |$)", c)]  # OpenAI's Codex: its rollout file is the transcript
             cx = next(((p, c) for p, c in cx if table.get(p, (0,))[0] not in {q for q, _ in cx}), None)  # the outermost, as for claude
-            if cx: out.append({"pane": pid_, "where": loc, "name": wname, "cwd": cwd_of(cx[0]) or "", "engine": "codex", "plan": None, "pinned": False,
-                               "file": None, "cmd": cx[1], **codex_screen(pid_)})
+            if cx:
+                cwd, rf = codex_proc(cx[0]); sc = codex_screen(pid_); cxs.append((len(out), cx[0], cwd, rf, sc.pop("thread")))
+                out.append({"pane": pid_, "where": loc, "name": wname, "cwd": cwd or "", "engine": "codex", "plan": None, "pinned": False,
+                            "file": None, "cmd": cx[1], **sc})
             continue
         cp = {p for p, _ in claude}  # the chat is the outermost claude; inner ones are e.g. a `claude -p` it ran
         p, cmd = next(((p, c) for p, c in claude if table.get(p, (0,))[0] not in cp), claude[-1])
@@ -676,10 +811,11 @@ def _live_sessions():
         if f and not m and f.stat().st_mtime < time.time() - age(p) - 5: f = None  # a chat that has just started: an earlier chat's
         if f: claimed.add(f.stem)
         s["file"] = f
+    for i, f in codex_match(cxs).items(): out[i]["file"] = f
     for k in [k for k in _engine if k not in table]: del _engine[k]
     for s in out:
         f = s.pop("file"); s.pop("cmd")
-        s.update(session=f.stem if f else None, title=title_of(f) if f else None, mtime=f.stat().st_mtime if f else 0)
+        s.update(session=sid_of(f) if f else None, title=(codex_title if s["engine"] == "codex" else title_of)(f) if f else None, mtime=f.stat().st_mtime if f else 0)
         w = worktree_of(s["cwd"]); s["wt"] = w and {"name": w["name"], "branch": w["branch"], "base": w["base"]}
         s["pr"] = pr_of(s["cwd"]); s["wsetup"] = wt_setup_of(w)
     return out
@@ -1160,10 +1296,13 @@ def start(cwd, engine, resume, fork=False, perm="bypass", model=None, effort=Non
     _live[0] = _rch[0] = 0; _socks.pop(sock, None)  # the chat may have started a new tmux server
     return f"{sock}.{r.strip()[1:]}" if r.strip().startswith("%") else None
 
+_cxf = {}  # a Codex chat's id -> its rollout, which never moves
 def find_file(session):
     if not re.fullmatch(r"[0-9a-f-]{36}", session): return None
     for f in PROJ.glob(f"*/{session}.jsonl"): return f
     for f in RMIR.glob(f"*/{session}.jsonl"): return f  # a remote chat's mirror
+    if session in _cxf and _cxf[session].exists(): return _cxf[session]
+    for f in (codex_home() / "sessions").glob(f"*/*/*/rollout-*-{session}.jsonl"): _cxf[session] = f; return f
 
 def agent_map(f, side=False):  # subagent transcripts (nested ones too) all sit flat in <session>/subagents
     m = {}
@@ -1222,7 +1361,14 @@ def diff_fields(lines):
     return {"diff": d, "add": sum(l[:1] == "+" for l in lines), "del": sum(l[:1] == "-" for l in lines), **({"more": len(lines)} if cut else {})}
 
 def full_tool_diff(f, tid):
-    """The call's diff from its result's patch when there is one, else from its input."""
+    """The call's diff from its result's patch when there is one, else from its input. A Codex chat's: its file change, whole."""
+    if f.name.startswith("rollout-"):
+        m = re.fullmatch(r"(.+)-f(\d+)", tid); r = m and subprocess.run(["rg", "-F", "-N", "-m", "3", "-e", f'"id":"{m.group(1)}"', str(f)], capture_output=True, text=True, timeout=10).stdout
+        for l in (r or "").splitlines():
+            try: it = json.loads(l)["payload"]["item"]; ch = list(it["changes"].values())[int(m.group(2))]
+            except Exception: continue
+            if it.get("type") == "FileChange" and it.get("id") == m.group(1): return clip(codex_diff(ch), 5000, 1_500_000, 5000)[0]
+        return None
     r = subprocess.run(["rg", "-F", "-N", "-m", "6", "-e", f'"id":"{tid}"', "-e", f'"tool_use_id":"{tid}"', str(f)], capture_output=True, text=True, timeout=10).stdout
     b = pd = None
     for l in r.splitlines():
@@ -1296,7 +1442,7 @@ def messages(f, limit=60, side=False):
                     buf += blk; cut = buf.rfind(b"\n") + 1  # a half-written last line waits for the next call
                     if not cut: continue
                     lines = buf[:cut].decode("utf8", "ignore").splitlines()
-                    try: parse_lines(lines, st["n"], st["items"], st["delivered"], side, remote)
+                    try: codex_lines(lines, st["items"], codex_meta(f)["cwd"]) if f.name.startswith("rollout-") else parse_lines(lines, st["n"], st["items"], st["delivered"], side, remote)
                     except Exception: st.pop("ino", None); raise  # half-applied: rebuild next time
                     st["off"] += cut; st["n"] += len(lines); buf = buf[cut:]
         agents, delivered, items, out = agent_map(f, side), st["delivered"], st["items"], []
@@ -1400,6 +1546,47 @@ def parse_lines(lines, n0, items, delivered, side, remote=None):
                         break
         for it in items[k0:] if pu else (): it["_pu"] = pu
 
+def codex_diff(ch):
+    """Diff lines for one file of a Codex file change, its hunks headed "@@@ -a,b +c,d @@" so the page numbers the lines."""
+    d, c = ch.get("unified_diff"), str(ch.get("content") or "").splitlines()
+    if isinstance(d, str):
+        L = d.splitlines(); L = L[next((i for i, l in enumerate(L) if l.startswith("@@")), len(L)):]  # no ---/+++ file header
+        out = ["@" + l if l.startswith("@@ ") else l for l in L if not l.startswith("\\")]
+    else: out = ["@@@ -0,0 +1,%d @@" % len(c)] + ["+" + l for l in c] if ch.get("type") == "add" else ["@@@ -1,%d +0,0 @@" % len(c)] + ["-" + l for l in c]
+    return ([f"@moved to {ch['move_path']}"] if ch.get("move_path") else []) + out
+
+CX_TOOL = {"add": "Write", "delete": "Delete"}
+def codex_lines(lines, items, cwd=None):
+    """parse_lines for a Codex rollout: chat items from its finished thread items (event_msg item_completed), the same ones Codex's own
+    app server sends: what was asked, replies, commands run, file changes. The raw model records (response_item) repeat those, so they're skipped."""
+    for l in lines:
+        if '"item_completed"' not in l: continue
+        try: o = json.loads(l); it = o["payload"]["item"]; k, ts = it["type"], o.get("timestamp")
+        except Exception: continue
+        if k in ("UserMessage", "AgentMessage"):
+            tx = "\n".join(str(c.get("text") or "") for c in it.get("content") or [] if isinstance(c, dict) and c.get("type") in ("text", "Text")).strip()
+            if tx and k == "UserMessage": items.append({"role": "user", "kind": "text", "text": tx[:6000], "ts": ts})
+            elif tx:
+                items.append({"role": "assistant", "kind": "text", "text": tx[:200_000], "ts": ts}); fs = out_paths(tx, cwd)
+                if fs: items[-1]["files"] = fs
+        elif k == "CommandExecution":
+            c = it.get("command"); c = c[2] if isinstance(c, list) and len(c) == 3 and c[1] in ("-c", "-lc") else shlex.join(map(str, c)) if isinstance(c, list) else str(c or "")
+            r = str(it.get("aggregated_output") or "")
+            if it.get("exit_code") not in (0, None): r = f"Exit code {it['exit_code']}\n" + r
+            if it.get("status") not in ("completed", "failed", None): r = f"Not run ({it['status']})\n" + r  # e.g. declined at the approval
+            items.append({"role": "assistant", "kind": "tool", "name": "Bash", "summary": c[:160], "detail": c[:2500], "result": r[:2500], "id": str(it.get("id")), "ts": ts})
+        elif k == "FileChange":
+            for n, (p, ch) in enumerate((it.get("changes") or {}).items()):
+                if not isinstance(ch, dict): continue
+                ok = it.get("status") in ("completed", None)
+                items.append({"role": "assistant", "kind": "tool", "name": CX_TOOL.get(ch.get("type"), "Edit"), "summary": str(p)[:300], "id": f"{it.get('id')}-f{n}",
+                              "result": "" if ok else str(it.get("stderr") or it.get("status"))[:2500], "ts": ts, **diff_fields(codex_diff(ch))})
+        elif k == "ContextCompaction": items.append({"role": "assistant", "kind": "note", "text": "Context compacted", "ts": ts})
+        elif k not in ("Reasoning", "Plan", "HookPrompt"):  # anything else it did (a web search, an MCP tool): its name and what it was given
+            d = {x: v for x, v in it.items() if x not in ("type", "id")}
+            summ = it.get("query") or it.get("tool") or it.get("path") or ""
+            items.append({"role": "assistant", "kind": "tool", "name": k, "summary": str(summ)[:160], "detail": json.dumps(d, indent=1)[:2500], "id": str(it.get("id")), "ts": ts})
+
 CTRL_C = {}  # pane -> when the deck last sent Ctrl-C
 SENT = {}  # session -> [(text, time)] sent from the deck; Claude Code doesn't save text queued during /compact
 SEND_LOCKS = {}  # pane -> held while a message is stopped for and typed in, so a retried request can't do it twice
@@ -1437,6 +1624,11 @@ def image(f, n, bi, ii):
 IMG_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}  # shown as images; anything else (svg, html) only downloads
 
 def info(f):
+    if f.name.startswith("rollout-"):  # a Codex chat: counted from its chat items
+        its, m = messages(f, 0), codex_meta(f); ts = [i["ts"] for i in its if i.get("ts")]
+        return {"session": sid_of(f), "file": str(f).replace(str(HOME), "~"), "bytes": f.stat().st_size, "cwd": m["cwd"], "first": ts[0] if ts else None,
+                "last": ts[-1] if ts else None, "branch": m["branch"], "version": m["version"], "model": None, "prompts": sum(i["role"] == "user" for i in its),
+                "replies": sum(i["role"] == "assistant" and i["kind"] == "text" for i in its), "tools": sum(i["kind"] == "tool" for i in its), "subagents": 0}
     first = last = branch = version = model = None; users = asst = tools = 0
     for l in open(f, encoding="utf8", errors="ignore"):
         if '"timestamp"' not in l: continue
@@ -2273,7 +2465,7 @@ def catchup(sid):
     return {**c, "stale": c.get("size") != f.stat().st_size}
 
 def kick_catchup(s):
-    if CATCHUP_CMD and s.get("engine") != "codex" and not s.get("remote") and not s.get("host") and s.get("session"):
+    if CATCHUP_CMD and not s.get("remote") and not s.get("host") and s.get("session"):
         threading.Thread(target=make_catchup, args=(s["session"], s.get("cwd")), daemon=True).start()
 
 def watch_once():
@@ -3816,7 +4008,7 @@ class H(BaseHTTPRequestHandler):
             SEEN[m.group(1)] = time.time(); q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
             if q.get("f") == ["1"] and DEV_RE.fullmatch((q.get("d") or [""])[0]): VIEW[(m.group(1), q["d"][0])] = time.time()
             s = next((s for s in live_sessions() if s["pane"] == m.group(1)), None) or next((s for s in remote_chats() if s["pane"] == m.group(1)), {})
-            return self.send(200, {**pane_screen(m.group(1)), "device": device(), "accounts": accounts(), "plan": s.get("plan"), "pinned": s.get("pinned")})
+            return self.send(200, {**screen(m.group(1)), "device": device(), "accounts": accounts(), "plan": s.get("plan"), "pinned": s.get("pinned")})
         if path == "/api/usage": return self.send(200, {"plans": accounts(), "codex": codex_usage() if "codex" in ENGINES else None, "openrouter": openrouter_usage()})
         if not self.conn_ok(path): return
         m = FLOW_PATH.fullmatch(path)
@@ -3936,15 +4128,15 @@ class H(BaseHTTPRequestHandler):
     def send_msg(self, pane, body):
         i = str(body.get("id") or "")[:40]
         if SENT_IDS.get(i): return self.send(200, SENT_IDS[i])  # a retried request: sent already
-        sc = pane_screen(pane)
-        if sc["menu"]: return self.send(409, {"error": "Claude is asking a question. Answer it first."})
+        ag, c = None, next((x for x in chats() if x["pane"] == pane), {}); cx = c.get("engine") == "codex"
+        sc = codex_screen(pane) if cx else pane_screen(pane)
+        if sc["menu"] or cx and sc["state"]: return self.send(409, {"error": f"{'Codex' if cx else 'Claude'} is asking a question. Answer it first."})
         if sc["login"]: return self.send(409, {"error": "Claude is waiting for you to sign in. Use the sign-in card."})
         text = str(body.get("text", ""))
-        ag, c = None, next((x for x in chats() if x["pane"] == pane), {})
         fs, R = body.get("files", []), RUPL.get(pane, {}) if c.get("remote") else None  # a remote chat: only server paths its own uploads made
         files = attached(fs) if R is None else fs if isinstance(fs, list) and len(fs) <= 20 and all(isinstance(x, str) and x in R for x in fs) else None
         if files is None: return self.send(400, {"error": "files"})
-        imgs = [f for f in files if os.path.splitext(f)[1][1:] in IMG]
+        imgs = [] if cx else [f for f in files if os.path.splitext(f)[1][1:] in IMG]  # Codex gets every file as a path, and opens images itself
         if len(imgs) < len(files):  # Claude opens other files itself when it sees the path
             text = (text.rstrip() + "\n\n" + "\n".join(f"Attached: {f} ({R[f][0]}, {human(R[f][1])})" if isinstance(f, str) else
                                                         f"Attached: {f} ({NAMES.get(str(f), f.name)}, {human(f.stat().st_size)})" for f in files if f not in imgs)).strip()
@@ -3952,14 +4144,14 @@ class H(BaseHTTPRequestHandler):
             f = re.fullmatch(r"[0-9a-f-]{36}", str(body.get("session", ""))) and chat_file(body["session"], c.get("host"))
             ag = next((a for a in agents(f) if a["id"] == body["agent"]), None) if f else None
             if not ag: return self.send(404, {"error": "That subagent wasn't found."})
-        err = view_agent(pane, ag)
+        err = None if cx else view_agent(pane, ag)
         if err: return self.send(409, {"error": err})
         sid = c.get("session")
-        if body.get("edit") and not ag and sc["working"]:  # Edit and resend replaces the running reply
+        if body.get("edit") and not ag and sc["working"] and not cx:  # Edit and resend replaces the running reply
             err = stop_reply(pane, bool(stopped_prompt(sid, c.get("host")))); _live[0] = _rch[0] = 0
             if err: return self.send(409, {"error": err})
         t0 = time.time()  # before delivering: under load Claude Code can record the prompt seconds before deliver returns
-        err = deliver(pane, text, imgs, lambda: [] if ag else stopped_prompt(sid, c.get("host")))
+        err = codex_deliver(pane, text) if cx else deliver(pane, text, imgs, lambda: [] if ag else stopped_prompt(sid, c.get("host")))
         if ag: view_agent(pane); _live[0] = _rch[0] = 0  # back to the main agent, where the terminal normally sits
         if err: _live[0] = _rch[0] = 0; return self.send(409, {"error": err})
         if sid and not ag and text.strip() and not text.startswith("!"): SENT.setdefault(sid, []).append((text.strip(), t0))
@@ -4157,7 +4349,7 @@ class H(BaseHTTPRequestHandler):
             time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter"); _live[0] = _rch[0] = 0
             return self.send(200, {"ok": True})
         if self.path == "/api/choose":
-            m = pane_screen(pane)["menu"]  # same parse as /api/status, so it compares equal to what the page drew
+            m = screen(pane)["menu"]  # same parse as /api/status, so it compares equal to what the page drew
             if not m: return self.send(409, {"error": "That question has gone."})
             unbox = lambda ls: [re.sub(r"^\[.\]\s+", "", str(l)) for l in ls]  # ticking a box doesn't make it another question
             if body.get("question") != m["question"] or unbox(body.get("labels") or []) != unbox(o["label"] for o in m["options"]):
