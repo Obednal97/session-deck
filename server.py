@@ -148,9 +148,9 @@ def term_bridge(h, pane, cols, rows):
                         b = os.read(m, 1 << 16)
                         if not b: break
                         ws_write(c, 2, b)
-            except Exception: pass
+            except OSError: pass
             try: ws_write(c, 8, b""); c.shutdown(socket.SHUT_RDWR)  # wakes the reader below when tmux ended first
-            except Exception: pass
+            except OSError: pass
             done.wait(); os.close(m)  # only once the reader has stopped writing to it
         t = threading.Thread(target=out, daemon=True); t.start()
         while True:
@@ -1617,13 +1617,13 @@ def stop_proc(pane, pid):
                 if p.isdigit() and tree.get(int(p)) == cm.strip()]
     for x in reversed(list(tree)):
         try: os.kill(x, signal.SIGTERM)
-        except Exception: pass
+        except OSError: pass
     for _ in range(12):
         time.sleep(0.25); rest = left()
         if not rest: break
     for x in rest:
         try: os.kill(x, signal.SIGKILL)
-        except Exception: pass
+        except OSError: pass
     _psum[0] = 0
     return {"ok": True, "pid": pid, "stopped": len(tree), "forced": len(rest), "gone": not left()}
 
@@ -2529,7 +2529,7 @@ def artifacts():
     fs = {}
     for f in [*PROJ.glob("*/*.jsonl"), *PROJ.glob("*/*/subagents/*.jsonl")]:
         try: s = f.stat(); fs[str(f)] = (s.st_mtime, s.st_size)
-        except Exception: pass
+        except OSError: pass
     for k in [k for k in _arts if k not in fs]: del _arts[k]
     new = [f for f, k in fs.items() if _arts.get(f, (None,))[0] != k]
     for f, recs in art_lines(new).items(): _arts[f] = (fs[f], recs)
@@ -4021,7 +4021,7 @@ if __name__ == "__main__":
     import socketserver
     for f in (STORE, PUSH_FILE, JOB_INFO, RUNS_FILE):  # older versions left these 0644
         try: os.chmod(f, 0o600)
-        except Exception: pass
+        except OSError: pass
     atm("kill-server")  # sign-ins a previous run of this deck left waiting
     for d in Path(tempfile.gettempdir()).glob(AUTH_SOCK + "-token.*"): shutil.rmtree(d, ignore_errors=True)
     srvs = [ThreadingHTTPServer(("127.0.0.1", p), H) for p in (PORT, TS_PORT) if p]  # 0 turns a port off
