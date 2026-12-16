@@ -877,14 +877,16 @@ def rclaude(*a, inp=None):
     try: return subprocess.run([exe, *a], input=inp, capture_output=True, text=True, timeout=30) if exe else None
     except (OSError, subprocess.TimeoutExpired): return None
 
-def rotate_list(missing=False):
-    """`rclaude accounts --json`: its tiers in rotation order, or None (a config error, or no rclaude). missing=True: whether it said there's
-    no accounts.json yet instead."""
+def rotate_accounts():
+    """`rclaude accounts --json`: (its tiers in rotation order, or None on a config error or with no rclaude; whether it said there's no
+    accounts.json yet)."""
     r = rclaude("accounts", "--json")
-    try: d = json.loads(r.stdout) if r and (r.returncode == 0 or missing) else None
+    try: d = json.loads(r.stdout) if r else None
     except ValueError: d = None
-    if missing: return isinstance(d, dict) and d.get("missing") is True
-    return [a for a in d if isinstance(a, dict) and isinstance(a.get("name"), str)] if isinstance(d, list) else None
+    if r and r.returncode == 0 and isinstance(d, list): return [a for a in d if isinstance(a, dict) and isinstance(a.get("name"), str)], False
+    return None, isinstance(d, dict) and d.get("missing") is True
+
+def rotate_list(): return rotate_accounts()[0]
 
 def said(r, n=200):  # a CLI's own last line, for the page; anything shaped like a Claude token hidden, in case one is ever echoed
     return next((re.sub(r"sk-ant-\S*", "[hidden]", l.strip())[:n] for l in reversed(((r.stderr or "") + "\n" + (r.stdout or "")).splitlines()) if l.strip()), "") if r else ""
@@ -905,9 +907,9 @@ def acc_fresh(): _acc[0] = _mod[0] = 0; _who.clear()  # after anything changes r
 
 def claude_conn():
     """The Claude card: rclaude's tiers in order, each with its use from `rclaude status`; the first login tier is the one Sign in again renews."""
-    rows = rotate_list()
+    rows, missing = rotate_accounts()
     if rows is None:  # first run: no accounts.json yet, so the card offers `rclaude init` (the login already on this Mac as the first account)
-        return {"setup": True} if rotate_list(missing=True) else {"error": "Claude Rotate couldn't list its accounts. Check its config."}
+        return {"setup": True} if missing else {"error": "Claude Rotate couldn't list its accounts. Check its config."}
     use, renew, out = {a["name"]: a for a in accounts()}, True, []
     for a in rows:
         u, login = use.get(a["name"], {}), a.get("auth") == "login"

@@ -87,7 +87,7 @@ For a Mac shared by several people, each with their own macOS account and Tailsc
 
 To share the Mac with people outside your tailnet, use Tailscale's [node sharing](https://tailscale.com/kb/1084/sharing). Each person's Tailscale login is what the router routes on, so they need their own.
 
-Everyone gets Claude Rotate, OpenRouter and Codex without installing anything. Next to the code, the installer puts `bin/` (`claude-openrouter`) and `rotate/` (`rclaude` from [claude-statusline-kit](https://github.com/Obednal97/claude-statusline-kit), the repo next to this one, or `DECK_KIT=<folder>`), and each account's deck runs those: `DECK_ENGINES=rotate=/usr/local/libexec/session-deck/rotate/rclaude,claude,local,openrouter=/usr/local/libexec/session-deck/bin/claude-openrouter,codex`. Codex is the system-wide one (`brew install --cask codex`). Each person signs in to their own accounts in Settings › Connections (below); the first time, the Claude card offers Set up Claude Rotate, which starts it with the Claude account already signed in to that macOS account.
+Everyone gets Claude Rotate, OpenRouter and Codex without installing anything. Next to the code, the installer puts `bin/` (`claude-openrouter`) and `rotate/` (`rclaude` as committed on `main` in [claude-statusline-kit](https://github.com/Obednal97/claude-statusline-kit): the repo next to this one, or another folder given as `--kit <folder>` or a `DECK_KIT=<folder>` line in `multiuser.conf`; the installer stops if there's none), and each account's deck runs those: `DECK_ENGINES=rotate=/usr/local/libexec/session-deck/rotate/rclaude,claude,local,openrouter=/usr/local/libexec/session-deck/bin/claude-openrouter,codex`. Codex is the system-wide one (`brew install --cask codex`). Each person signs in to their own accounts in Settings › Connections (below); the first time, the Claude card offers Set up Claude Rotate, which starts it with the Claude account already signed in to that macOS account.
 
 A deck that runs as a LaunchDaemon can't use its account's login keychain, so:
 
@@ -97,7 +97,7 @@ A deck that runs as a LaunchDaemon can't use its account's login keychain, so:
 
 A deck with `launch=agent` (an account logged in at the Mac, usually the owner) keeps its own `rclaude` and the Keychain.
 
-To update the live code from `main` without the installer: `sudo ./setup-deploy.sh [--kit <folder>]` once, which installs `deploy.sh` as `/usr/local/libexec/session-deck-deploy` and lets you run it without a password, then `sudo -n /usr/local/libexec/session-deck-deploy` after each change. It copies what is committed on `main` in both repos, refuses symlinks, checks the Python compiles and restarts every deck. Run `deploy.sh` straight from the repo with `DECK_LIVE=<folder>` (and `DECK_KIT=<folder>` if the kit isn't next to it) to try it on a scratch folder: as you, with nothing restarted.
+To update the live code from `main` without the installer: `sudo ./setup-deploy.sh [--kit <folder>]` once, which installs `deploy.sh` as `/usr/local/libexec/session-deck-deploy` and lets you run it without a password, then `sudo -n /usr/local/libexec/session-deck-deploy` after each change. It copies what is committed on `main` in both repos, refuses symlinks, checks the Python compiles and restarts every deck. Run `deploy.sh` straight from the repo with `DECK_LIVE=<folder>` (and `DECK_KIT=<folder>` if the kit isn't next to it; both absolute) to try it on a scratch folder: as you, with nothing restarted.
 
 `sudo ./install-multiuser.sh --uninstall` removes it all.
 

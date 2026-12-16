@@ -1,14 +1,15 @@
 #!/bin/bash
 # Session Deck for several accounts: one deck per macOS account, running as that account, behind one router at /deck.
 #
-#   sudo ./install-multiuser.sh [--conf FILE]       install or update: copy the code, (re)write the services, restart them all
+#   sudo ./install-multiuser.sh [--conf FILE] [--kit DIR]   install or update: copy the code, (re)write the services, restart them all
 #        ./install-multiuser.sh --dry-run          show what would change; needs no sudo and changes nothing
 #   sudo ./install-multiuser.sh --uninstall [--dry-run]
 #   sudo ./install-multiuser.sh --code ACCOUNT [HOURS]   one-time Face ID setup code for that account (default 24 h)
 #
 # Layout (all root-owned unless said):
 #   /usr/local/libexec/session-deck/          the code; no account can change code that runs as another; with bin/ (claude-openrouter)
-#                                             and rotate/ (rclaude, from claude-statusline-kit next to this repo, or DECK_KIT), which
+#                                             and rotate/ (rclaude, committed on main in claude-statusline-kit: the repo next to
+#                                             this one, or --kit DIR, or a DECK_KIT=DIR line in the config), which
 #                                             every deck but a launch=agent one runs as its Claude Rotate and OpenRouter engines
 #   /usr/local/var/session-deck/router/       _sessiondeck only (0700): router.sock, which only root (tailscaled) can reach
 #   /usr/local/var/session-deck/<account>/    <account>:_sessiondeck 0710: deck.sock (0660), reachable by that account and the router
@@ -22,17 +23,21 @@ R="${DECK_SYSROOT:-}"   # tests only: install under a scratch root
 CODE="$R/usr/local/libexec/session-deck" RUN="$R/usr/local/var/session-deck" LD="$R/Library/LaunchDaemons"
 PY="${DECK_PYTHON:-/opt/homebrew/bin/python3}" SVC=_sessiondeck
 FILES="server.py router.py index.html sw.js manifest.webmanifest icons vendor bin"
-KIT="${DECK_KIT:-$(dirname "$HERE")/claude-statusline-kit}"
-CONF="$HERE/multiuser.conf" DRY=0 MODE=install HOURS=24
+CONF="$HERE/multiuser.conf" DRY=0 MODE=install HOURS=24 KIT=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
     --conf) CONF="$2"; shift ;;
+    --kit) KIT="$(cd "${2:-/nonexistent}" 2>/dev/null && pwd)" || { echo "--kit: no folder ${2:-}" >&2; exit 2; }; shift ;;
     --uninstall) MODE=uninstall ;;
     --code) MODE=code; WHO="${2:-}"; shift; case "${2:-}" in [0-9]*) HOURS="$2"; shift ;; esac ;;
     *) echo "Unknown option: $1" >&2; exit 2 ;;
   esac; shift
 done
+case "$CONF" in /*) ;; *) CONF="$PWD/$CONF" ;; esac
+cd / || exit 1  # it runs as root: nothing may come from the folder it was started in, or from the caller's PATH
+PATH=/usr/bin:/bin:/usr/sbin:/sbin:/opt/homebrew/bin; export PATH
+OWNER="${SUDO_USER:-$(id -un)}"  # the repos' owner: git runs as them
 die() { echo "error: $*" >&2; exit 1; }
 say() { echo "$*"; }
 run() { if [ $DRY = 1 ]; then echo "  would run: $*"; else "$@" || die "failed: $*"; fi; }
@@ -55,6 +60,9 @@ done < "$CONF"
 [ -n "$USERS" ] || die "$CONF lists no accounts"
 HOST="$(printf '%s\n' $GLOBAL | sed -n 's/^DECK_HOST=//p' | tail -1)"
 [ -n "$HOST" ] || die "$CONF needs DECK_HOST=<this Mac's Tailscale HTTPS name>"
+[ -n "$KIT" ] || KIT="$(printf '%s\n' $GLOBAL | sed -n 's/^DECK_KIT=//p' | tail -1)"
+KIT="${KIT:-$(dirname "$HERE")/claude-statusline-kit}"
+case "$KIT" in /*) ;; *) die "DECK_KIT must be an absolute path" ;; esac
 
 home_of() { dscl . -read "/Users/$1" NFSHomeDirectory 2>/dev/null | awk '{print $2}'; }
 launch_of() { echo "$USERS" | awk -v u="$1" '$1==u{for(i=3;i<=NF;i++) if($i=="launch=agent") print "agent"}'; }
@@ -166,10 +174,15 @@ fi
 
 say "== 2. Code in $CODE"
 stage="$(mktemp -d)"; (cd "$HERE" && cp -R $FILES "$stage/") || die "can't copy the code from $HERE"
-if [ -f "$KIT/rotate/rclaude" ]; then  # Claude Rotate for the decks that don't have their own (deploy.sh keeps it up to date from the kit's main)
-  mkdir "$stage/rotate" && cp -R "$KIT/rotate/rclaude" "$KIT/rotate/claude_rotate" "$stage/rotate/" || die "can't copy rclaude from $KIT"
-  find "$stage/rotate" -name __pycache__ -prune -exec rm -rf {} +
-else say "  no claude-statusline-kit at $KIT (set DECK_KIT): the decks' Claude Rotate engine stays hidden"; fi
+# Claude Rotate for the decks that don't have their own: rclaude as committed on the kit's main, as deploy.sh takes it
+owner_git() { if [ "$(id -u)" = 0 ]; then sudo -u "$OWNER" git "$@"; else git "$@"; fi; }
+kt="$(mktemp)"
+owner_git -C "$KIT" archive --format=tar main -- rotate/rclaude rotate/claude_rotate > "$kt" 2>/dev/null && tar -x -C "$stage" -f "$kt" \
+  && [ -f "$stage/rotate/rclaude" ] || { rm -rf "$stage" "$kt"; die "no claude-statusline-kit with rotate/rclaude on main at $KIT: pass --kit DIR or put DECK_KIT=DIR in $CONF"; }
+rm -f "$kt"
+[ -z "$(find "$stage" -type l)" ] || { rm -rf "$stage"; die "refusing: symlinks in the code to install"; }
+"$PY" -I -m py_compile "$stage/server.py" "$stage/router.py" "$stage/rotate/rclaude" "$stage"/rotate/claude_rotate/*.py || { rm -rf "$stage"; die "the code doesn't compile"; }
+find "$stage" -name __pycache__ -prune -exec rm -rf {} +
 if [ -d "$CODE" ] && diff -rq "$stage" "$CODE" >/dev/null 2>&1; then say "  unchanged"
 else
   say "  $( [ -d "$CODE" ] && echo "update: $(diff -rq "$stage" "$CODE" 2>/dev/null | wc -l | tr -d ' ') file(s) differ" || echo new)"

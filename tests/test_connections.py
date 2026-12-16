@@ -150,6 +150,7 @@ class Accounts(Base):
         (LOG / "accounts.json").write_text('{"error": "no config at /x/accounts.json", "missing": true}'); (LOG / "accounts.rc").write_text("2")
         (LOG / "init.json").write_text(json.dumps(accounts_json(None)[:1]))
         self.assertEqual(self.req("/api/connections/claude"), (200, {"setup": True}))
+        self.assertEqual(self.calls(), [["accounts", "--json"]])  # one call tells both
         self.assertEqual(self.req("/api/connections/claude/setup", {}), (200, {"ok": True}))
         self.assertIn(["init"], self.calls())
         c, d = self.req("/api/connections/claude"); self.assertEqual((c, [a["name"] for a in d["accounts"]]), (200, ["main"]))

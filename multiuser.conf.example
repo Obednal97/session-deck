@@ -4,6 +4,7 @@
 # Settings for all decks: lines of KEY=value only.
 #   DECK_HOST   the Mac's Tailscale HTTPS name (passkeys are bound to it)
 DECK_HOST=mac.your-tailnet.ts.net
+#   DECK_KIT    optional: the claude-statusline-kit repo (absolute), when it isn't next to this one; or pass --kit
 #
 # One line per account:  <macOS account>  <Tailscale login>  [KEY=value ...]
 #   Any server.py setting can follow and overrides the default the installer gives. Defaults for each account:
