@@ -87,6 +87,18 @@ For a Mac shared by several people, each with their own macOS account and Tailsc
 
 To share the Mac with people outside your tailnet, use Tailscale's [node sharing](https://tailscale.com/kb/1084/sharing). Each person's Tailscale login is what the router routes on, so they need their own.
 
+Everyone gets Claude Rotate, OpenRouter and Codex without installing anything. Next to the code, the installer puts `bin/` (`claude-openrouter`) and `rotate/` (`rclaude` from [claude-statusline-kit](https://github.com/Obednal97/claude-statusline-kit), the repo next to this one, or `DECK_KIT=<folder>`), and each account's deck runs those: `DECK_ENGINES=rotate=/usr/local/libexec/session-deck/rotate/rclaude,claude,local,openrouter=/usr/local/libexec/session-deck/bin/claude-openrouter,codex`. Codex is the system-wide one (`brew install --cask codex`). Each person signs in to their own accounts in Settings › Connections (below); the first time, the Claude card offers Set up Claude Rotate, which starts it with the Claude account already signed in to that macOS account.
+
+A deck that runs as a LaunchDaemon can't use its account's login keychain, so:
+
+- Claude Code keeps that account's login in `~/.claude/.credentials.json`, and Claude Rotate reads it there.
+- Claude Rotate keeps its fallback accounts' tokens in `~/.config/claude-rotate/tokens.json` (`RCLAUDE_TOKEN_FILE`, readable only by that account), and the deck passes that on to every chat it starts. To use `rclaude` in a terminal too, put `export RCLAUDE_TOKEN_FILE=~/.config/claude-rotate/tokens.json` in that account's shell profile.
+- `CLAUDE_CONFIG_DIR` stays unset. Set to `~/.claude`, Claude Code looks for `~/.claude/.claude.json` instead of `~/.claude.json`, so chats would start without the account's settings.
+
+A deck with `launch=agent` (an account logged in at the Mac, usually the owner) keeps its own `rclaude` and the Keychain.
+
+To update the live code from `main` without the installer: `sudo ./setup-deploy.sh [--kit <folder>]` once, which installs `deploy.sh` as `/usr/local/libexec/session-deck-deploy` and lets you run it without a password, then `sudo -n /usr/local/libexec/session-deck-deploy` after each change. It copies what is committed on `main` in both repos, refuses symlinks, checks the Python compiles and restarts every deck. Run `deploy.sh` straight from the repo with `DECK_LIVE=<folder>` (and `DECK_KIT=<folder>` if the kit isn't next to it) to try it on a scratch folder: as you, with nothing restarted.
+
 `sudo ./install-multiuser.sh --uninstall` removes it all.
 
 ## Engines
@@ -123,7 +135,7 @@ Worth knowing:
 
 Settings › Connections signs in to the accounts behind the engines from the phone, with no terminal. Each card shows only when its engine is installed:
 
-- **Claude** (`rotate`) lists Claude Rotate's accounts in the order chats use them, with each one's status and 5-hour and weekly use. Drag the handle (or use the arrow keys on it) to reorder. Sign in again renews the main account's login. Add fallback account, or Add token on an account without one, makes a long-lived token with `claude setup-token` and hands it straight to `rclaude add-token` on its standard input; the token is never shown, logged or saved anywhere else. Remove deletes a fallback account and its saved token.
+- **Claude** (`rotate`) lists Claude Rotate's accounts in the order chats use them, with each one's status and 5-hour and weekly use. Drag the handle (or use the arrow keys on it) to reorder. Sign in again renews the main account's login. Add fallback account, or Add token on an account without one, makes a long-lived token with `claude setup-token` and hands it straight to `rclaude add-token` on its standard input; the token is never shown, logged or saved anywhere else. Remove deletes a fallback account and its saved token. With no `~/.config/claude-rotate/accounts.json` yet, it offers Set up Claude Rotate instead, which runs `rclaude init`: one account, the Claude login already on the Mac.
 - **ChatGPT** (`codex`) signs Codex in with a device code: open the link, sign in to ChatGPT and enter the code the card shows. Once connected it shows your plan and use, and Sign out.
 - **OpenRouter** connects and disconnects as described above.
 
@@ -135,7 +147,8 @@ All optional, as environment variables:
 
 | Variable | Default | |
 |---|---|---|
-| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config folder, where the sessions and transcripts are |
+| `CLAUDE_CONFIG_DIR` | `~/.claude` | Claude Code's config folder, where the sessions and transcripts are. Leave it unset for `~/.claude`: chats inherit it, and Claude Code treats an explicit `~/.claude` as another profile |
+| `RCLAUDE_TOKEN_FILE`, `RCLAUDE_CONFIG`, `RCLAUDE_STATE_DIR` | unset | Claude Rotate's token file, config and state folder, passed on to every chat the deck starts (a LaunchDaemon deck needs `RCLAUDE_TOKEN_FILE`, as it can't use the Keychain) |
 | `DECK_TMUX_SOCKET` | `ssh,default` | tmux servers to look in (`tmux -L <name>`), in order |
 | `DECK_TMUX_SESSION` | `work` | the tmux session new chats open in |
 | `DECK_FOLDERS` | `~/projects` | where the new-chat folder picker starts |

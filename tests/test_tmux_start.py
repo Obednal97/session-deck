@@ -68,6 +68,21 @@ class NewServer(unittest.TestCase):
         self.assertEqual(T("show-options", "-v", "-t", "=x:", "@after"), "1")
         self.assertEqual(jobs(), [])
 
+    def test_rclaude_store_reaches_chats_in_a_server_started_elsewhere(self):
+        # A daemon deck sets RCLAUDE_TOKEN_FILE (it can't use the Keychain); a tmux server an SSH login started has never heard of it,
+        # and rclaude and its hooks look tokens up again in every chat
+        for k in ("RCLAUDE_TOKEN_FILE", "RCLAUDE_STATE_DIR"): os.environ.pop(k, None)
+        T("new-session", "-d", "-s", "work", "cat")
+        for k, v in (("RCLAUDE_TOKEN_FILE", "/x/tokens.json"), ("RCLAUDE_STATE_DIR", "/x/state")):
+            os.environ[k] = v; self.addCleanup(os.environ.pop, k, None)
+        out = self.cwd / "env.txt"; exe = self.cwd / "fake-rclaude"; exe.write_text(f"#!/bin/sh\nenv > {out}.tmp && mv {out}.tmp {out}\nexec sleep 30\n"); exe.chmod(0o755)
+        server.engine_exe = lambda e: str(exe); os.environ.pop("DECK_DRYRUN")
+        pane = server.start(str(self.cwd), "rotate", None); self.assertTrue(pane, pane)
+        end = time.time() + 10
+        while time.time() < end and not out.exists(): time.sleep(0.1)
+        env = out.read_text().splitlines()
+        self.assertIn("RCLAUDE_TOKEN_FILE=/x/tokens.json", env); self.assertIn("RCLAUDE_STATE_DIR=/x/state", env)
+
     def test_without_launchd_still_starts(self):  # a deck that can't reach launchd (a guest with no login session) starts the server itself, as before
         server.LAUNCHCTL = "/usr/bin/false"
         pane = server.start(str(self.cwd), "claude", None)

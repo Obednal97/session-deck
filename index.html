@@ -733,7 +733,8 @@ let ORM=null;const orModels=async()=>ORM&&Date.now()-ORM.at<6e5?ORM:(ORM={...awa
 const hasE=id=>CFG.engines.some(e=>e.id==id);let CC=null,FL=null;// CC: rclaude's accounts in order; FL: the open sign-in panel {kind,t,key}
 const DHI='<svg viewBox="0 0 24 24" fill=currentColor aria-hidden=true><circle cx=9 cy=6 r=1.6 /><circle cx=15 cy=6 r=1.6 /><circle cx=9 cy=12 r=1.6 /><circle cx=15 cy=12 r=1.6 /><circle cx=9 cy=18 r=1.6 /><circle cx=15 cy=18 r=1.6 /></svg>';
 async function ccUI(){const el=$('cclb');if(!el)return;let d;try{d=await api('/api/connections/claude')}catch(e){return el.innerHTML='<small class=orn>Couldn’t load the Claude accounts. Try again in a moment.</small>'}
- if(d.error)return el.innerHTML=`<small class=orn>${esc(d.error)}</small>`;CC=d.accounts;ccDraw()}
+ if(d.error)return el.innerHTML=`<small class=orn>${esc(d.error)}</small>`;if(d.setup){CC=null;return el.innerHTML='<button class=srow id=ccset><span>Set up Claude Rotate</span><i>›</i></button><small class=orn>Claude Rotate will start with the Claude account already signed in on this Mac as your first account. You can add fallback accounts and sign in again here afterwards.</small>'}
+ CC=d.accounts;ccDraw()}
 function ccDraw(){const el=$('cclb');if(!el||!CC)return;if(CD){CD.redraw=1;return}// not under the finger: once it's dropped
  const f=document.activeElement?.closest?.('.acr')?.dataset.n;
  el.innerHTML=`<div class=acl id=acl>${CC.map(a=>{const em=a.who?.email||a.email,st=a.who&&!a.who.signedIn?'signed out':a.auth=='token'&&a.token===false?'no token saved':a.until?'limited until '+a.until:a.status||'';
@@ -767,8 +768,9 @@ function flowDraw(force){const f=FL,el=f&&$(f.kind=='codex'?'cxf':'ccf');if(!el)
   :(d.url?`<a class=go href="${esc(d.url)}" target=_blank rel=noopener>Open sign-in page</a>`:`<small>${d.step=='code'?'The sign-in link didn’t come through. Cancel and try again.':'Starting…'}</small>`)+
    `<small>${f.kind=='claude-token'?'Sign in as the account you’re adding':'Sign in as the account you use for Claude'}, copy the code it shows, then paste it here.</small><div class=lr><input id=fcode placeholder="Paste the code" autocomplete=off autocapitalize=off autocorrect=off spellcheck=false enterkeyhint=go aria-label="Sign-in code"><button class=go data-fl=code${d.step=='code'?'':' disabled'}>${d.step=='working'&&d.url?'Checking…':'Send'}</button></div>`)+
   (d.step=='error'?'':'<button class=pick data-fl=cancel>Cancel</button>')+'</div>';if(t){$('fcode').value=t;$('fcode').focus()}}
-$('sbody').addEventListener('click',async e=>{const b=e.target.closest('[data-cc],[data-fl],#ccadd,#cxi,#cxo');if(!b)return;
+$('sbody').addEventListener('click',async e=>{const b=e.target.closest('[data-cc],[data-fl],#ccadd,#ccset,#cxi,#cxo');if(!b)return;
  if(b.id=='cxi')return flowGo('codex');
+ if(b.id=='ccset'){b.disabled=true;return api('/api/connections/claude/setup',{}).then(()=>{toast('Claude Rotate is set up.');usageAt=0;ccUI()},x=>{toast(x.reason||'Couldn’t set up Claude Rotate. Try again.');ccUI()})}
  if(b.id=='cxo'){if(!confirm('Sign out of ChatGPT? Codex chats stop working until you sign in again.'))return;return api('/api/connections/codex/logout',{}).then(()=>{toast('Signed out of ChatGPT.');cxUI()},x=>toast(x.reason||'Couldn’t sign out. Try again.'))}
  if(b.id=='ccadd'){const n=(prompt('Name for the fallback account (for example its email, or a short label)')||'').trim();if(!n)return;
   if(!/^[A-Za-z0-9._@][A-Za-z0-9._@-]{0,63}$/.test(n))return toast('Use letters, numbers, dots, dashes, underscores or @ in the name.');if(CC&&CC.some(a=>a.name==n))return toast('There’s already an account with that name.');

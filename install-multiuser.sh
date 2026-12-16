@@ -7,7 +7,9 @@
 #   sudo ./install-multiuser.sh --code ACCOUNT [HOURS]   one-time Face ID setup code for that account (default 24 h)
 #
 # Layout (all root-owned unless said):
-#   /usr/local/libexec/session-deck/          the code; no account can change code that runs as another
+#   /usr/local/libexec/session-deck/          the code; no account can change code that runs as another; with bin/ (claude-openrouter)
+#                                             and rotate/ (rclaude, from claude-statusline-kit next to this repo, or DECK_KIT), which
+#                                             every deck but a launch=agent one runs as its Claude Rotate and OpenRouter engines
 #   /usr/local/var/session-deck/router/       _sessiondeck only (0700): router.sock, which only root (tailscaled) can reach
 #   /usr/local/var/session-deck/<account>/    <account>:_sessiondeck 0710: deck.sock (0660), reachable by that account and the router
 #   /Library/LaunchDaemons/local.session-deck-router.plist      the router, as the hidden _sessiondeck account
@@ -19,7 +21,8 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 R="${DECK_SYSROOT:-}"   # tests only: install under a scratch root
 CODE="$R/usr/local/libexec/session-deck" RUN="$R/usr/local/var/session-deck" LD="$R/Library/LaunchDaemons"
 PY="${DECK_PYTHON:-/opt/homebrew/bin/python3}" SVC=_sessiondeck
-FILES="server.py router.py index.html sw.js manifest.webmanifest icons vendor"
+FILES="server.py router.py index.html sw.js manifest.webmanifest icons vendor bin"
+KIT="${DECK_KIT:-$(dirname "$HERE")/claude-statusline-kit}"
 CONF="$HERE/multiuser.conf" DRY=0 MODE=install HOURS=24
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -55,15 +58,21 @@ HOST="$(printf '%s\n' $GLOBAL | sed -n 's/^DECK_HOST=//p' | tail -1)"
 
 home_of() { dscl . -read "/Users/$1" NFSHomeDirectory 2>/dev/null | awk '{print $2}'; }
 launch_of() { echo "$USERS" | awk -v u="$1" '$1==u{for(i=3;i<=NF;i++) if($i=="launch=agent") print "agent"}'; }
-# env_of <account>: the deck's environment, one KEY=value per line; settings from the config win (later lines override)
+# env_of <account>: the deck's environment, one KEY=value per line; settings from the config win (later lines override).
+# CLAUDE_CONFIG_DIR stays unset (the deck reads ~/.claude anyway): set to ~/.claude, chats the deck starts would look for
+# ~/.claude/.claude.json instead of ~/.claude.json. A LaunchDaemon deck runs the shared rclaude and claude-openrouter, with
+# rclaude's tokens in a file, as a daemon can't use the login keychain; a launch=agent deck keeps the account's own commands.
 env_of() {
-  local u="$1" h line login kv
+  local u="$1" h line login kv engines
   h="$(home_of "$u")"; line="$(echo "$USERS" | awk -v u="$u" '$1==u')"; login="$(echo "$line" | awk '{print $2}')"
+  engines="rotate=$CODE/rotate/rclaude,claude,local,openrouter=$CODE/bin/claude-openrouter,codex"
+  [ "$(launch_of "$u")" = agent ] && engines="rotate,claude,local"
   printf '%s\n' "HOME=$h" "USER=$u" "LOGNAME=$u" "LANG=en_US.UTF-8" \
     "PATH=$h/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin" \
-    "CLAUDE_CONFIG_DIR=$h/.claude" "DECK_SECRETS=$h/.config/session-deck" "DECK_ENGINES=rotate,claude,local" \
+    "DECK_SECRETS=$h/.config/session-deck" "DECK_ENGINES=$engines" \
     "DECK_TMUX_SOCKET=ssh,default" "DECK_TMUX_SESSION=work" "DECK_PORT=0" "DECK_SOCKET=$RUN/$u/deck.sock" \
     "DECK_HOSTS=$HOST,${HOST%%.*}" "DECK_RP_ID=$HOST" "DECK_ORIGIN=https://$HOST" "DECK_TS_USER=$login"
+  [ "$(launch_of "$u")" = agent ] || echo "RCLAUDE_TOKEN_FILE=$h/.config/claude-rotate/tokens.json"
   for kv in $(echo "$line" | cut -d' ' -f3-); do
     case "$kv" in launch=*) ;; *=*) echo "${kv%%=*}=$(echo "${kv#*=}" | sed "s#^~#$h#")" ;; esac
   done
@@ -157,6 +166,10 @@ fi
 
 say "== 2. Code in $CODE"
 stage="$(mktemp -d)"; (cd "$HERE" && cp -R $FILES "$stage/") || die "can't copy the code from $HERE"
+if [ -f "$KIT/rotate/rclaude" ]; then  # Claude Rotate for the decks that don't have their own (deploy.sh keeps it up to date from the kit's main)
+  mkdir "$stage/rotate" && cp -R "$KIT/rotate/rclaude" "$KIT/rotate/claude_rotate" "$stage/rotate/" || die "can't copy rclaude from $KIT"
+  find "$stage/rotate" -name __pycache__ -prune -exec rm -rf {} +
+else say "  no claude-statusline-kit at $KIT (set DECK_KIT): the decks' Claude Rotate engine stays hidden"; fi
 if [ -d "$CODE" ] && diff -rq "$stage" "$CODE" >/dev/null 2>&1; then say "  unchanged"
 else
   say "  $( [ -d "$CODE" ] && echo "update: $(diff -rq "$stage" "$CODE" 2>/dev/null | wc -l | tr -d ' ') file(s) differ" || echo new)"

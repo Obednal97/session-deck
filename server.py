@@ -877,11 +877,13 @@ def rclaude(*a, inp=None):
     try: return subprocess.run([exe, *a], input=inp, capture_output=True, text=True, timeout=30) if exe else None
     except (OSError, subprocess.TimeoutExpired): return None
 
-def rotate_list():
-    """`rclaude accounts --json`: its tiers in rotation order, or None (a config error, or no rclaude)."""
+def rotate_list(missing=False):
+    """`rclaude accounts --json`: its tiers in rotation order, or None (a config error, or no rclaude). missing=True: whether it said there's
+    no accounts.json yet instead."""
     r = rclaude("accounts", "--json")
-    try: d = json.loads(r.stdout) if r and r.returncode == 0 else None
-    except ValueError: return None
+    try: d = json.loads(r.stdout) if r and (r.returncode == 0 or missing) else None
+    except ValueError: d = None
+    if missing: return isinstance(d, dict) and d.get("missing") is True
     return [a for a in d if isinstance(a, dict) and isinstance(a.get("name"), str)] if isinstance(d, list) else None
 
 def said(r, n=200):  # a CLI's own last line, for the page; anything shaped like a Claude token hidden, in case one is ever echoed
@@ -904,7 +906,8 @@ def acc_fresh(): _acc[0] = _mod[0] = 0; _who.clear()  # after anything changes r
 def claude_conn():
     """The Claude card: rclaude's tiers in order, each with its use from `rclaude status`; the first login tier is the one Sign in again renews."""
     rows = rotate_list()
-    if rows is None: return {"error": "Claude Rotate couldn't list its accounts. Check its config."}
+    if rows is None:  # first run: no accounts.json yet, so the card offers `rclaude init` (the login already on this Mac as the first account)
+        return {"setup": True} if rotate_list(missing=True) else {"error": "Claude Rotate couldn't list its accounts. Check its config."}
     use, renew, out = {a["name"]: a for a in accounts()}, True, []
     for a in rows:
         u, login = use.get(a["name"], {}), a.get("auth") == "login"
@@ -913,6 +916,10 @@ def claude_conn():
         if login: x.update(who=claude_who(a["config_dir"] if isinstance(a.get("config_dir"), str) else None), renew=renew); renew = False
         out.append(x)
     return {"accounts": out}
+
+def claude_setup():
+    r = rclaude("init"); acc_fresh()
+    return (200, None) if r and r.returncode == 0 else (409, said(r) or "Claude Rotate couldn't be set up.")
 
 def claude_order(names):
     if not (isinstance(names, list) and 0 < len(names) <= 50 and all(isinstance(n, str) and ACCT.fullmatch(n) for n in names) and len(set(names)) == len(names)):
@@ -926,15 +933,15 @@ def claude_remove(name):
     r = rclaude("remove", name); acc_fresh()
     return (200, None) if r and r.returncode == 0 else (409, said(r) or "Claude Rotate didn't remove it.")
 
-def codex_conn():
-    try: r = subprocess.run([engine_exe("codex"), "login", "status"], capture_output=True, text=True, timeout=15)
+def codex_conn():  # codex runs in HOME: it reads config from the folder it runs in, and fails on one this account can't read
+    try: r = subprocess.run([engine_exe("codex"), "login", "status"], capture_output=True, text=True, timeout=15, cwd=HOME)
     except (OSError, subprocess.TimeoutExpired): r = None
     on = bool(r) and r.returncode == 0 and bool(re.search(r"^Logged in\b", r.stdout + "\n" + r.stderr, re.M))
     u = codex_usage() if on else None
     return {"connected": on, "plan": (u or {}).get("plan"), "usage": u}
 
 def codex_logout():
-    try: r = subprocess.run([engine_exe("codex"), "logout"], capture_output=True, text=True, timeout=15)
+    try: r = subprocess.run([engine_exe("codex"), "logout"], capture_output=True, text=True, timeout=15, cwd=HOME)
     except (OSError, subprocess.TimeoutExpired): r = None
     _cdx[0] = 0; return bool(r) and r.returncode == 0
 
@@ -1034,7 +1041,7 @@ def flow_start(kind, b):
             return 409, "A sign-in is already running. Finish it or cancel it first."
         sess = "auth-" + secrets.token_hex(5)  # a small scrollback, as an ended pane shows only that it ended; it goes with the session
         try: r = tmux_new(AUTH_SOCK, "start-server", ";", "set-option", "-g", "remain-on-exit", "on", ";", "set-option", "-g", "history-limit", "200", ";",
-                          "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", sess, "-x", "200", "-y", "50", *env, *argv)
+                          "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", sess, "-c", str(HOME), "-x", "200", "-y", "50", *env, *argv)
         except (OSError, subprocess.TimeoutExpired): r = None
         if not (r or "").strip().startswith("%"):
             atm("kill-session", "-t", f"={sess}")
@@ -1083,6 +1090,9 @@ def claude_args(engine, perm, model, effort, name, resume, fork, sid=None):
     return a
 
 LAUNCHCTL = "launchctl"
+# Where rclaude keeps its tokens, config and state, when the deck's environment says (a launchd daemon can't use the Keychain, so it sets
+# RCLAUDE_TOKEN_FILE): every chat gets them, as rclaude and its hooks look tokens up again in each one
+CHAT_ENV = ("RCLAUDE_TOKEN_FILE", "RCLAUDE_CONFIG", "RCLAUDE_STATE_DIR")
 def tmux_new(sock, *args):
     """`tmux -L sock new-session ... -P`, its output. When that server isn't running yet, it starts through launchd: macOS holds the app
     that started a process responsible for its privacy grants, and started from here that's this deck's python3, which has none, so every
@@ -1126,6 +1136,7 @@ def start(cwd, engine, resume, fork=False, perm="bypass", model=None, effort=Non
     account = str(account or "")  # rclaude --account pins the chat to one plan; only a name `rclaude status` lists
     if account and (engine != "rotate" or account not in {a["name"] for a in accounts()}): return None
     if engine == "codex" and (resume or system): return None  # past chats are Claude's transcripts
+    env = [x for k in CHAT_ENV if os.environ.get(k) for x in ("-e", f"{k}={os.environ[k]}")]  # also into a tmux server started without them
     cmd = [exe] + (CODEX_PERMS[perm] + cx if engine == "codex" else (["--account", account] if account else []) + a)
     if worktree and not resume and is_git(cwd): cmd.append("--worktree")
     if system: cmd += ["--append-system-prompt", system]
@@ -1135,9 +1146,9 @@ def start(cwd, engine, resume, fork=False, perm="bypass", model=None, effort=Non
     sock = next((s for s in TMUX_SOCKS if s in sockets()), TMUX_SOCKS[-1])  # the first running server; a new one only if none is
     target = os.environ.get("DECK_TMUX_SESSION", "work")  # new chats become windows in this session
     if subprocess.run(["tmux", "-L", sock, "has-session", "-t", f"={target}"], capture_output=True).returncode:
-        r = tmux_new(sock, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", target, "-c", cwd, "-n", name, *full)
+        r = tmux_new(sock, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", target, "-c", cwd, "-n", name, *env, *full)
     else:
-        r = run("tmux", "-L", sock, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={target}:", "-c", cwd, "-n", name, *full)
+        r = run("tmux", "-L", sock, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={target}:", "-c", cwd, "-n", name, *env, *full)
     _live[0] = _rch[0] = 0; _socks.pop(sock, None)  # the chat may have started a new tmux server
     return f"{sock}.{r.strip()[1:]}" if r.strip().startswith("%") else None
 
@@ -3760,6 +3771,7 @@ class H(BaseHTTPRequestHandler):
             if not act and limited(("auth-flow",), 10, 600): return self.send(429, {"error": "Too many sign-ins started. Wait ten minutes."})
             code, err = flow_code(k, b.get("code")) if act else flow_start(k, b)
             return self.send(code or 200, {"error": err} if err else {"ok": True})
+        if self.path == "/api/connections/claude/setup": code, err = claude_setup(); return self.send(code, {"error": err} if err else {"ok": True})
         if self.path in ("/api/connections/claude/order", "/api/connections/claude/remove"):
             b = body if isinstance(body, dict) else {}
             code, err = claude_order(b.get("names")) if self.path.endswith("/order") else claude_remove(b.get("name"))

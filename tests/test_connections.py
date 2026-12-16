@@ -30,6 +30,7 @@ case "$1" in
   models) echo '{{}}';;
   add-token) cat > $L/rclaude.stdin; exit $(cat $L/add.rc 2>/dev/null || echo 0);;
   remove|order) [ -f $L/$1.msg ] && cat $L/$1.msg >&2; exit $(cat $L/$1.rc 2>/dev/null || echo 0);;
+  init) [ -f $L/init.msg ] && {{ cat $L/init.msg >&2; exit 2; }}; mv $L/init.json $L/accounts.json; rm -f $L/accounts.rc; echo Created;;
 esac
 """
 CLAUDE = f"""L={LOG}
@@ -57,6 +58,7 @@ if [ "$1" = "setup-token" ]; then
 fi
 """
 CODEX = f"""L={LOG}
+pwd > $L/codex.cwd
 case "$1 $2" in
   "login status") [ -f $L/codex.on ] && {{ echo "Logged in using ChatGPT"; exit 0; }}; echo "Not logged in"; exit 1;;
   "logout ") rm -f $L/codex.on; echo "Successfully logged out"; exit 0;;
@@ -144,6 +146,19 @@ class Accounts(Base):
     def test_config_error(self):
         (LOG / "accounts.json").write_text('{"error": "bad config"}'); (LOG / "accounts.rc").write_text("2")
         c, d = self.req("/api/connections/claude"); self.assertEqual(c, 200); self.assertIn("couldn't list", d["error"])
+    def test_first_run_setup(self):  # no accounts.json yet: the card offers to set Claude Rotate up on the account signed in here
+        (LOG / "accounts.json").write_text('{"error": "no config at /x/accounts.json", "missing": true}'); (LOG / "accounts.rc").write_text("2")
+        (LOG / "init.json").write_text(json.dumps(accounts_json(None)[:1]))
+        self.assertEqual(self.req("/api/connections/claude"), (200, {"setup": True}))
+        self.assertEqual(self.req("/api/connections/claude/setup", {}), (200, {"ok": True}))
+        self.assertIn(["init"], self.calls())
+        c, d = self.req("/api/connections/claude"); self.assertEqual((c, [a["name"] for a in d["accounts"]]), (200, ["main"]))
+    def test_first_run_setup_refused(self):
+        (LOG / "init.msg").write_text("rclaude: /x/accounts.json already exists; nothing was changed\n")
+        c, d = self.req("/api/connections/claude/setup", {}); self.assertEqual(c, 409); self.assertIn("already exists", d["error"])
+        self.assertEqual(self.req("/api/connections/claude/setup", {}, origin=False)[0], 403)
+        server.ENGINES = {k: v for k, v in self.engines.items() if k != "rotate"}
+        n = len(self.calls()); self.assertEqual(self.req("/api/connections/claude/setup", {})[0], 404); self.assertEqual(len(self.calls()), n)
     def test_order(self):
         server.accounts(); self.assertIsNotNone(server._acc[1])
         c, d = self.req("/api/connections/claude/order", {"names": ["work", "main", "spare"]}); self.assertEqual((c, d), (200, {"ok": True}))
@@ -318,6 +333,9 @@ class Codex(Base):
         c, d = self.req("/api/connections/codex"); self.assertEqual((c, d["connected"], d["plan"], d["usage"]["week"]), (200, True, "plus", 40.0))
         self.assertEqual(self.req("/api/connections/codex/logout", {}), (200, {"ok": True}))
         self.assertFalse(self.req("/api/connections/codex")[1]["connected"])
+    def test_runs_in_home(self):  # never the deck's own folder: codex reads config from the folder it runs in, and another account may not be able to
+        self.req("/api/connections/codex"); self.assertEqual((LOG / "codex.cwd").read_text().strip(), os.path.realpath(server.HOME))
+        self.req("/api/connections/codex/signin", {}); self.wait("codex", {"link"}); self.assertEqual((LOG / "codex.cwd").read_text().strip(), os.path.realpath(server.HOME))
     def test_device_flow_error(self):
         self.req("/api/connections/codex/signin", {}); self.wait("codex", {"link"})
         (LOG / "codex.approve").write_text("no"); d = self.wait("codex", {"error"}); self.assertIn("expired", d["text"])

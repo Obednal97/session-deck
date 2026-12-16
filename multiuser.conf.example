@@ -7,7 +7,9 @@ DECK_HOST=mac.your-tailnet.ts.net
 #
 # One line per account:  <macOS account>  <Tailscale login>  [KEY=value ...]
 #   Any server.py setting can follow and overrides the default the installer gives. Defaults for each account:
-#     DECK_ENGINES=rotate,claude,local (each shown only if installed for that account)  CLAUDE_CONFIG_DIR=~/.claude  DECK_SECRETS=~/.config/session-deck
+#     DECK_ENGINES=rotate=<code>/rotate/rclaude,claude,local,openrouter=<code>/bin/claude-openrouter,codex (each shown only if installed)
+#     RCLAUDE_TOKEN_FILE=~/.config/claude-rotate/tokens.json (a LaunchDaemon can't use the login keychain)  DECK_SECRETS=~/.config/session-deck
+#     A launch=agent account gets DECK_ENGINES=rotate,claude,local (its own commands) and no RCLAUDE_TOKEN_FILE instead.
 #     DECK_TMUX_SOCKET=ssh,default  DECK_TMUX_SESSION=work  DECK_PORT=0 (no local port; the socket only)
 #   launch=agent runs that deck in the account's own login session (a LaunchAgent) instead of a LaunchDaemon. Use it
 #   only for an account that is logged in at the Mac (the owner): its tmux, keychain and privacy grants live there.
