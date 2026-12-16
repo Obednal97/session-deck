@@ -121,6 +121,16 @@ class RichHelpersInNode(unittest.TestCase):
         self.assertEqual(got[3], ["Depart"])  # the header row is still drawn
         self.assertEqual(got[4], "sr")  # an untitled table keeps its hidden caption ("Table: Depart, Arrive")
 
+    def test_markdown_table_in_text(self):  # Aiva wrote a pipe table in her text and it showed as raw pipes (16 Dec 2026)
+        got = self.run_js(r"""const o=atxt('Pay HMRC:\n| What | Amount |\n|---|---:|\n| **CT61** 2023 | £617.94 |\n| a \\| b | £282.20 |\nAfter.\n\nx | y\n---'),
+          t=o[1].kids[0].kids[0],row=r=>r.kids.map(c=>[c.text,c.className||'']);
+          return [o.map(n=>n.tagName),row(t.kids[0].kids[0]),t.kids[1].kids.map(row),t.kids[1].kids[0].kids[0].kids[0].tagName,o[3].text]""")
+        self.assertEqual(got[0], ["P", "DIV", "P", "P"])  # the line after the rows is a paragraph again
+        self.assertEqual(got[1], [["What", ""], ["Amount", "r"]])
+        self.assertEqual(got[2], [[["CT61 2023", ""], ["£617.94", "r"]], [["a | b", ""], ["£282.20", "r"]]])
+        self.assertEqual(got[3], "STRONG")  # cells take inline markdown
+        self.assertEqual(got[4], "x | y---")  # a line of dashes under a header that doesn't match isn't a table
+
     def test_copy_text_is_the_lead_and_the_parts_drawn(self):
         got = self.run_js(r"""return avPlain('Aiva · Accounting: Receipts (2)',[{type:'table',title:'Receipts',columns:['#','Vendor','Amount'],
           rows:[[1,{text:'Acme',href:'https://acme.example/'},'£12.34'],[2,{text:'Bad',href:'javascript:x'},'unknown']],note:'and 1 more.'},
