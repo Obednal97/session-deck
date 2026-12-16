@@ -88,7 +88,7 @@ def cmd_send(a):
     c = find(a.chat); call("/api/send", {"pane": c["pane"], "text": a.text}); out(a, {"sent": c["pane"]}, f"Sent to {c['pane']}.")
 
 def cmd_wait(a):
-    c = saved(find(a.chat)); end = time.time() + a.timeout; grace = time.time() + SEEN_WAIT; mark = c.get("mtime"); seen = False
+    c = find(a.chat); end = time.time() + a.timeout; grace = time.time() + SEEN_WAIT; mark = c.get("mtime"); seen = False
     while True:
         c = next((x for x in chats() if x["pane"] == c["pane"]), None)
         if not c: die("That chat has ended.")
@@ -96,6 +96,7 @@ def cmd_wait(a):
         if c.get("attn") == "needs" or seen and not c.get("working") or time.time() >= grace and not seen: break
         if time.time() >= end: die(f"{c['pane']} is still working after {a.timeout} s.")
         time.sleep(POLL)
+    if not c.get("session") or c.get("engine") == "codex": return out(a, {"pane": c["pane"], "state": status(c), "catchup": None}, f"{c['pane']} ({status(c)})")  # nothing saved to summarise
     k, t = catchup_text(c, True); out(a, {"pane": c["pane"], "state": status(c), "catchup": k}, f"{c['pane']} ({status(c)})\n{t}")
 
 def finish(a, route, text):

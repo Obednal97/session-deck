@@ -123,9 +123,22 @@ class DeckCli(unittest.TestCase):
     def test_no_session_yet(self):
         CHATS.append(chat("ssh.7", "Fresh", session=None))
         try:
-            for c in ("read", "catchup", "wait"):
+            for c in ("read", "catchup"):
                 r = self.deck(c, "ssh.7"); self.assertEqual((r.returncode, r.stderr), (1, "That chat hasn't saved anything yet.\n"), c)
         finally: CHATS.pop()
+
+    def test_wait_uses_the_session_it_gets_later(self):
+        c = chat("ssh.8", "Late", session=None); CHATS.append(c); sid = "00000000-0000-0000-0000-0000000000a8"
+        def run(): time.sleep(0.5); c["working"] = True; time.sleep(0.6); c["working"] = False; c["session"] = sid
+        threading.Thread(target=run, daemon=True).start(); old = server.catchup
+        server.catchup = lambda s: {"asked": "A", "where": "W", "move": "M", "stale": False} if s == sid else None
+        try: r = self.deck("wait", "ssh.8", "--timeout", "20")
+        finally: CHATS.remove(c); server.catchup = old
+        self.assertEqual(r.returncode, 0, r.stderr); self.assertIn("Where it is: W", r.stdout)
+        CHATS.append(chat("ssh.8", "Never saved", session=None))
+        try: r = self.deck("wait", "ssh.8", "--timeout", "5")
+        finally: CHATS.pop()
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "ssh.8 (idle)"), r.stderr)
 
     def test_usage_percent(self):
         old = server.codex_usage; server.codex_usage = lambda: {"h5": 12, "week": 34}

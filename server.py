@@ -1449,7 +1449,7 @@ def done(pane):
     if w and "error" in w: return w
     if s.get("working"): return {"error": "It's still working. Stop it first, or wait."}
     if s.get("menu") or s.get("state") == "waiting": return {"error": "It's waiting for an answer. Answer it or end it first."}
-    others = [x for x in chats() if x["pane"] != pane and w and (c := os.path.realpath(x.get("cwd") or "")) and (c == os.path.realpath(w["path"]) or c.startswith(os.path.realpath(w["path"]) + "/"))]
+    others = [x for x in chats() if x["pane"] != pane and w and x.get("cwd") and (c := os.path.realpath(x["cwd"])) and (c == os.path.realpath(w["path"]) or c.startswith(os.path.realpath(w["path"]) + "/"))]
     tm(pane, "kill-pane", "-t", "{P}")  # not /exit: Claude Code asks what to do with the worktree
     ms = merge_state(w) if w else None  # after the chat has stopped, so nothing is written meanwhile
     sid = s.get("session")
@@ -1636,8 +1636,10 @@ def watch_once():
         if s.get("remote") and msg["body"] is None: threading.Thread(target=send, daemon=True).start()  # the reply comes over ssh: never hold the watcher
         else: send()
     for p in [p for p in WATCH if p not in {s["pane"] for s in live}]: del WATCH[p]
-    for p in [p for p in MERGES if p not in {s["pane"] for s in live}]: del MERGES[p]
-    for p, m in list(MERGES.items()):
+    for p in [p for p in MERGES if p not in {s["pane"] for s in live}]: MERGES.pop(p, None)
+    for p in list(MERGES):
+        m = MERGES.get(p)
+        if not m: continue
         w = WATCH.get(p); s = next((x for x in live if x["pane"] == p), None)
         if now - m["at"] > 7200: MERGES.pop(p, None); threading.Thread(target=finish_merge, args=(p, "the chat didn't finish getting ready in time."), daemon=True).start()
         elif s and w and not w["busy"] and attn(s) != "needs" and (wt := worktree_of(s.get("cwd") or "")) and merge_state(wt)["state"] == "ready": MERGES.pop(p, None); threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # a turn too short to see
