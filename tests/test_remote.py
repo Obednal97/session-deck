@@ -819,7 +819,7 @@ class Chats(unittest.TestCase):
         c = next(x for x in self.scan() if x["pane"] == pane)
         self.assertEqual((c["dropped"], c["session"]), (True, sid))
         typed, real = [], server.tm
-        server.tm = lambda key, *a, **k: (typed.append(a[0]) if a[0] in ("send-keys", "paste-buffer", "set-buffer") else None) or real(key, *a, **k); self.addCleanup(setattr, server, "tm", real)
+        server.tm = lambda key, *a, **k: (typed.append(a[0]) if a[0] in ("send-keys", "paste-buffer", "load-buffer") else None) or real(key, *a, **k); self.addCleanup(setattr, server, "tm", real)
         no = (409, {"error": "This chat isn't connected. Reconnect it first."})
         self.assertEqual(self.post("/api/key", {"pane": pane, "key": "Enter"}), no)
         self.assertEqual(self.post("/api/send", {"pane": pane, "text": "hunter2"}), no)

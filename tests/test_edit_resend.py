@@ -23,13 +23,13 @@ class Term:
         line = "\x1b[39m❯\xa0" + (f"\x1b[2m{self.hint}\x1b[0m" if self.hint and not self.box else self.box.replace("\n", "\n  "))
         busy = ["✶ Gusting… (1s · ↓ 31 tokens · thinking)"] if self.working else ["✻ Baked for 29s · done 7:57 AM"]
         return "\n".join(["  a reply", *busy, RULE, line, RULE, "  Cost: $0.05 | Day: $59.57", ""])
-    def __call__(self, key, *a, ok=False):
+    def __call__(self, key, *a, ok=False, inp=None):
         if a[0] == "capture-pane":
             if self.due is not None:
                 self.due -= 1
                 if self.due <= 0: self.box, self.due = self.restore, None
             s = self.screen(); return s if "-e" in a else re.sub(r"\x1b\[[0-9;]*m", "", s)
-        if a[0] == "set-buffer": self.buf = a[-1]
+        if a[0] == "load-buffer": self.buf = inp
         elif a[0] == "paste-buffer": self.box += self.buf
         elif a[0] == "send-keys":
             k = a[-1]; self.keys.append(k)
@@ -105,7 +105,7 @@ class Deliver(unittest.TestCase):
 
     def test_stop_that_doesnt_take_says_so(self):
         t, wait = Term(working=True), server.STOP_WAIT
-        server.tm = lambda k, *a, ok=False: t.keys.append(a[-1]) if a[0] == "send-keys" else t(k, *a, ok=ok)  # Esc goes unheard
+        server.tm = lambda k, *a, **kw: t.keys.append(a[-1]) if a[0] == "send-keys" else t(k, *a, **kw)  # Esc goes unheard
         try: server.STOP_WAIT = 0.3; self.assertIn("stop", server.stop_reply("t.1").lower())
         finally: server.STOP_WAIT = wait
 
@@ -180,5 +180,21 @@ class Retry(unittest.TestCase):
             ts = [threading.Thread(target=post) for _ in range(2)]; [x.start() for x in ts]; [x.join() for x in ts]
         finally: srv.shutdown(); srv.server_close(); [setattr(server, k, v) for k, v in old.items()]
         self.assertEqual(sent, ["Just say hi."]); self.assertEqual([s for s, _ in out], [200, 200])
+
+class LongPaste(unittest.TestCase):
+    def test_message_over_tmux_command_limit(self):
+        """tmux refuses a command over 16 KB, so a long message must reach the pane through stdin, in full."""
+        import shutil, subprocess
+        if not shutil.which("tmux"): self.skipTest("no tmux")
+        out, sock = Path(TMP, "pasted.txt"), "decklongtest"
+        subprocess.run(["tmux", "-L", sock, "new-session", "-d", "-x", "200", "-y", "50", f"stty raw -echo; cat > {out}"], check=True)
+        self.addCleanup(subprocess.run, ["tmux", "-L", sock, "kill-server"], capture_output=True)
+        pane = sock + "." + subprocess.run(["tmux", "-L", sock, "display", "-p", "#{pane_id}"], capture_output=True, text=True).stdout.strip()[1:]
+        time.sleep(0.5)  # raw mode, as Claude Code runs: a cooked tty holds a line until Enter and caps it at 1 KB
+        text = "".join(f"word{i} " for i in range(5000))  # ~39,000 characters
+        self.assertTrue(server.type_in(pane, text))
+        end = time.time() + 5
+        while time.time() < end and (not out.exists() or out.stat().st_size < len(text)): time.sleep(0.1)
+        self.assertEqual(out.read_text(), text)
 
 if __name__ == "__main__": unittest.main()

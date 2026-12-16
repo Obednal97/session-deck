@@ -192,11 +192,16 @@ def term_reaper():
         try: reattach()
         except Exception as e: print("reattach:", e, flush=True)
 
-def tm(key, *args, ok=False):
-    """Run tmux against the server and pane named by key ("ssh.63"); "{P}" in args becomes the pane target. With ok, whether it worked."""
+def tm(key, *args, ok=False, inp=None):
+    """Run tmux against the server and pane named by key ("ssh.63"); "{P}" in args becomes the pane target. With ok, whether it worked.
+    inp goes to tmux's stdin."""
     sock, n = key.rsplit(".", 1)
-    r = subprocess.run(["tmux", "-L", sock, *[f"%{n}" if a == "{P}" else a for a in args]], capture_output=True, text=True, timeout=8)
+    r = subprocess.run(["tmux", "-L", sock, *[f"%{n}" if a == "{P}" else a for a in args]], input=inp, capture_output=True, text=True, timeout=8)
     return r.returncode == 0 if ok else r.stdout
+
+def type_in(pane, t):
+    """Pastes t into the pane, as typed; whether it worked. Through stdin: tmux refuses a command over 16 KB, so t can't go as an argument."""
+    return tm(pane, "load-buffer", "-b", "deck", "-", inp=t, ok=True) and tm(pane, "paste-buffer", "-p", "-d", "-b", "deck", "-t", "{P}", ok=True)
 
 PANE_RE = r"[\w-]+\.\d+"
 
@@ -445,7 +450,7 @@ def deliver(pane, text, imgs=(), known=lambda: ()):
         if pane_screen(pane)["working"]: return "Not sent: Claude is working and there's text in the terminal's message box. Try again when it stops."
         CTRL_C[pane] = time.time(); tm(pane, "send-keys", "-t", "{P}", "C-c"); time.sleep(0.3)  # clears the box; a quick second Ctrl-C would exit
         if input_box(pane, typed=True): return "Not sent: couldn't clear the terminal's message box. Try again."
-    def paste(t): return tm(pane, "set-buffer", "-b", "deck", "--", t, ok=True) and tm(pane, "paste-buffer", "-p", "-d", "-b", "deck", "-t", "{P}", ok=True)
+    paste = lambda t: type_in(pane, t)
     ok = True
     if imgs:  # pasted on their own, the paths become [Image #N]; the text must be a separate paste after them
         ok = paste(" ".join(f'"{f}"' for f in imgs)); time.sleep(0.4)
@@ -2071,7 +2076,7 @@ def end_chat(pane):
     close_viewer(pane); s = pane_screen(pane)
     if s["menu"] or s["working"]: tm(pane, "send-keys", "-t", "{P}", "Escape"); time.sleep(0.8)
     tm(pane, "send-keys", "-t", "{P}", "C-c"); time.sleep(0.3)  # clears a draft (or a prompt Escape put back) so /exit is typed alone
-    tm(pane, "set-buffer", "-b", "deck", "--", "/exit"); tm(pane, "paste-buffer", "-p", "-d", "-b", "deck", "-t", "{P}")
+    type_in(pane, "/exit")
     time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter")
 
 SIRI, SIRI_LOCK = {}, threading.Lock()  # "pane": the Siri chat
@@ -3674,7 +3679,7 @@ class H(BaseHTTPRequestHandler):
         sc = pane_screen(pane)
         if sc["menu"]: return self.send(409, {"error": "Claude is asking a question. Answer it first."})
         if sc["login"]: return self.send(409, {"error": "Claude is waiting for you to sign in. Use the sign-in card."})
-        text = str(body.get("text", ""))[:20000]
+        text = str(body.get("text", ""))
         ag, c = None, next((x for x in chats() if x["pane"] == pane), {})
         fs, R = body.get("files", []), RUPL.get(pane, {}) if c.get("remote") else None  # a remote chat: only server paths its own uploads made
         files = attached(fs) if R is None else fs if isinstance(fs, list) and len(fs) <= 20 and all(isinstance(x, str) and x in R for x in fs) else None
@@ -3729,7 +3734,7 @@ class H(BaseHTTPRequestHandler):
             if body.get("claude") and (f and not remote_of(f) or live or h):
                 line = json.dumps({"type": "custom-title", "customTitle": name, "sessionId": sid}, separators=(",", ":")) + "\n"
                 if live:
-                    tm(pane, "set-buffer", "-b", "deck", "--", "/rename " + name); tm(pane, "paste-buffer", "-p", "-d", "-b", "deck", "-t", "{P}")
+                    type_in(pane, "/rename " + name)
                     time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter"); did.append("claude")
                 elif h:
                     try: r = ssh_run(h, f'C="${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}"; for f in "$C"/projects/*/{shlex.quote(sid)}.jsonl; do [ -f "$f" ] && break; done; [ -f "$f" ] && cat >> "$f"', line.encode(), 30)
@@ -3863,7 +3868,7 @@ class H(BaseHTTPRequestHandler):
                 if self.path == "/api/ssh/type":
                     t = body.get("text")
                     if not (isinstance(t, str) and 0 < len(t) <= 4096): return self.send(400, {"error": "Nothing to type."})
-                    ok = tm(term["pane"], "set-buffer", "-b", "deck", "--", t, ok=True) and tm(term["pane"], "paste-buffer", "-p", "-d", "-b", "deck", "-t", "{P}", ok=True)
+                    ok = type_in(term["pane"], t)
                     return self.send(200, {"ok": True}) if ok else self.send(400, {"error": "Couldn't type into that terminal."})
                 if self.path == "/api/ssh/get": return self.send(200, out_files([str(ssh_get(h, body.get("path")))])[0])
                 if self.path == "/api/ssh/installkey":
@@ -3888,7 +3893,7 @@ class H(BaseHTTPRequestHandler):
             code = body.get("code").strip() if isinstance(body.get("code"), str) else ""
             if not re.fullmatch(r"[\x21-\x7e]{1,500}", code): return self.send(400, {"error": "That code doesn't look right. Copy it again."})
             if (pane_screen(pane)["login"] or {}).get("step") != "code": return self.send(409, {"error": "Claude isn't asking for a code now."})
-            tm(pane, "set-buffer", "-b", "deck", "--", code); tm(pane, "paste-buffer", "-p", "-d", "-b", "deck", "-t", "{P}")
+            type_in(pane, code)
             time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter"); _live[0] = _rch[0] = 0
             return self.send(200, {"ok": True})
         if self.path == "/api/choose":
@@ -3924,7 +3929,7 @@ class H(BaseHTTPRequestHandler):
                 if not a or a["options"][idx:idx + 1] == m["options"][idx:idx + 1]:  # Tab didn't open the note: send nothing
                     _live[0] = _rch[0] = 0; return self.send(409, {"error": "Couldn't add a note to that option. Check the question and try again."})
             if text is not None:
-                time.sleep(0.15); tm(pane, "set-buffer", "-b", "deck", "--", text); tm(pane, "paste-buffer", "-p", "-d", "-b", "deck", "-t", "{P}")
+                time.sleep(0.15); type_in(pane, text)
             time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter"); _live[0] = _rch[0] = 0
             return self.send(200, {"ok": True})
         if self.path == "/api/key" and body.get("key") == "SendNow":  # Claude Code's chat:sendNow (ctrl+x ctrl+s)
