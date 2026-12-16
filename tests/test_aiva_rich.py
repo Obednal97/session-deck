@@ -122,12 +122,12 @@ class RichHelpersInNode(unittest.TestCase):
         self.assertEqual(got[4], "sr")  # an untitled table keeps its hidden caption ("Table: Depart, Arrive")
 
     def test_markdown_table_in_text(self):  # Aiva wrote a pipe table in her text and it showed as raw pipes (16 Dec 2026)
-        got = self.run_js(r"""const o=atxt('Pay HMRC:\n| What | Amount |\n|---|---:|\n| **CT61** 2023 | £617.94 |\n| a \\| b | £282.20 |\nAfter.\n\nx | y\n---'),
+        got = self.run_js(r"""const o=atxt('Totals:\n| What | Amount |\n|---|---:|\n| **Rent** 2023 | £100.00 |\n| a \\| b | £25.50 |\nAfter.\n\nx | y\n---'),
           t=o[1].kids[0].kids[0],row=r=>r.kids.map(c=>[c.text,c.className||'']);
           return [o.map(n=>n.tagName),row(t.kids[0].kids[0]),t.kids[1].kids.map(row),t.kids[1].kids[0].kids[0].kids[0].tagName,o[3].text]""")
         self.assertEqual(got[0], ["P", "DIV", "P", "P"])  # the line after the rows is a paragraph again
         self.assertEqual(got[1], [["What", ""], ["Amount", "r"]])
-        self.assertEqual(got[2], [[["CT61 2023", ""], ["£617.94", "r"]], [["a | b", ""], ["£282.20", "r"]]])
+        self.assertEqual(got[2], [[["Rent 2023", ""], ["£100.00", "r"]], [["a | b", ""], ["£25.50", "r"]]])
         self.assertEqual(got[3], "STRONG")  # cells take inline markdown
         self.assertEqual(got[4], "x | y---")  # a line of dashes under a header that doesn't match isn't a table
 
