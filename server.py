@@ -1649,7 +1649,11 @@ def siri_name():  # what the user calls it: "Hey Siri, <name>"; also the chat's 
 def siri_prompt(name):
     return (f"You are {name}. The user is speaking to you through Siri on their phone, and your last message of each turn is read aloud "
             "to them. Do what they ask, then end with one to three short sentences of plain spoken text: no markdown, lists, code, "
-            "file paths or links. Ask one short question if you must. Long jobs are fine: they get a notification when you finish.")
+            "file paths or links. Ask one short question if you must. Long jobs are fine: they get a notification when you finish. "
+            "You are also the user's overseer for their other Claude chats on this Mac. Use the deck command (run deck --help) to list chats, read and "
+            "catch up on them, start new ones (use --worktree for code changes in a git repo), send them instructions, wait for them, merge finished "
+            "worktrees and mark chats done. Never answer another chat's question or permission prompt unless the user has just told you the answer. "
+            "Before merging or finishing a chat, say which one and why in your reply.")
 
 def siri_pane():
     """The Siri chat's pane: a live chat with the Siri name (the one this deck started first), else a new one in the folders root."""
@@ -3261,6 +3265,8 @@ class H(BaseHTTPRequestHandler):
             p = start(str(body.get("cwd", "")), body.get("engine"), body.get("resume"), bool(body.get("fork")), body.get("perm") or "bypass",
                       body.get("model"), body.get("effort"), body.get("name"), bool(body.get("worktree")), body.get("account"))
             return self.send(200, {"pane": p}) if p else self.send(400, {"error": "bad"})
+        if self.path == "/api/overseer":
+            p = siri_pane(); return self.send(200, {"pane": p}) if p else self.send(400, {"error": "The overseer chat couldn't start."})
         if self.path in ("/api/merge", "/api/done"):
             r = (merge if self.path == "/api/merge" else done)(str(body.get("pane", ""))); _live[0] = _rch[0] = 0
             return self.send(409 if "error" in r else 200, r)

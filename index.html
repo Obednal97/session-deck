@@ -332,8 +332,8 @@ pre a,.cmdout a{color:var(--c)}
 .hubhead{justify-content:space-between;gap:12px;margin-bottom:24px}
 .hub h2{font-size:clamp(27px,4vw,35px);letter-spacing:-.045em;margin:0;line-height:1.2}
 .hub h3{font-size:17px;letter-spacing:-.02em;margin:30px 0 6px}
-.hubhead button{gap:7px;padding:9px 15px;font-size:14px;border-radius:11px}
-.hubhead button::before{content:'+';font-size:20px;font-weight:400;line-height:1}
+.hubhead button{gap:7px;padding:9px 15px;margin-left:6px;font-size:14px;border-radius:11px}
+.hubhead #en::before{content:'+';font-size:20px;font-weight:400;line-height:1}
 /* A single desktop overview already has a title, navigation and New chat. */
 .col.solo:not(.rail) body:has(.hub) header{display:none}
 .col:not(.rail) .hubhead #en{display:none}
@@ -856,7 +856,7 @@ function home(){termSet(false);cur=null;AV.cf=null;document.body.classList.remov
  $('title').tabIndex=-1;$('title').removeAttribute('role');$('title').removeAttribute('title');
  $('jump').hidden=true;$('sab').hidden=true;
  $('main').innerHTML=`<div class=hub>
-  <div class=hubhead><h2>Sessions</h2><button class=go id=en>New chat</button></div>
+  <div class=hubhead><h2>Sessions</h2><span><button class=pick id=ov>Overseer</button> <button class=go id=en>New chat</button></span></div>
   <div id=hubList><div class=loading role=status>Loading sessions…</div></div>
   <button class=pick id=eo>Browse chats</button>
  </div>`;
@@ -1271,7 +1271,7 @@ const inF=new Set();function tick(f){if(document.hidden||Date.now()<retryAt||inF
 const wake=()=>{if(document.hidden)return;retryAt=0;if(cur){tick(poll);tick(draw)}if(!cur||cur.ro)tick(list)};
 document.addEventListener('visibilitychange',wake);addEventListener('online',wake);
 addEventListener('unhandledrejection',e=>{const x=e.reason;if(x&&x.st!=null)toast(x.st&&x.st<502?'That didn\'t work (error '+x.st+').':'Can\'t reach the Mac right now. Try again in a moment.')});
-$('main').addEventListener('click',async e=>{if(e.target.id=='eo')return openMenu();if(e.target.closest('#en'))return newChat();if(e.target.classList.contains('now')){e.target.disabled=true;e.target.textContent='Sending…';await api('/api/key',{pane:cur.pane,key:'SendNow'});return setTimeout(draw,800)}if(e.target.id=='more'){cur.n=(cur.n||60)+100;cur.grew=1;return draw()}const sa=e.target.closest('.sub');if(sa)return openAgent(sa.dataset.agent,sa.dataset.desc);const gh=e.target.closest('.tgh');if(gh){const g=gh.parentNode,body=g.lastChild;body.hidden=!body.hidden;cur.og=cur.og||new Set();body.hidden?cur.og.delete(g.dataset.g):cur.og.add(g.dataset.g);if(!body.hidden)body.querySelectorAll('img[data-src]').forEach(loadImg);return}const b=e.target.closest('.t>button:not(.sub)');if(b)b.nextSibling.hidden=!b.nextSibling.hidden});
+$('main').addEventListener('click',async e=>{if(e.target.id=='eo')return openMenu();if(e.target.closest('#en'))return newChat();if(e.target.id=='ov'){e.target.disabled=true;try{const p=(await api('/api/overseer',{},6e4)).pane;await list();visitSession(p)}catch(x){toast('Couldn’t start the overseer.')}e.target.disabled=false;return}if(e.target.classList.contains('now')){e.target.disabled=true;e.target.textContent='Sending…';await api('/api/key',{pane:cur.pane,key:'SendNow'});return setTimeout(draw,800)}if(e.target.id=='more'){cur.n=(cur.n||60)+100;cur.grew=1;return draw()}const sa=e.target.closest('.sub');if(sa)return openAgent(sa.dataset.agent,sa.dataset.desc);const gh=e.target.closest('.tgh');if(gh){const g=gh.parentNode,body=g.lastChild;body.hidden=!body.hidden;cur.og=cur.og||new Set();body.hidden?cur.og.delete(g.dataset.g):cur.og.add(g.dataset.g);if(!body.hidden)body.querySelectorAll('img[data-src]').forEach(loadImg);return}const b=e.target.closest('.t>button:not(.sub)');if(b)b.nextSibling.hidden=!b.nextSibling.hidden});
 $('sug').onclick=()=>{$('ta').value=$('sug').dataset.t;grow();$('sug').hidden=true;$('ta').focus()};
 /* images open large on click, tap or Space (like Quick Look); arrows step through the chat's images; Space, Esc or a click closes.
    In a split-view column the outer window shows them, so they fill the screen rather than the column */

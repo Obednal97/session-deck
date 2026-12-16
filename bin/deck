@@ -1,0 +1,115 @@
+#!/opt/homebrew/bin/python3
+"""deck: drive Session Deck's chats from a terminal or another chat (the overseer). Talks to the deck on 127.0.0.1 with its token."""
+import argparse, json, os, sys, time, urllib.error, urllib.request
+from pathlib import Path
+
+HOME = Path.home()
+PORT = int(os.environ.get("DECK_PORT", "8787"))
+SECRETS = Path(os.environ.get("DECK_SECRETS") or (HOME / ".secrets" if (HOME / ".secrets").is_dir() else HOME / ".config/session-deck"))
+BASE = f"http://127.0.0.1:{PORT}"
+
+def die(msg): sys.stderr.write(msg.rstrip("\n") + "\n"); sys.exit(1)
+
+def call(path, body=None, timeout=60):
+    try: tok = json.loads((SECRETS / "session-deck.json").read_text())["token"]
+    except (OSError, ValueError, KeyError): die(f"Couldn't read the token in {SECRETS / 'session-deck.json'}.")
+    rq = urllib.request.Request(BASE + path, None if body is None else json.dumps(body).encode(),
+                                {"X-Deck-Token": tok, "Origin": BASE, "Content-Type": "application/json"})
+    try:
+        with urllib.request.urlopen(rq, timeout=timeout) as r: return json.load(r)
+    except urllib.error.HTTPError as e:
+        try: msg = json.load(e).get("error")
+        except ValueError: msg = None
+        if e.code == 401: die(f"Session Deck refused the token in {SECRETS / 'session-deck.json'}.")
+        die(msg or f"Session Deck answered {e.code} to {path}.")
+    except (urllib.error.URLError, OSError): die(f"Session Deck isn't answering on 127.0.0.1:{PORT}.")
+
+def chats(): return call("/api/sessions")["live"]
+
+def find(ref):
+    cs = chats(); hit = [c for c in cs if c["pane"] == ref] or [c for c in cs if (c.get("title") or "").lower().startswith(ref.lower())]
+    if len(hit) == 1: return hit[0]
+    if hit: die(f"{ref!r} matches several chats:\n" + "\n".join(f"  {c['pane']}  {c['title']}" for c in hit) + "\nUse a pane.")
+    die(f"No chat matches {ref!r}. Run deck list.")
+
+def out(args, data, text):
+    print(json.dumps(data, indent=1) if args.json else text)
+
+def status(c): return "needs you" if c.get("attn") == "needs" else "working" if c.get("working") else c.get("attn") or "idle"
+
+def cmd_list(a):
+    cs = chats()
+    rows = [(c["pane"], status(c), c["title"], Path(c["cwd"] or "").name, (c.get("wt") or {}).get("branch") or "", c.get("move") or "") for c in cs]
+    out(a, cs, "\n".join("  ".join(x or "-" for x in r) for r in rows) or "No chats are running.")
+
+def cmd_read(a):
+    c = find(a.chat); its = call(f"/api/session/{c['session']}?n={max(a.n * 6, 30)}")["items"]
+    msgs = [i for i in its if i["role"] in ("user", "assistant") and i["kind"] == "text" and i["text"].strip()][-a.n:]
+    out(a, msgs, "\n\n".join(f"{'You' if m['role'] == 'user' else 'Claude'}: {m['text'].strip()}" for m in msgs))
+
+def catchup_text(c):
+    k = call(f"/api/catchup/{c['session']}")
+    return k, "\n".join(f"{l}: {k[f]}" for f, l in (("asked", "You asked"), ("where", "Where it is"), ("move", "Your move")) if k.get(f)) if k else "No catch-up yet."
+
+def cmd_catchup(a):
+    k, t = catchup_text(find(a.chat)); out(a, k, t)
+
+def folder(f):
+    p = Path(f).expanduser()
+    if not p.is_absolute() and not p.exists(): p = HOME / "projects" / f
+    if not p.is_dir(): die(f"{f} isn't a folder.")
+    return str(p.resolve())
+
+def cmd_start(a):
+    body = {"cwd": folder(a.folder), "engine": a.engine, "perm": "bypass", "model": a.model, "effort": a.effort, "name": a.name, "worktree": a.worktree}
+    pane = call("/api/new", body).get("pane"); end = time.time() + 30
+    while time.time() < end:
+        c = next((c for c in chats() if c["pane"] == pane), None)
+        if c and c.get("menu"): die(f"{pane} is asking: {c['menu'].get('question') or 'a question'}\nAnswer it in Session Deck, then deck send {pane} <text>.")
+        if c: break
+        time.sleep(1)
+    else: die(f"{pane} didn't start within 30 seconds.")
+    time.sleep(1)
+    call("/api/send", {"pane": pane, "text": a.prompt}); out(a, {"pane": pane}, pane)
+
+def cmd_send(a):
+    c = find(a.chat); call("/api/send", {"pane": c["pane"], "text": a.text}); out(a, {"sent": c["pane"]}, f"Sent to {c['pane']}.")
+
+def cmd_wait(a):
+    c = find(a.chat); end = time.time() + a.timeout
+    while True:
+        c = next((x for x in chats() if x["pane"] == c["pane"]), None)
+        if not c: die("That chat has ended.")
+        if not c.get("working") or c.get("attn") == "needs": break
+        if time.time() >= end: die(f"{c['pane']} is still working after {a.timeout} s.")
+        time.sleep(3)
+    time.sleep(1); k, t = catchup_text(c); out(a, {"pane": c["pane"], "state": status(c), "catchup": k}, f"{c['pane']} ({status(c)})\n{t}")
+
+def finish(a, route, word):
+    c = find(a.chat); r = call(route, {"pane": c["pane"]}); out(a, r, f"{word} {c['pane']}.")
+def cmd_merge(a): finish(a, "/api/merge", "Merged")
+def cmd_done(a): finish(a, "/api/done", "Finished")
+
+def cmd_usage(a):
+    u = call("/api/usage"); L = [f"{p['name']}: {p.get('status') or ''} 5h {p.get('h5')} week {p.get('week')}" for p in u.get("plans", [])]
+    if u.get("codex"): L.append(f"Codex: 5h {u['codex'].get('h5')} week {u['codex'].get('week')}")
+    out(a, u, "\n".join(L) or "No usage yet.")
+
+ap = argparse.ArgumentParser(prog="deck", description="Drive Session Deck's chats. A chat is a pane from deck list (ssh.42) or a unique title prefix.")
+sub = ap.add_subparsers(dest="cmd", required=True)
+def add(name, fn, help, *args, **kw):
+    p = sub.add_parser(name, help=help, description=help); p.add_argument("--json", action="store_true", help="raw JSON"); p.set_defaults(fn=fn)
+    for x, o in args: p.add_argument(x, **o)
+    return p
+chat_ = ("chat", {})
+add("list", cmd_list, "pane, state, title, project, worktree branch, your move")
+add("read", cmd_read, "the last n messages, plain text", chat_, ("-n", {"type": int, "default": 6}))
+add("catchup", cmd_catchup, "You asked / Where it is / Your move", chat_)
+add("start", cmd_start, "start a chat, wait until it is ready, send the prompt, print its pane", ("folder", {"help": "a path, or a name under ~/projects"}), ("prompt", {}),
+    ("--worktree", {"action": "store_true"}), ("--model", {}), ("--effort", {}), ("--engine", {}), ("--name", {}))
+add("send", cmd_send, "send text to a chat", chat_, ("text", {}))
+add("wait", cmd_wait, "block until the chat's turn ends or it needs you, then print its catch-up", chat_, ("--timeout", {"type": int, "default": 1800}))
+add("merge", cmd_merge, "merge a finished worktree chat", chat_)
+add("done", cmd_done, "mark a chat done", chat_)
+add("usage", cmd_usage, "each plan's 5-hour and weekly use")
+a = ap.parse_args(); a.fn(a)
