@@ -132,8 +132,8 @@ class Match(unittest.TestCase):
         server._cxpin.clear(); server._cxdlg.clear()
         self.t = time.time() - 600; day = time.strftime("%Y/%m/%d")
         self.mk = lambda n, dt, cwd=CWD, **k: rollout(f"01a20000-0000-7000-8000-0000000000{n}", day=day, cwd=cwd, ts=time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(self.t + dt)), **k)
-    def match(self, panes, starts):
-        with mock.patch.object(server, "started", lambda pid: self.t + starts[pid]): return server.codex_match(panes)
+    def match(self, panes, starts):  # panes: (index, pid, folder, held file, command line[, the chat name under its box])
+        with mock.patch.object(server, "started", lambda pid: self.t + starts[pid]): return server.codex_match([x + (None,) * (6 - len(x)) for x in panes])
 
     def test_pairs_by_start_time_and_folder(self):
         a, b = self.mk("a1", 4), self.mk("a2", 64)
@@ -162,9 +162,20 @@ class Match(unittest.TestCase):
 
     def test_start_up_question_moves_the_window(self):
         a = self.mk("e1", 90)  # the update question sat for a minute and a half
-        self.assertEqual(self.match([(0, 1, CWD, None, "codex")], {1: 0}), {0: None})  # a record it could be, outside its window
-        server._cxdlg[1] = self.t + 88
+        self.assertEqual(self.match([(0, 1, CWD, None, "codex")], {1: 0}), {})  # nothing in its own window: the start screen, not "can't tell"
+        server._cxdlg[1] = self.t + 88; self.mk("e2", 3)  # last seen at 88 s: the window is 86-98 s, so a chat begun near the start isn't its
         self.assertEqual(self.match([(0, 1, CWD, None, "codex")], {1: 0}), {0: a})
+
+    def test_new_chat_inside_codex_drops_the_match(self):
+        CH.mkdir(parents=True, exist_ok=True); (CH / "session_index.jsonl").write_text(json.dumps({"id": "01a20000-0000-7000-8000-0000000000g1", "thread_name": "Tidy the notes"}) + "\n")
+        a = self.mk("g1", 4); pane = lambda n: [(0, 1, CWD, None, "codex", n)]
+        self.assertEqual(self.match(pane(None), {1: 0}), {0: a})  # before Codex names it
+        self.assertEqual(self.match(pane("Tidy the\u2026"), {1: 0}), {0: a})  # its name, cut short under the box
+        self.assertEqual(self.match(pane(None), {1: 0}), {0: a})  # /new: once could be a read between Codex naming it and showing the name
+        self.assertEqual(self.match(pane(None), {1: 0}), {0: None})  # twice: its chat changed, so not the old history
+        b = self.mk("g2", 601)  # the new chat began after the old one was last showing (now, ~600 s in)
+        self.assertEqual(self.match(pane(None), {1: 0}), {0: b})
+        self.assertEqual(self.match(pane("Something else"), {1: 0}), {0: b}); self.assertEqual(self.match(pane("Something else"), {1: 0}), {0: None})  # /resume
 
     def test_proc_reads_cwd_and_open_rollout_from_one_lsof(self):
         mine = self.mk("f1", 0)
@@ -307,7 +318,7 @@ class Menus(unittest.TestCase):
     def test_screen(self):
         with mock.patch.object(server, "tm", lambda *a, **k: WORKING), mock.patch.object(server, "perm_plain", lambda m: None):
             s = server.codex_screen("x.1")
-        self.assertEqual((s["working"], s["status"], s["menu"], s["state"], s["model"]), (True, "Working (8s)", None, None, "Example-Model default"))
+        self.assertEqual((s["working"], s["status"], s["menu"], s["state"], s["model"], s["thread"]), (True, "Working (8s)", None, None, "Example-Model default", "Check the build"))
         with mock.patch.object(server, "tm", lambda *a, **k: APPROVE), mock.patch.object(server, "perm_plain", lambda m: {"what": "w", "options": []}):
             s = server.codex_screen("x.1")
         self.assertEqual((s["working"], s["state"], s["menu"]["plain"]), (False, "waiting", {"what": "w", "options": []}))

@@ -597,7 +597,7 @@ def codex_screen(key):
     st = re.findall(r"^\S (.+?) \((\S+) • esc to interrupt\)", plain, re.M)
     foot = (re.findall(r"^\u2500{20,}\n {2}(\S.* \u00b7 .*)$", plain, re.M) or [""])[-1].split(" \u00b7 ")  # under its box: "Model effort · folder · chat name"
     return {"menu": menu, "login": None, "working": not ask and "esc to interrupt" in plain, "status": f"{st[-1][0]} ({st[-1][1]})" if st else None,
-            "suggestion": None, "model": foot[0] or None, "ctx": None, "perm": None, "state": "waiting" if ask else None}
+            "suggestion": None, "model": foot[0] or None, "ctx": None, "perm": None, "state": "waiting" if ask else None, "thread": foot[2].strip() if len(foot) > 2 else None}
 
 def screen(pane):
     """The pane's screen as /api/status, the answer buttons and sending read it: Codex's parse for a Codex chat, else Claude's."""
@@ -710,42 +710,55 @@ def codex_proc(pid):
         elif l[:1] == "n" and re.search(r"/sessions/\d{4}/\d\d/\d\d/rollout-[^/]+\.jsonl$", l): rf = Path(l[1:])
     return cwd, rf
 
-_cxpin, _cxdlg = {}, {}  # Codex pid -> its rollout once known; pid -> when it last showed a start-up question (folder trust, update)
+_cxpin, _cxdlg = {}, {}  # Codex pid -> {f: its rollout, or None once its chat changed; ok: when it last showed that chat; odd: once it didn't};
+# pid -> when its chat can have just begun (Codex starts one when its start-up question goes, or on /new or /fork)
 def started(pid): return time.time() - age(pid)
 
 def codex_match(panes):
-    """{index: rollout, or None when it can't tell} for [(index, pid, folder, the rollout it has open, its command line)]. Never a guess:
-    the id `codex resume` was given, the file the process holds open (a chat run off Codex's shared background server), a match made
-    before (kept per pid), else the one chat Codex's terminal app began in its folder within 10 s of the process starting or its start-up
-    question going (the shared server starts the chat then, but only writes the file at the first message), when that file fits no other
-    pane and no other file fits it. A pane with a record it could be but no single answer gets None, so the page says so."""
-    live = {x[1] for x in panes}
+    """{index: rollout, or None when it can't tell} for [(index, pid, folder, the rollout it has open, its command line, the chat name
+    under its box)]. Never a guess: the id `codex resume` was given, the file the process holds open (a chat run off Codex's shared
+    background server), a match made before while its name still shows, else the one chat Codex's terminal app began in its folder
+    within 10 s of the process starting or of when its chat could have begun (the shared server starts the chat then, but only writes
+    the file at the first message), when that file fits no other pane and no other file fits it. A pane gets None when a record in its
+    own window has no single answer, or its chat changed (/new, /resume) and nothing fits yet, so the page says so."""
+    now, live = time.time(), {x[1] for x in panes}
     for d in (_cxpin, _cxdlg):
         for p in [p for p in list(d) if p not in live]: d.pop(p, None)  # list(): another request may be matching too
     got, rest = {}, []
-    for i, p, c, f, cmd in panes:
+    for i, p, c, f, cmd, name in panes:
+        pin = _cxpin.get(p) or {}
+        if pin.get("f") and not f:
+            n, t = (name or "").rstrip("\u2026"), codex_titles(pin["f"])[0] or ""  # a long name is cut with …
+            if t.startswith(n) if n else not t: pin.update(ok=now, odd=False)
+            elif pin["odd"]: _cxdlg[p], pin["f"], pin["was"] = pin["ok"], None, pin["f"]  # its chat changed: match afresh from when the old one last showed
+            else: pin["odd"] = True  # once may be a read between Codex naming the chat and showing the name
         m = re.search(r"\bresume\s+([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\b", cmd or "")
-        f = f or _cxpin.get(p) or (m and find_file(m.group(1)))
-        if f: got[i] = _cxpin[p] = Path(f)
-        elif c: rest.append((i, p, os.path.realpath(c), started(p)))
+        f = f or pin.get("f") or (not pin and m and find_file(m.group(1)))
+        if f:
+            got[i] = f = Path(f)
+            if pin.get("f") != f: _cxpin[p] = {"f": f, "ok": now, "odd": False}
+        elif c: rest.append((i, p, os.path.realpath(c), _cxdlg.get(p) or started(p), p in _cxpin))
     if not rest: return got
-    taken = set(got.values()) | set(list(_cxpin.values()))
-    cands = [f for f in codex_rollouts(min(t for *_, t in rest) - 5) if f not in taken and codex_meta(f)["tui"]]
-    win = {i: (cwd, t0 - 2, max(t0, _cxdlg.get(p, 0)) + 10) for i, p, cwd, t0 in rest}
-    fits = {i: [f for f in cands if codex_meta(f)["cwd"] == cwd and lo <= codex_meta(f)["created"] <= hi] for i, (cwd, lo, hi) in win.items()}
-    for i, p, cwd, t0 in rest:
+    taken = set(got.values()) | {x.get(k) for x in list(_cxpin.values()) for k in ("f", "was")}  # was: the chat a pane moved off
+    cands = [f for f in codex_rollouts(min(t for *_, t, _ in rest) - 5) if f not in taken and codex_meta(f)["tui"]]
+    fits = {i: [f for f in cands if codex_meta(f)["cwd"] == cwd and t - 2 <= codex_meta(f)["created"] <= t + 10] for i, p, cwd, t, _ in rest}
+    for i, p, cwd, t, lost in rest:
         fs = fits[i]
-        if len(fs) == 1 and sum(fs[0] in v for v in fits.values()) == 1: got[i] = _cxpin[p] = fs[0]
-        elif fs or any(codex_meta(f)["cwd"] == cwd and codex_meta(f)["created"] >= t0 - 2 for f in cands): got[i] = None
+        if len(fs) == 1 and sum(fs[0] in v for v in fits.values()) == 1: got[i], _cxpin[p] = fs[0], {"f": fs[0], "ok": now, "odd": False}
+        elif fs or lost: got[i] = None
     return got
 
 def codex_title(f):
-    """A Codex chat's name as Codex shows it (the newest in its session_index.jsonl), else the first thing asked. Kept until either changes."""
+    """A Codex chat's name as Codex shows it, else the first thing asked."""
+    return next(filter(None, codex_titles(f)), None)
+
+def codex_titles(f):
+    """(its name in Codex's session_index.jsonl, the first thing asked), kept until either file changes."""
     try: m = (codex_home() / "session_index.jsonl").stat().st_mtime
     except OSError: m = 0
-    return cached(f, _codex_title, m)
+    return cached(f, _codex_titles, m)
 
-def _codex_title(f):
+def _codex_titles(f):
     sid, t = sid_of(f), None
     try:
         with open(codex_home() / "session_index.jsonl", encoding="utf8", errors="ignore") as fh:
@@ -754,7 +767,7 @@ def _codex_title(f):
                     try: t = json.loads(l).get("thread_name") or t
                     except ValueError: pass
     except OSError: pass
-    return t or next((i["text"].replace("\n", " ")[:80] for i in messages(f, 0) if i["role"] == "user" and i["kind"] == "text"), None)
+    return t, None if t else next((i["text"].replace("\n", " ")[:80] for i in messages(f, 0) if i["role"] == "user" and i["kind"] == "text"), None)
 
 _mod = [0, None]
 def account_models():
@@ -805,7 +818,7 @@ def _live_sessions():
             cx = [(p, c) for p, c in ds if re.match(r"(\S*/)?codex( |$)", c)]  # OpenAI's Codex: its rollout file is the transcript
             cx = next(((p, c) for p, c in cx if table.get(p, (0,))[0] not in {q for q, _ in cx}), None)  # the outermost, as for claude
             if cx:
-                cwd, rf = codex_proc(cx[0]); sc = codex_screen(pid_); cxs.append((len(out), cx[0], cwd, rf, cx[1]))
+                cwd, rf = codex_proc(cx[0]); sc = codex_screen(pid_); cxs.append((len(out), cx[0], cwd, rf, cx[1], sc.pop("thread")))
                 if (sc["menu"] or {}).get("mode") == "arrows": _cxdlg[cx[0]] = time.time()  # trust or update: Codex starts the chat once it's answered
                 out.append({"pane": pid_, "where": loc, "name": wname, "cwd": cwd or "", "engine": "codex", "plan": None, "pinned": False,
                             "file": None, "cmd": cx[1], **sc})
