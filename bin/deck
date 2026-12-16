@@ -112,6 +112,8 @@ def cmd_done(a): finish(a, "/api/done", finished)
 def cmd_usage(a):
     u = call("/api/usage"); L = [f"{p['name']}: {p.get('status') or ''} 5h {p.get('h5')} week {p.get('week')}" for p in u.get("plans", [])]
     if u.get("codex"): L.append(f"Codex: 5h {u['codex'].get('h5')}% week {u['codex'].get('week')}%")
+    o = u.get("openrouter")
+    if o: L.append(f"OpenRouter: ${o['usage']:.2f} used" + (f" of ${o['limit']:.2f}" if o.get("limit") is not None else ""))
     out(a, u, "\n".join(L) or "No usage yet.")
 
 ap = argparse.ArgumentParser(prog="deck", description="Drive Session Deck's chats. A chat is a pane from deck list (ssh.42) or a unique title prefix.")
@@ -130,5 +132,5 @@ add("send", cmd_send, "send text to a chat", chat_, ("text", {}))
 add("wait", cmd_wait, "block until the chat's turn ends or it needs you, then print its catch-up", chat_, ("--timeout", {"type": int, "default": 1800}))
 add("merge", cmd_merge, "merge a finished worktree chat", chat_)
 add("done", cmd_done, "mark a chat done", chat_)
-add("usage", cmd_usage, "each plan's 5-hour and weekly use")
+add("usage", cmd_usage, "each plan's 5-hour and weekly use, and OpenRouter credit used")
 a = ap.parse_args(); a.fn(a)

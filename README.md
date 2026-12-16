@@ -99,10 +99,24 @@ The new-chat sheet offers whichever of these are installed for that account (loo
 | `rotate` | `rclaude` | Claude Code across several subscriptions ([claude-statusline-kit](https://github.com/Obednal97/claude-statusline-kit)) |
 | `local` | `claude-local` | Claude Code on a local model ([mac-ai-server](https://github.com/Obednal97/mac-ai-server)) |
 | `codex` | `codex` | OpenAI's [Codex CLI](https://github.com/openai/codex), on your ChatGPT plan (`brew install --cask codex`, then `codex login --device-auth`) |
+| `openrouter` | `claude-openrouter` | Claude Code on any [OpenRouter](https://openrouter.ai) model, paid from your OpenRouter credits (`bin/claude-openrouter` in this repo) |
 
-Choose and order them with `DECK_ENGINES=claude,rotate,local,codex`, and add your own as `id=command`.
+Choose and order them with `DECK_ENGINES=claude,rotate,local,codex,openrouter`, and add your own as `id=command`.
 
 A Codex chat opens in the terminal view: you type into Codex itself, and answer its questions there. The chat list shows whether it's working or waiting for you, with notifications for both. The deck doesn't read Codex's transcripts, so Codex chats aren't in History, search or Projects, and Codex can't resume or fork a Claude chat. The permission choice maps to Codex's own modes: Bypass to `--dangerously-bypass-approvals-and-sandbox`, Accept edits to `--sandbox workspace-write`, Plan to `--sandbox read-only`, Auto to `--approve-for-me`, and Asks before acting to Codex's default. Model and effort list what Codex offers on your plan (from its own `~/.codex/models_cache.json`), each model with the efforts it supports, such as Ultra or Persistent. A chosen effort runs that chat without Codex's shared background server, as the command line can only set effort that way; the chat still lives in tmux, so nothing is lost. Default leaves both to Codex, and `/model` in Codex changes them mid-chat. The first time Codex opens a folder, it asks whether to trust it, so the new chat shows as waiting for you.
+
+An OpenRouter chat is an ordinary Claude Code chat (the unmodified `claude`) pointed at OpenRouter's Anthropic-compatible endpoint, so its transcript, History and search work as usual. To set it up:
+
+1. Install the wrapper: `ln -s "$PWD/bin/claude-openrouter" ~/.local/bin/claude-openrouter`, and add `openrouter` to `DECK_ENGINES` if you set it.
+2. In Settings, tap Connect OpenRouter and approve on openrouter.ai. The deck gets a key by OAuth (PKCE), so there's nothing to paste, and saves it as `openrouter.env` in the deck's secrets folder (`DECK_SECRETS`), readable only by you. The key starts with a $10 credit limit; change it at [openrouter.ai/keys](https://openrouter.ai/keys). Settings and the Sessions overview show the credit used. Disconnect removes the key from the Mac; delete it at openrouter.ai/keys too.
+3. Choose OpenRouter in the new-chat sheet and pick a model. The list is OpenRouter's models that can use tools, with their price per million tokens in and out; Anthropic's models aren't listed, as Claude runs on your own plans. The wrapper gives every model slot the chosen model, so background calls and subagents don't bill a Claude model. `deck start --engine openrouter --model z-ai/glm-5.4 <folder> <prompt>` works too.
+
+Worth knowing:
+
+- Anthropic doesn't support Claude Code on non-Claude models. It treats them as unrecognised, so there's no adaptive thinking or effort (the deck hides Effort), and tool use is only as good as the model.
+- OpenRouter only guarantees Claude Code with Anthropic as the provider; other models usually work, but not always.
+- It's pay as you go: every request spends OpenRouter credits.
+- Remote Control needs a Claude subscription login, so it isn't available on this engine.
 
 ## Settings
 

@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# claude-openrouter: Claude Code on any OpenRouter model, billed to OpenRouter credits.
+# The key comes from <secrets>/openrouter.env (Session Deck > Settings > Connect OpenRouter writes it) and only ever sits in the environment.
+#   claude-openrouter --model=z-ai/glm-5.4
+set -euo pipefail
+if [ -n "${DECK_SECRETS:-}" ]; then sec="$DECK_SECRETS"; elif [ -d "$HOME/.secrets" ]; then sec="$HOME/.secrets"; else sec="$HOME/.config/session-deck"; fi
+key="$(sed -n 's/^OPENROUTER_API_KEY=//p' "$sec/openrouter.env" 2>/dev/null | head -n 1 || true)"
+if [ -z "$key" ]; then echo "OpenRouter isn't connected. Connect it in Session Deck › Settings." >&2; exit 1; fi
+
+export ANTHROPIC_BASE_URL="https://openrouter.ai/api" ANTHROPIC_AUTH_TOKEN="$key" ANTHROPIC_API_KEY=""
+unset CLAUDE_CODE_OAUTH_TOKEN  # a setup-token login would win over the gateway
+
+# Every model slot gets the chosen model, so background calls (titles, subagents) never bill a Claude model through OpenRouter
+model="" prev=""
+for a in "$@"; do
+  case "$a" in --model=*) model="${a#--model=}" ;; esac
+  [ "$prev" = "--model" ] && model="$a"
+  prev="$a"
+done
+if [ -n "$model" ]; then
+  export ANTHROPIC_DEFAULT_OPUS_MODEL="$model" ANTHROPIC_DEFAULT_SONNET_MODEL="$model" ANTHROPIC_DEFAULT_HAIKU_MODEL="$model" \
+         ANTHROPIC_DEFAULT_FABLE_MODEL="$model" CLAUDE_CODE_SUBAGENT_MODEL="$model"
+fi
+
+claude="$HOME/.local/bin/claude"
+[ -x "$claude" ] || claude="$(command -v claude || true)"
+[ -n "$claude" ] || { echo "claude wasn't found in ~/.local/bin or on PATH." >&2; exit 1; }
+exec "$claude" "$@"

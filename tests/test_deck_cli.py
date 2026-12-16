@@ -146,6 +146,11 @@ class DeckCli(unittest.TestCase):
         try: self.assertIn("Codex: 5h 12% week 34%", self.deck("usage").stdout)
         finally: server.codex_usage = old
 
+    def test_usage_openrouter(self):
+        old = server.openrouter_usage; server.openrouter_usage = lambda: {"usage": 1.5, "limit": 10.0, "remaining": 8.5}
+        try: self.assertIn("OpenRouter: $1.50 used of $10.00", self.deck("usage").stdout)
+        finally: server.openrouter_usage = old
+
     def test_overseer_route(self):
         server.siri_pane = lambda: "ssh.9"
         import urllib.request

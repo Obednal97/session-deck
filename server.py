@@ -574,6 +574,11 @@ def launchers():
     except Exception: return {}
 
 _engine = {}  # pid -> engine; a process's environment can't change, so ps -E runs once per chat
+def engine_of(env, rotate):
+    """A Claude chat's engine from its process's environment (ps -E) and whether rclaude started it."""
+    if "ANTHROPIC_BASE_URL=http://localhost:11434" in env: return "local"
+    if "ANTHROPIC_BASE_URL=https://openrouter.ai/api" in env: return "openrouter"  # before rotate, which only means rclaude is somewhere in the pane
+    return "rotate" if rotate else "claude"
 def _live_sessions():
     table = proc_table()
     by_pid = pid_sessions()
@@ -598,8 +603,7 @@ def _live_sessions():
         sf = by_pid.get(p)
         rotate = any("rclaude" in c for _, c in ds)
         if p not in _engine:
-            env = run("ps", "-E", "-o", "command=", "-p", str(p))
-            _engine[p] = "local" if "ANTHROPIC_BASE_URL=http://localhost:11434" in env else ("rotate" if rotate else "claude")
+            _engine[p] = engine_of(run("ps", "-E", "-o", "command=", "-p", str(p)), rotate)
         plan, pinned, x = None, False, table.get(p, (0,))[0]
         if _engine[p] == "rotate":
             lau = launchers() if lau is None else lau
@@ -696,9 +700,10 @@ def folders():
 
 # DECK_ENGINES: id[=command],... in the order the new-chat sheet shows them. Commands are looked up in ~/.local/bin, then PATH.
 ENGINE_INFO = {"rotate": ("rclaude", "Claude Rotate", "your cloud plans"), "local": ("claude-local", "Local model", "Ollama on this Mac"),
-               "claude": ("claude", "Claude", "your Claude plan"), "codex": ("codex", "Codex", "your ChatGPT plan")}
+               "claude": ("claude", "Claude", "your Claude plan"), "codex": ("codex", "Codex", "your ChatGPT plan"),
+               "openrouter": ("claude-openrouter", "OpenRouter", "any model, pay as you go")}
 ENGINES = {}
-for _e in filter(None, os.environ.get("DECK_ENGINES", "claude,rotate,local,codex").replace(" ", "").split(",")):
+for _e in filter(None, os.environ.get("DECK_ENGINES", "claude,rotate,local,codex,openrouter").replace(" ", "").split(",")):
     _k, _, _c = _e.partition("="); _d = ENGINE_INFO.get(_k, (_k, _k, ""))
     ENGINES[_k] = (_c or _d[0], *_d[1:])
 def engine_exe(e):
@@ -725,6 +730,83 @@ def codex_flags(model, effort):
     if model and model not in ms or effort and effort not in (ok or ()): return None
     return (["-m", model] if model else []) + (["-c", f"model_reasoning_effort={effort}"] if effort else [])
 
+# OpenRouter: bin/claude-openrouter runs claude against its Anthropic-compatible endpoint with the key Connect OpenRouter saved here
+import base64, hashlib, urllib.request, urllib.error
+OR_API, OR_ENV, OR_ID = "https://openrouter.ai/api/v1", SECRETS / "openrouter.env", r"[a-z0-9._-]{1,60}/[a-z0-9._:-]{1,100}"
+OR_PREFER = ("z-ai/glm-5.4", "moonshotai/kimi-k3", "deepseek/deepseek-v4-pro", "qwen/qwen4-max", "z-ai/glm-4.6", "deepseek/deepseek-chat-v3.1", "qwen/qwen3-coder")
+OR_PENDING, OR_LOCK = {}, threading.Lock()  # Connect: one-time state -> (code_verifier, expiry)
+
+def or_http(method, url, body=None, key=None):
+    """(status, JSON) from OpenRouter; (0, None) when it can't be reached or doesn't answer JSON."""
+    req = urllib.request.Request(url, json.dumps(body).encode() if body is not None else None, method=method,
+                                 headers={"Content-Type": "application/json", "User-Agent": "session-deck", **({"Authorization": "Bearer " + key} if key else {})})
+    try:
+        with urllib.request.urlopen(req, timeout=15) as r: return r.status, json.loads(r.read(32 << 20))
+    except urllib.error.HTTPError as e: return e.code, None
+    except (OSError, ValueError): return 0, None
+
+_orm = [0, []]
+def openrouter_models():
+    """OpenRouter's tool-using models: id, name, ctx and $ per million tokens in/out, by name. No anthropic/ ones: Claude runs on the owner's plans."""
+    if time.time() - _orm[0] < 3600: return _orm[1]
+    d, ms = or_http("GET", OR_API + "/models?supported_parameters=tools")[1], []
+    for m in d.get("data") or [] if isinstance(d, dict) else []:
+        try:
+            i, p = m["id"], m["pricing"]; x = {"id": i, "name": str(m.get("name") or i), "ctx": int(m.get("context_length") or 0), "in": round(float(p["prompt"]) * 1e6, 4), "out": round(float(p["completion"]) * 1e6, 4)}
+            if re.fullmatch(OR_ID, i) and not i.startswith("anthropic/") and x["in"] >= 0 and x["out"] >= 0: ms.append(x)  # negative: a router with no set price
+        except (KeyError, TypeError, ValueError): continue
+    if ms: _orm[1] = sorted(ms, key=lambda m: m["name"].lower())
+    _orm[0] = time.time() - (0 if ms else 3540)  # a failure keeps the last good list and asks again in a minute
+    return _orm[1]
+
+def openrouter_default():
+    ids = [m["id"] for m in openrouter_models()]
+    return next((i for i in OR_PREFER if i in ids), ids[0] if ids else "")
+
+def or_key():
+    try: m = re.search(r"^OPENROUTER_API_KEY=(\S+)$", OR_ENV.read_text(), re.M)
+    except OSError: return None
+    return m and m.group(1)
+
+_oru = [0, None]
+def openrouter_usage():
+    """The key's credit use from OpenRouter, in USD ({usage, limit, remaining}; limit None means no cap), or None when not connected."""
+    k = or_key()
+    if not k: _oru[:] = [0, None]; return None
+    if time.time() - _oru[0] < 60: return _oru[1]
+    st, d = or_http("GET", OR_API + "/key", key=k); d = (d or {}).get("data") if isinstance(d, dict) else None
+    try: u = {"usage": float(d["usage"]), **{n: None if d.get(f) is None else float(d[f]) for n, f in (("limit", "limit"), ("remaining", "limit_remaining"))}} if st == 200 else None
+    except (KeyError, TypeError, ValueError): u = None
+    _oru[:] = [time.time(), u]; return u
+
+def openrouter_start():
+    """The OpenRouter sign-in address for a new Connect: PKCE S256, a one-time state in the callback path (the redirect back can't carry the
+    SameSite=Strict cookie, so the state is what lets it in), a key prefilled with a $10 credit limit."""
+    ver, state, now = secrets.token_urlsafe(48), secrets.token_urlsafe(24), time.time()
+    with OR_LOCK:
+        for k in [k for k, v in OR_PENDING.items() if v[1] < now] + list(OR_PENDING)[:-4]: OR_PENDING.pop(k, None)
+        OR_PENDING[state] = (ver, now + 600)
+    return "https://openrouter.ai/auth?" + urllib.parse.urlencode({"callback_url": ORIGIN + CK_PATH + "/api/openrouter/callback/" + state,
+        "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(ver.encode()).digest()).rstrip(b"=").decode(), "code_challenge_method": "S256",
+        "key_label": "Session Deck", "limit": "10"})
+
+def openrouter_callback(h, state):
+    """GET /api/openrouter/callback/<state>?code=: swaps the code for the key and saves it. Never echoes or logs the code or the key."""
+    page = lambda code, msg: h.send(code, ('<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1"><title>OpenRouter</title>'
+        f'<body style="font:16px -apple-system,system-ui,sans-serif;max-width:30em;margin:3em auto;padding:0 1em"><p>{msg}</p><p><a href="{html.escape(ORIGIN + CK_PATH + "/")}">Back to Session Deck</a></p>').encode(),
+        "text/html; charset=utf-8", "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
+    if limited("or-callback", 20, 600): return page(429, "Too many tries. Wait ten minutes, then connect again from Settings.")
+    with OR_LOCK: v = OR_PENDING.pop(state, None)
+    if not v or v[1] < time.time() or not (h.login() if h.via_ts() else h.local()):
+        return page(403, "This sign-in link has expired or was already used. Connect again from Session Deck › Settings.")
+    code = (urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query).get("code") or [""])[0]
+    st, d = or_http("POST", OR_API + "/auth/keys", {"code": code, "code_verifier": v[0], "code_challenge_method": "S256"}) if 0 < len(code) <= 1000 else (400, None)
+    k = d.get("key") if isinstance(d, dict) else None
+    if st != 200 or not isinstance(k, str) or not re.fullmatch(r"[\w-]{20,300}", k, re.A):
+        return page(502, f"OpenRouter didn't give Session Deck a key ({st or 'no answer'}). Connect again from Settings.")
+    put(OR_ENV, f"OPENROUTER_API_KEY={k}\n"); _oru[0] = 0
+    return page(200, "OpenRouter is connected. You can close this tab or go back to Session Deck.")
+
 def is_git(cwd):
     return subprocess.run(["git", "-C", cwd, "rev-parse", "--is-inside-work-tree"], capture_output=True).returncode == 0
 
@@ -732,7 +814,10 @@ def claude_args(engine, perm, model, effort, name, resume, fork, sid=None):
     """Claude's flags for a new chat (a Mac's or a server's), or None when one of them isn't allowed. sid: the new session's id (--session-id)."""
     if resume and not re.fullmatch(r"[0-9a-f-]{36}", resume): return None
     perm, model, effort = str(perm), str(model or ""), str(effort or "")
-    if perm not in PERMS or not (model in MODELS | {""} or re.fullmatch(r"claude-[a-z0-9-]{1,60}", model)) or effort not in EFFORTS | {""}: return None
+    if engine == "openrouter":  # a model OpenRouter lists (never a Claude one, which would bill Claude through it); effort means nothing to most of them
+        model, effort = model or openrouter_default(), ""
+        if not re.fullmatch(OR_ID, model) or model not in {m["id"] for m in openrouter_models()}: return None
+    if perm not in PERMS or not (engine == "openrouter" or model in MODELS | {""} or re.fullmatch(r"claude-[a-z0-9-]{1,60}", model)) or effort not in EFFORTS | {""}: return None
     name = re.sub(r"[^\w .,'()&+-]", "", re.sub(r"\s+", " ", str(name or ""))).strip(" -")[:60]
     a = [*PERMS[perm]] + (["--resume", resume] if resume else []) + (["--fork-session"] if fork and resume else []) + (["--session-id", sid] if sid else [])
     if model and engine != "local": a.append("--model=" + model)  # claude-local sets its own model
@@ -780,6 +865,7 @@ def start(cwd, engine, resume, fork=False, perm="bypass", model=None, effort=Non
     name = next((x[7:] for x in a if x.startswith("--name=")), "")
     exe = engine in ENGINES and engine_exe(engine)
     if not exe: return None  # only this deck's engines: a guest's deck must never start the owner's rclaude
+    if engine == "openrouter" and not or_key(): return None  # not connected: claude-openrouter would only print that and exit
     account = str(account or "")  # rclaude --account pins the chat to one plan; only a name `rclaude status` lists
     if account and (engine != "rotate" or account not in {a["name"] for a in accounts()}): return None
     if engine == "codex" and (resume or system): return None  # past chats are Claude's transcripts
@@ -788,7 +874,7 @@ def start(cwd, engine, resume, fork=False, perm="bypass", model=None, effort=Non
     if system: cmd += ["--append-system-prompt", system]
     if os.environ.get("DECK_DRYRUN"): cmd = ["bash", "-c", "exec -a claude cat"]
     full = ["zsh", "-lc", f"cd -- {shlex.quote(cwd)} && {shlex.join(cmd)}"]  # tmux's -c is ignored while its server's own folder is gone
-    name = name or os.path.basename(cwd) + (f" ({engine})" if engine in ("local", "codex") else "")
+    name = name or os.path.basename(cwd) + (f" ({engine})" if engine in ("local", "codex", "openrouter") else "")
     sock = next((s for s in TMUX_SOCKS if s in sockets()), TMUX_SOCKS[-1])  # the first running server; a new one only if none is
     target = os.environ.get("DECK_TMUX_SESSION", "work")  # new chats become windows in this session
     if subprocess.run(["tmux", "-L", sock, "has-session", "-t", f"={target}"], capture_output=True).returncode:
@@ -3096,6 +3182,8 @@ class H(BaseHTTPRequestHandler):
         if path in PWA:
             return self.send(200, (HERE / path[1:]).read_bytes(), PWA[path])
         if path.startswith("/api/auth/"): return self.auth(path)
+        m = re.fullmatch(r"/api/openrouter/callback/([\w-]{20,64})", path, re.A)
+        if m: return openrouter_callback(self, m.group(1))  # before the sign-in check: openrouter.ai's redirect back can't carry the cookie
         m = re.fullmatch(r"/api/file/(\d+)\.([\w-]+)\.([\w-]+)/[^/]*", path, re.A)
         if m: return self.file(m)
         m = re.fullmatch(r"/api/term/(" + PANE_RE + ")", path)
@@ -3130,7 +3218,7 @@ class H(BaseHTTPRequestHandler):
             except ValueError: return self.send(400, {"error": "That folder or host address isn't valid."})
             except subprocess.TimeoutExpired: return self.send(400, {"error": "The server took too long to answer."})
         if path == "/api/config":
-            return self.send(200, {"home": str(HOME), "root": str(FOLDERS), "engines": [{"id": k, "label": v[1], "sub": v[2]} for k, v in ENGINES.items() if engine_exe(k)],
+            return self.send(200, {"home": str(HOME), "root": str(FOLDERS), "engines": [{"id": k, "label": v[1], "sub": v[2], **({"ready": bool(or_key())} if k == "openrouter" else {})} for k, v in ENGINES.items() if engine_exe(k)],
                                    "codex": codex_models() if "codex" in ENGINES and engine_exe("codex") else []})  # only what this user has installed
         if path == "/api/git":
             c = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("cwd", [""])[0]
@@ -3183,7 +3271,9 @@ class H(BaseHTTPRequestHandler):
             if q.get("f") == ["1"] and DEV_RE.fullmatch((q.get("d") or [""])[0]): VIEW[(m.group(1), q["d"][0])] = time.time()
             s = next((s for s in live_sessions() if s["pane"] == m.group(1)), None) or next((s for s in remote_chats() if s["pane"] == m.group(1)), {})
             return self.send(200, {**pane_screen(m.group(1)), "device": device(), "accounts": accounts(), "plan": s.get("plan"), "pinned": s.get("pinned")})
-        if path == "/api/usage": return self.send(200, {"plans": accounts(), "codex": codex_usage() if "codex" in ENGINES else None})
+        if path == "/api/usage": return self.send(200, {"plans": accounts(), "codex": codex_usage() if "codex" in ENGINES else None, "openrouter": openrouter_usage()})
+        if path == "/api/openrouter": return self.send(200, {"connected": bool(or_key()), "key": openrouter_usage()})
+        if path == "/api/openrouter/models": return self.send(200, {"models": openrouter_models(), "default": openrouter_default()})
         if path == "/api/accounts": return self.send(200, {"accounts": accounts(), "models": account_models()})  # rclaude's plans, for the Account choice
         m = re.fullmatch(r"/api/procs/(" + PANE_RE + ")", path)
         if m and valid_pane(m.group(1)): return self.send(200, procs_view(m.group(1)))
@@ -3355,6 +3445,8 @@ class H(BaseHTTPRequestHandler):
             else: end_chat(pane)
             _live[0] = _rch[0] = 0; return self.send(200, {"ok": True})  # straight away: the pane may already be gone
         if pages_api(self, self.path, body) or aiva_api(self, self.path.split("?")[0], body): return
+        if self.path == "/api/openrouter/start": return self.send(200, {"url": openrouter_start()})
+        if self.path == "/api/openrouter/disconnect": OR_ENV.unlink(missing_ok=True); _oru[:] = [0, None]; return self.send(200, {"ok": True})  # a link into a RAM disk: the link only
         if self.path == "/api/siri/key":  # a new key; the old one stops working at once
             SEC["siri_key"] = secrets.token_urlsafe(24); save_secrets(SEC); return self.send(200, {"url": ORIGIN + CK_PATH + "/api/siri/" + SEC["siri_key"]})
         if self.path == "/api/siri/name":
