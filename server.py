@@ -1559,7 +1559,8 @@ CATCHUP_PROMPT = ("Summarise where this coding chat is up to for its owner, who 
                   "\"move\" (what the owner needs to do next, at most 80 characters, e.g. \"Review and merge\", \"Answer the question about the schema\", \"Nothing: still running tests\"). No markdown.\n\n")
 CATCHUP_LIMITS = {"asked": 140, "where": 140, "move": 80}
 # No --bare: it skips the keychain, so a subscription sign-in fails. Haiku, no tools, no settings, no saved session.
-CATCHUP_CMD = [engine_exe("claude"), "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", ""] if os.environ.get("DECK_CATCHUP") != "0" and engine_exe("claude") else None
+_cl = shutil.which("claude", path=f"{HOME}/.local/bin:{os.environ.get('PATH', '')}:/usr/local/bin:/opt/homebrew/bin")  # not engine_exe: a deck may not offer the claude engine
+CATCHUP_CMD = [_cl, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", ""] if os.environ.get("DECK_CATCHUP") != "0" and _cl else None
 _catch_lock = threading.Lock()
 
 def catchup_input(f):
