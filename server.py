@@ -604,6 +604,7 @@ def _live_sessions():
     for s in out:
         f = s.pop("file"); s.pop("cmd")
         s.update(session=f.stem if f else None, title=title_of(f) if f else None, mtime=f.stat().st_mtime if f else 0)
+        w = worktree_of(s["cwd"]); s["wt"] = w and {"name": w["name"], "branch": w["branch"], "base": w["base"]}
     return out
 
 _cache = {}
@@ -1339,6 +1340,82 @@ def change_diff(cwd, path, host=None):
             elif l.startswith("diff --git"): body = False
     d, cut = clip(lines, 5000, 1_500_000, 5000)
     return {"path": path, "diff": d, "cut": cut, "add": f["add"], "del": f["del"]}
+# Worktree chats: Merge fast-forwards the base branch to the worktree's, Done ends the chat and tidies the worktree (never forcing anything).
+MERGE_PROMPT = ("Get this worktree ready to merge into {base}: commit everything worth keeping, rebase onto {base} and resolve any conflicts, then run the checks "
+                "this repo expects for the change. Reply with one line saying whether it's ready. Don't merge or push yourself: the deck fast-forwards {base} when you're done.")
+MERGES, _wt = {}, {}  # pane -> {"at", "base"} for a merge asked of the chat; cwd -> (when, worktree_of's answer)
+
+def gitw(cwd, *a, timeout=60):
+    """Git that may write: (returncode, stdout and stderr)."""
+    try: r = subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired: return 1, "git didn't finish."
+    return r.returncode, (r.stdout + r.stderr).strip()
+
+def base_branch(root):
+    rc, o = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
+    if not rc and o.strip(): return o.strip().removeprefix("origin/")
+    return "main" if not git(root, "rev-parse", "--verify", "-q", "refs/heads/main")[0] else "master"
+
+def worktree_of(cwd):
+    c = _wt.get(cwd)
+    if c and time.time() - c[0] < 60: return c[1]
+    w = None
+    m = re.match(r"(.+)/\.claude/worktrees/([^/]+)", os.path.realpath(cwd)) if cwd and os.path.isdir(cwd) else None
+    if m:
+        rc, o = git(cwd, "rev-parse", "--git-common-dir", "--git-dir")
+        p = [os.path.realpath(os.path.join(cwd, x)) for x in o.split("\n")[:2]]
+        if not rc and len(p) == 2 and p[0] != p[1]:
+            root, path = os.path.dirname(p[0]), f"{m[1]}/.claude/worktrees/{m[2]}"
+            w = {"path": path, "name": m[2], "root": root, "branch": git(path, "branch", "--show-current")[1].strip(), "base": base_branch(root)}
+    _wt[cwd] = (time.time(), w)
+    return w
+
+def merge_state(w):
+    root, base, br = w["root"], w["base"], w["branch"]
+    cur = git(root, "branch", "--show-current")[1].strip()
+    ahead = behind = 0
+    dirty = bool(git(w["path"], "status", "--porcelain")[1].strip())
+    rc, o = git(root, "rev-list", "--left-right", "--count", f"{base}...{br}")
+    if not rc: behind, ahead = map(int, o.split())
+    def st(state, why=""): return {"state": state, "ahead": ahead, "behind": behind, "dirty": dirty, "why": why}
+    if git(root, "status", "--porcelain", "-uno")[1].strip(): return st("blocked", "The main checkout has uncommitted changes: another session may be mid-edit.")
+    if cur != base: return st("blocked", f"The main checkout is on {cur or 'no branch'}, not {base}.")
+    if not ahead and not dirty: return st("nothing", f"Nothing to merge: no commits ahead of {base}.")
+    if dirty or behind: return st("needs-chat", "Uncommitted changes in the worktree." if dirty else f"The worktree is behind {base}.")
+    return st("ready")
+
+def wt_chat(pane):
+    s = re.fullmatch(PANE_RE, pane) and next((x for x in chats() if x["pane"] == pane), None)
+    return s, s and not s.get("remote") and worktree_of(s.get("cwd") or "")
+
+def merge(pane):
+    s, w = wt_chat(pane)
+    if not w: return {"error": "That chat isn't in a worktree."}
+    ms = merge_state(w); base = w["base"]
+    if ms["state"] in ("blocked", "nothing"): return {"error": ms["why"]}
+    if ms["state"] == "needs-chat":
+        deliver(pane, MERGE_PROMPT.format(base=base)); MERGES[pane] = {"at": time.time(), "base": base}
+        return {"asked": True, "why": ms["why"]}
+    rc, o = gitw(w["root"], "merge", "--ff-only", w["branch"])
+    if rc: return {"error": o.splitlines()[-1] if o else "The merge didn't go through."}
+    MERGES.pop(pane, None)
+    return {"merged": ms["ahead"], "base": base}
+
+def done(pane):
+    s, w = wt_chat(pane)
+    if not s: return {"ended": True, "archived": None, "removed": False, "kept": None}
+    if s.get("working"): return {"error": "It's still working. Stop it first, or wait."}
+    ms = merge_state(w) if w else None
+    tm(pane, "kill-pane", "-t", "{P}")  # not /exit: Claude Code asks what to do with the worktree
+    sid = s.get("session")
+    if sid: prefs_change({"archive": sid})
+    MERGES.pop(pane, None); removed, kept = False, None
+    if w:
+        if ms["ahead"] or ms["dirty"]: kept = f"The worktree is kept: {w['branch']} isn't merged." if ms["ahead"] else "The worktree is kept: it has uncommitted changes."
+        elif gitw(w["root"], "worktree", "remove", w["path"])[0]: kept = "The worktree is kept: git wouldn't remove it."
+        else: removed = True; gitw(w["root"], "branch", "-d", w["branch"])
+    return {"ended": True, "archived": sid, "removed": removed, "kept": kept}
+
 # --- Web Push (RFC 8291 aes128gcm + RFC 8292 VAPID) and the attention watcher ---
 import base64, hashlib, hmac, struct, urllib.request, urllib.error
 PUSH_FILE = HOME / "Library/Application Support/session-deck/push.json"
@@ -3085,6 +3162,9 @@ class H(BaseHTTPRequestHandler):
             p = start(str(body.get("cwd", "")), body.get("engine"), body.get("resume"), bool(body.get("fork")), body.get("perm") or "bypass",
                       body.get("model"), body.get("effort"), body.get("name"), bool(body.get("worktree")), body.get("account"))
             return self.send(200, {"pane": p}) if p else self.send(400, {"error": "bad"})
+        if self.path in ("/api/merge", "/api/done"):
+            r = (merge if self.path == "/api/merge" else done)(str(body.get("pane", ""))); _live[0] = _rch[0] = 0
+            return self.send(409 if "error" in r else 200, r)
         if self.path == "/api/end":  # /exit, or with kill the pane itself; only ever a pane that is running Claude right now
             pane = str(body.get("pane", "")); _live[0] = _rch[0] = 0
             s = re.fullmatch(PANE_RE, pane) and next((x for x in chats() if x["pane"] == pane), None)
