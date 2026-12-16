@@ -1,0 +1,62 @@
+"""Catch-up: a fake `claude -p` (a shell script) stands in for Haiku."""
+import json, os, subprocess, sys, tempfile, unittest, uuid
+from pathlib import Path
+
+TMP = tempfile.mkdtemp()
+os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
+                  DECK_TMUX_SOCKET="deckcatchtest", DECK_SHOW_TEST="1", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude",
+                  DECK_FOLDERS=TMP, DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json")
+for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import server
+server.TMUX_SOCKS, server.TMUXDIR, server.launchd_run = ["deckcatchtest"], Path(TMP) / f"tmux-{os.getuid()}", lambda *a, **k: None
+server.PROJ, server.RMIR, server.CATCHUP_DIR = Path(TMP, "projects"), Path(TMP, "remote"), Path(TMP, "catchup")
+
+def line(role, text):
+    return json.dumps({"type": role, "cwd": "/root", "timestamp": "2026-11-18T10:00:00Z", "message": {"role": role, "content": [{"type": "text", "text": text}]}}) + "\n"
+
+class Catchup(unittest.TestCase):
+    def setUp(self):
+        self.sid = str(uuid.uuid4())
+        self.f = server.PROJ / "-root" / f"{self.sid}.jsonl"; self.f.parent.mkdir(parents=True, exist_ok=True)
+        self.f.write_text(line("user", "build the thing") + line("assistant", "done") + line("user", "now fix it"))
+        self.count = Path(TMP, f"count-{self.sid}")
+        self.old = server.CATCHUP_CMD, server.CATCHUP_TIMEOUT
+    def tearDown(self): server.CATCHUP_CMD, server.CATCHUP_TIMEOUT = self.old
+    def fake(self, out, pre=""):
+        server.CATCHUP_CMD = ["/bin/sh", "-c", f"cat >/dev/null; echo x >> {self.count}; {pre} printf '%s' '{out}'"]
+    def runs(self): return len(self.count.read_text().split()) if self.count.exists() else 0
+
+    def test_makes_and_caches(self):
+        self.fake('{"asked":"A","where":"B","move":"C"}')
+        self.assertEqual(server.make_catchup(self.sid)["move"], "C")
+        c = server.catchup(self.sid); self.assertEqual((c["asked"], c["where"], c["move"], c["stale"]), ("A", "B", "C", False))
+        server.make_catchup(self.sid); self.assertEqual(self.runs(), 1)
+        with open(self.f, "a") as fh: fh.write(line("assistant", "more"))
+        self.assertTrue(server.catchup(self.sid)["stale"])
+
+    def test_clips(self):
+        self.fake('{"asked":"A","where":"B","move":"' + "m" * 300 + '"}')
+        m = server.make_catchup(self.sid)["move"]; self.assertEqual(len(m), 80); self.assertTrue(m.endswith("…"))
+
+    def test_bad_output_not_retried(self):
+        self.fake("nope")
+        self.assertIsNone(server.make_catchup(self.sid)); self.assertIsNone(server.catchup(self.sid))
+        server.make_catchup(self.sid); self.assertEqual(self.runs(), 1)
+        with open(self.f, "a") as fh: fh.write(line("assistant", "more"))
+        server.make_catchup(self.sid); self.assertEqual(self.runs(), 2)
+
+    def test_timeout(self):
+        server.CATCHUP_CMD, server.CATCHUP_TIMEOUT = ["/bin/sh", "-c", "sleep 5"], 1
+        self.assertIsNone(server.make_catchup(self.sid))
+
+    def test_input_cut(self):
+        self.f.write_text(line("user", "first " * 5) + line("user", "latest ask") + line("assistant", "r" * 20000))
+        t = server.catchup_input(self.f)
+        self.assertLessEqual(len(t), 6000); self.assertIn("first first first first first", t); self.assertTrue(t.startswith("First request:"))
+
+    def test_disabled(self):
+        server.CATCHUP_CMD = None; self.assertIsNone(server.make_catchup(self.sid))
+
+def tearDownModule(): subprocess.run(["tmux", "-L", "deckcatchtest", "kill-server"], capture_output=True)
+if __name__ == "__main__": unittest.main()

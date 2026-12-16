@@ -1527,6 +1527,55 @@ def last_reply(sid, hid=None):
             t = re.sub(r"\s+", " ", re.sub(r"[#*_`>|]+", "", it["text"])).strip()
             return t if len(t) <= 140 else t[:139] + "…"
 
+CATCHUP_DIR = HOME / "Library/Caches/session-deck/catchup"
+CATCHUP_TIMEOUT = 90
+CATCHUP_PROMPT = ("Summarise where this coding chat is up to for its owner, who is coming back to it. Reply with only a JSON object with three short plain-English fields: "
+                  "\"asked\" (what they asked for, at most 140 characters), \"where\" (what has been done and what state it is in, at most 140 characters), "
+                  "\"move\" (what the owner needs to do next, at most 80 characters, e.g. \"Review and merge\", \"Answer the question about the schema\", \"Nothing: still running tests\"). No markdown.\n\n")
+CATCHUP_LIMITS = {"asked": 140, "where": 140, "move": 80}
+# No --bare: it skips the keychain, so a subscription sign-in fails. Haiku, no tools, no settings, no saved session.
+CATCHUP_CMD = [engine_exe("claude"), "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", ""] if os.environ.get("DECK_CATCHUP") != "0" and engine_exe("claude") else None
+_catch_lock = threading.Lock()
+
+def catchup_input(f):
+    its = messages(f, 200)
+    asks = [i["text"].strip() for i in its if i["role"] == "user" and i["kind"] == "text" and not i.get("queued") and i["text"].strip()]
+    reply = next((i["text"].strip() for i in reversed(its) if i["role"] == "assistant" and i["kind"] == "text"), "")
+    first, last = (asks[0], asks[-1]) if asks else ("", "")
+    head = f"First request:\n{first}\n\nLatest request:\n{last}\n\nLatest reply:\n"
+    return head + reply[max(0, len(reply) - max(0, 6000 - len(head))):]  # the reply's start goes first
+
+def _catch_read(sid):
+    try: return json.loads((CATCHUP_DIR / f"{sid}.json").read_text())
+    except Exception: return None
+
+def make_catchup(sid):
+    f = CATCHUP_CMD and find_file(sid)
+    if not f: return None
+    with _catch_lock:
+        size = f.stat().st_size; c = _catch_read(sid)
+        if c and c.get("size") == size: return None if c.get("failed") else c
+        out = None
+        try:
+            cwd = Path(tempfile.gettempdir(), "deck-catchup"); cwd.mkdir(parents=True, exist_ok=True)
+            r = subprocess.run(CATCHUP_CMD, input=CATCHUP_PROMPT + catchup_input(f), capture_output=True, text=True, timeout=CATCHUP_TIMEOUT, cwd=cwd)
+            d = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index("{"):])[0]
+            if all(isinstance(d.get(k), str) for k in CATCHUP_LIMITS): out = {k: (d[k] if len(d[k]) <= n else d[k][:n - 1] + "…") for k, n in CATCHUP_LIMITS.items()}
+        except Exception: pass
+        res = {**out, "size": size, "at": time.time()} if out else {"size": size, "at": time.time(), "failed": True}
+        try: CATCHUP_DIR.mkdir(parents=True, exist_ok=True); (CATCHUP_DIR / f"{sid}.json").write_text(json.dumps(res))
+        except Exception: pass
+        return out and res
+
+def catchup(sid):
+    c, f = _catch_read(sid), find_file(sid)
+    if not c or c.get("failed") or not f: return None
+    return {**c, "stale": c.get("size") != f.stat().st_size}
+
+def kick_catchup(s):
+    if CATCHUP_CMD and s.get("engine") != "codex" and not s.get("remote") and not s.get("host") and s.get("session"):
+        threading.Thread(target=make_catchup, args=(s["session"],), daemon=True).start()
+
 def watch_once():
     now, live = time.time(), [s for s in chats() if not s.get("dropped")]  # a dropped remote chat: no news until it is back (then it's a first sight)
     for s in live:
@@ -1538,9 +1587,9 @@ def watch_once():
         msg = None
         if a == "needs" and not w["need"]:
             q = (s["menu"] or {}).get("question") or ("Codex" if s.get("engine") == "codex" else "Claude") + " is waiting for your answer."
-            msg = {"kind": "needs", "body": "Needs you: " + (q if len(q) <= 128 else q[:127] + "…")}
+            msg = {"kind": "needs", "body": "Needs you: " + (q if len(q) <= 128 else q[:127] + "…")}; kick_catchup(s)
         elif w["busy"] and not busy and a != "needs":
-            w["fin"] = now
+            w["fin"] = now; kick_catchup(s)
             if p in MERGES and w["busy"] > MERGES[p]["at"]: MERGES.pop(p, None); threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # the turn that got the request; the notice replaces "done"
             elif now - w["busy"] >= 20: msg = {"kind": "done", "body": None}
         if busy and not w["busy"]: w["fin"] = 0  # a new turn: the old reply is no longer the news
@@ -2967,7 +3016,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/push/key":
             v = vapid(); return self.send(200, {"key": b64u(v[1]) if v else None})
         if path == "/api/sessions":
-            ps_ = proc_summary(); live = [{**s, "attn": attn(s), "procs": ps_.get(s["pane"])} for s in live_sessions()]
+            ps_ = proc_summary(); live = [{**s, "attn": attn(s), "procs": ps_.get(s["pane"]), "move": (_catch_read(s["session"]) or {}).get("move") if s.get("session") else None} for s in live_sessions()]
             ssh, rc = ssh_state(), [{**s, "attn": attn(s)} for s in remote_chats()]; ps = {s["pane"] for s in rc}  # a remote chat shows as a chat, not as its terminal
             return self.send(200, {"live": live, "history": history(skip={s["session"] for s in live}), "ssh": {**ssh, "terms": [t for t in ssh["terms"] if t["pane"] not in ps], "chats": rc}})
         if path == "/api/search":
@@ -3007,6 +3056,8 @@ class H(BaseHTTPRequestHandler):
             f = chat_file(m.group(1), hq)
             n = int((urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("n") or ["60"])[0])
             return self.send(200, {"items": with_sent(m.group(1), messages(f, min(n, 2000)), f)}) if f else self.send(404, {"error": "none"})
+        m = re.fullmatch(r"/api/catchup/([0-9a-f-]{36})", path)
+        if m: return self.send(200, catchup(m.group(1)) or {})
         m = re.fullmatch(r"/api/info/([0-9a-f-]{36})", path)
         if m:
             q = qs.get("pane", [""])[0]
