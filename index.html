@@ -426,7 +426,7 @@ pre.dif{--db:var(--s)}.sheet pre.dif{--db:var(--bg)}.hk{margin-top:4px}.dx>.hk:f
 .rvc{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 4px 0 10px;border:1px solid var(--l);border-radius:10px;background:var(--r);font-size:13px}
 .rvc b{flex:none;max-width:45%;font:600 12px ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rvc span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--m)}
 .rvc button{flex:none;width:32px;height:32px;border:0;background:none;color:var(--m);font-size:20px;padding:0}
-@media(pointer:coarse){.dx>span[data-k]{line-height:32px}}
+@media(pointer:coarse){.dx>span[data-k]{min-height:26px;display:flex;align-items:center}.dx>span[data-k] .gn{align-self:stretch;align-items:center}}
 .att{display:flex;gap:8px;align-items:center;overflow-x:auto;margin-bottom:8px;padding-top:2px}
 body.drop::after{content:'Drop to attach';position:fixed;inset:8px;z-index:60;display:grid;place-items:center;border:2px dashed var(--c);border-radius:14px;background:color-mix(in srgb,var(--bg) 75%,transparent);color:var(--fg);font-weight:600;pointer-events:none}
 .ach{position:relative;flex:none;width:64px;height:64px;border-radius:10px;border:1px solid var(--l);background:var(--r);overflow:hidden;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--m);font:10px ui-monospace,monospace}
@@ -1247,6 +1247,7 @@ function paint(m,B,more,atEnd){const box=cur.box&&m.contains(cur.box)&&!cur.grew
  for(let q=0;q<2&&q<B.length;q++)for(let i=0;i<A.length;i++){let n=0;while(i+n<A.length&&q+n<B.length&&A[i+n].h===B[q+n].h)n++;if(n>k){s=i;j=q;k=n}}
  const gone=A.slice(k?s+k:0).flatMap(b=>b.n),sl=getSelection();
  if(sl.rangeCount&&!sl.isCollapsed&&gone.some(n=>n.contains(sl.anchorNode)||n.contains(sl.focusNode)))return false;// copying: wait
+ if([...m.querySelectorAll('.rbox textarea')].some(t=>t.value))return false;// a comment being typed: wait
  const open=[...m.querySelectorAll('.t pre:not([hidden])')].map(p=>p.previousSibling.textContent),h0=m.scrollHeight,t0=m.scrollTop;
  if(!box){m.innerHTML='<div class=chat><button class=more id=more>Load earlier</button></div>';cur.box=m.firstChild}
  gone.forEach(n=>n.remove());const add=(k?B.slice(j+k):B).map(b=>{if(b.mk)b.n=b.mk();else{const t=document.createElement('template');t.innerHTML=b.h;b.n=[...t.content.childNodes]}const e=b.n.find(n=>n.nodeType==1);if(e&&b.x)e._x=b.x;return b});
@@ -1350,7 +1351,7 @@ $('savedDrafts').onclick=()=>{
 function recoverDraft(key,text,chat,reason){
  const active=key===dk(),box=$('ta'),title=chat.title||chat.name||'another chat';
  const notice=msg=>toast((active?'':'“'+title+'” · ')+reason+' '+msg,true);
- if(!text.trim())return notice('Your files are still attached.');
+ if(!text.trim())return notice(reviewDrafts.get(key)?.length?'Your comments are still pending.':'Your files are still attached.');
  let draft=active?box.value:'';
  if(!active)try{draft=localStorage.getItem(key)||''}catch(e){}
  if(!draft.trim()||draft===text){
@@ -1394,20 +1395,20 @@ document.addEventListener('keydown',e=>{if(COL&&parent.lbKey?parent.lbKey(e):lbK
 const imgCache={};async function loadImg(im){const u=im.dataset.src;if(!imgCache[u])imgCache[u]=fetch(u,{headers:{'X-Deck-Token':TOK}}).then(r=>r.ok?r.blob():null).then(b=>b&&URL.createObjectURL(b));const o=await imgCache[u];if(o)im.src=o}
 /* diffs: lines start with ' ', '+', '-' or '@' (a note or a gap); '@@@ -a,b +c,d @@' starts a hunk and turns on the line number gutter */
 const HK=/^@@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
-const fullDiff={},dlines=(d,f='')=>{const L=d.split('\n'),H=L.map(l=>l.match(HK)),w=Math.max(0,...H.map(h=>h?String(Math.max(+h[1]+(+h[2]||0),+h[3]+(+h[4]||0))).length:0));let o=0,n=0,hk=0;
+const fullDiff={},dlines=(d,f='',gr='')=>{const L=d.split('\n'),H=L.map(l=>l.match(HK)),w=Math.max(0,...H.map(h=>h?String(Math.max(+h[1]+(+h[2]||0),+h[3]+(+h[4]||0))).length:0));let o=0,n=0,hk=0;
  const gn=(a,b)=>w?`<i class=gn><b>${a}</b><b>${b}</b></i>`:'';
- return`<span class=dx style="--w:${w}ch" data-f="${esc(f)}">`+L.map((l,i)=>{const c=l[0],h=H[i];if(h){o=+h[1];n=+h[3];hk=1;return`<span class="ln-h hk">${gn('','')}${esc(l.slice(1))}</span>`}
+ return`<span class=dx style="--w:${w}ch" data-f="${esc(f)}" data-r="${esc(gr)}">`+L.map((l,i)=>{const c=l[0],h=H[i];if(h){o=+h[1];n=+h[3];hk=1;return`<span class="ln-h hk">${gn('','')}${esc(l.slice(1))}</span>`}
   const g=c=='@'||c=='\\'?gn('',''):c=='+'?gn('',n++):c=='-'?gn(o++,''):gn(o++,n++);
   const k=c=='+'?'a':c=='-'?'r':c==' '?'c':'',nn=!hk?'':k=='r'?o-1:n-1;// o and n were just stepped past this line
   return`<span class="${c=='+'?'ln-a':c=='-'?'ln-r':c=='@'?'ln-h':'ln'}${k&&hasRC(f,k,nn)?' dcm':''}"${k?` data-k=${k} data-n=${nn}`:''}>${g}${esc(c=='@'?l.slice(1)||'⋯':l)}</span>`}).join('')+'</span>'};
 const cnt=(a,d)=>a==null?'':`<span class=dn><b>+${a}</b> <i>−${d}</i></span>`;
 function diffItem(x){const d=fullDiff[x.id];return`<div class=t><button class=dfh><span>${esc(x.name)} · ${esc(x.summary.split('/').pop())}</span>${cnt(x.add,x.del)}</button><pre class=dif hidden>${dlines('@'+x.summary+'\n'+(d||x.diff),x.summary)}${x.result?`<span class=ln-e>${esc(x.result)}</span>`:''}${x.more&&!d?`<button class=dfm data-id="${esc(x.id)}">Load full diff (${x.more} lines)</button>`:''}</pre></div>`}
 $('main').addEventListener('click',async e=>{const b=e.target.closest('.dfm');if(!b)return;b.disabled=true;b.textContent='Loading…';const id=b.dataset.id,dx=b.parentNode.querySelector('.dx');
- const d=await api('/api/diff/'+cur.session+(cur.agent?'/'+cur.agent:'')+'/'+id+hq());if(d.diff==null){b.textContent='Not found';return}fullDiff[id]=d.diff;dx.outerHTML=dlines('@'+dx.firstChild.textContent+'\n'+d.diff,dx.dataset.f);b.remove()});
+ const d=await api('/api/diff/'+cur.session+(cur.agent?'/'+cur.agent:'')+'/'+id+hq());if(d.diff==null){b.textContent='Not found';return}fullDiff[id]=d.diff;dx.outerHTML=dlines('@'+dx.firstChild.textContent+'\n'+d.diff,dx.dataset.f,dx.dataset.r);b.remove()});
 /* review comments: tap a diff line to comment on it. The comments wait above the box, per chat, and go out with the next send */
 const reviewDrafts=COL?parent.deck.reviewDrafts:new Map(),rv=()=>reviewDrafts.get(dk())||[],hasRC=(f,k,n)=>rv().some(c=>c.f==f&&c.k==k&&c.n==n);
-const relTo=(f,cwd)=>{const b=(cwd||'').replace(/\/+$/,'');return b&&f.startsWith(b+'/')?f.slice(b.length+1):f};
-const rvLabel=(c,cwd)=>relTo(c.f,cwd)+(c.n!==''?':'+c.n:'')+(c.k=='r'?' (removed line)':'');
+const relTo=(f,cwd,root)=>{for(const x of[cwd,root]){const b=(x||'').replace(/\/+$/,'');if(b&&f.startsWith(b+'/'))return f.slice(b.length+1)}return f};
+const rvLabel=(c,cwd)=>relTo(c.f,cwd,c.r)+(c.n!==''?':'+c.n:'')+(c.k=='r'?' (removed line)':'');
 function reviewMsg(note,L,cwd){note=note.trim();if(!L.length)return note;
  return(note?note+'\n\n':'')+'Review comments:\n'+L.map(c=>`- ${rvLabel(c,cwd)}\n${c.q?`  > ${c.q}\n`:''}  ${c.c.replace(/\n/g,'\n  ')}`).join('\n')}
 function revUI(){const el=$('rev'),L=rv();el.hidden=!L.length;
@@ -1419,7 +1420,7 @@ document.addEventListener('click',e=>{
  if(can)return can.closest('.rbox').remove();
  if(ok){const bx=ok.closest('.rbox'),ln=bx.previousElementSibling,ta=bx.querySelector('textarea'),c=ta.value.trim(),key=dk();if(!c)return ta.focus();
   const tx=ln.lastChild&&ln.lastChild.nodeType==3?ln.lastChild.textContent.slice(1):'';
-  reviewDrafts.set(key,[...rv(),{f:ln.parentNode.dataset.f,k:ln.dataset.k,n:ln.dataset.n,q:tx.trim().slice(0,200),c}]);bx.remove();return revUI()}
+  reviewDrafts.set(key,[...rv(),{f:ln.parentNode.dataset.f,r:ln.parentNode.dataset.r,k:ln.dataset.k,n:ln.dataset.n,q:tx.trim().slice(0,200),c}]);bx.remove();return revUI()}
  if(!l||!cur||cur.ro||cur.aiva||cur.menu||!dk()||String(getSelection()).trim())return;// no box for a read-only chat, or while text is being selected to copy
  const nx=l.nextElementSibling;if(nx&&nx.classList.contains('rbox'))return nx.remove();
  l.parentNode.querySelectorAll('.rbox').forEach(x=>x.remove());
@@ -1433,7 +1434,7 @@ async function changesSheet(dir){const me=cur;sb.innerHTML=bk('Chat info')+'<h2>
   (d.files.map(f=>{const i=f.path.lastIndexOf('/');return`<button class="pick chf" data-f="${esc(f.path)}"><span class=dfh><span>${esc(f.path.slice(i+1))}</span>${cnt(f.add,f.del)}</span><small>${esc(stName(f.st)+(f.from?' from '+f.from:'')+(i>0?' · '+f.path.slice(0,i):''))}</small></button>`}).join('')||'<small>No uncommitted changes.</small>')+(d.more?`<small>And ${d.more} more files</small>`:'')+'</div>'}
 async function changeFile(p){const me=cur;sb.innerHTML=bk('Changes')+`<h2>${esc(p.split('/').pop())}</h2>${p.includes('/')?`<small class=sub2>${esc(p)}</small>`:''}<div id=chw class=lbl>Loading…</div>`;showSheet(1);$('cback').onclick=()=>changesSheet(-1);
  const d=await api('/api/changes/'+(cur.pane||cur.session)+'?file='+encodeURIComponent(p));if(cur!==me||!$('chw'))return;
- $('chw').outerHTML=d.error?`<small>${esc(d.error)}</small>`:(cur.pane?'<button class=go id=cask>Ask about this</button>':'')+`<pre class=dif>${dlines(d.diff||'@no text changes',d.root+'/'+p)}${d.cut?'<span class=ln-e>Cut short: this diff is too long to show in full.</span>':''}</pre>`;
+ $('chw').outerHTML=d.error?`<small>${esc(d.error)}</small>`:(cur.pane?'<button class=go id=cask>Ask about this</button>':'')+`<pre class=dif>${dlines(d.diff||'@no text changes',d.root+'/'+p,d.root)}${d.cut?'<span class=ln-e>Cut short: this diff is too long to show in full.</span>':''}</pre>`;
  if($('cask'))$('cask').onclick=()=>{hideSheet();const t=$('ta');t.value=(t.value.trim()?t.value.trimEnd()+'\n':'')+'In '+p+': ';t.dispatchEvent(new Event('input'));t.focus();t.setSelectionRange(t.value.length,t.value.length)}}
 sb.addEventListener('click',e=>{const b=e.target.closest('.chf');if(b)changeFile(b.dataset.f)});
 let statsOpen=false;$('stats').addEventListener('click',async e=>{if(agTap(e,()=>{agT=0;agentPoll()}))return;if(e.target.id=='cyc'){await api('/api/key',{pane:cur.pane,key:'BTab'});setTimeout(poll,400)}});
@@ -1502,7 +1503,7 @@ $('menu').onclick=async e=>{const g=e.target.closest('[data-t]');if(g&&cur.menu)
  if(await tell('/api/choose',{pane:cur.pane,index:+b.dataset.o,...q,...(note?{text:t}:{})})){if(note&&cur===me&&$('ta').value.trim()===t){$('ta').value='';$('ta').dispatchEvent(new Event('input'))}setTimeout(draw,700)}};
 async function send(t){
  const key=dk();if(!key||cur.ro||pendingSends.has(key))return;
- if(cur.aiva)return avSend(t);if(t.trim())hideCatch();if(!cur.menu&&ATT.some(a=>a.av))return toast('Those files were attached in Aiva\'s chat. Remove them first.');/* aiva-intake */if(cur.login)return toast('Use the sign-in card above.');const fs=cur.menu?[]:ATT.map(a=>a.path);const rc=cur.menu?[]:rv();if(!t.trim()&&!fs.length&&!rc.length)return;if(fs.includes(undefined))return toast('Wait for the uploads to finish.');if(cur.menu){
+ if(cur.aiva)return avSend(t);if(t.trim())hideCatch();if(!cur.menu&&ATT.some(a=>a.av))return toast('Those files were attached in Aiva\'s chat. Remove them first.');/* aiva-intake */if(cur.login)return toast('Use the sign-in card above.');const fs=cur.menu?[]:ATT.map(a=>a.path);const rc=cur.menu?[]:rv();if(!t.trim()&&!fs.length&&!rc.length)return;if(rc.length&&/^[\/!]/.test(t.trim()))return toast('Start the note with a word, not / or !, or remove the comments.');if(fs.includes(undefined))return toast('Wait for the uploads to finish.');if(cur.menu){
   const target=cur,question=menuKey;
   pendingSends.set(key,null);sendBtn();
   try{if(!await tell('/api/choose',{pane:target.pane,text:t,...shown()})||key!==dk())return}
@@ -1524,10 +1525,10 @@ async function send(t){
   me.pend=null;
   if(key===dk()){cur.pend=null;cur.key='';draw();if(e.reason){menuKey=loginKey='';poll()}}
   recoverDraft(key,t0,me,e.reason||'Delivery unconfirmed. Check the chat before resending.');
-  if(b.edit&&key===dk()&&$('ta').value===t)editKey=key;
+  if(b.edit&&key===dk()&&$('ta').value===t0)editKey=key;
   return
  }finally{pendingSends.delete(key);sendBtn()}
- me.pend=show?{t:r?.text??t,at:Date.now()}:null;sentFiles.forEach(a=>unattach(a));if(rc.length){reviewDrafts.delete(key);if(key===dk())revUI()}
+ me.pend=show?{t:r?.text??t,at:Date.now()}:null;sentFiles.forEach(a=>unattach(a));if(rc.length){const left=(reviewDrafts.get(key)||[]).filter(c=>!rc.includes(c));if(left.length)reviewDrafts.set(key,left);else reviewDrafts.delete(key);if(key===dk())revUI()}
  if(key===dk()){
   cur.pend=me.pend;
   if(!show&&$('ta').value===b.text)$('ta').value='';
