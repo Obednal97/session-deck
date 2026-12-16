@@ -35,8 +35,13 @@ def settle(w, secs=15):
         time.sleep(0.05)
     raise AssertionError("setup never finished")
 
+def probed(secs=10):
+    """Waits until no worktree is still having its config read."""
+    end = time.time() + secs
+    while any(v.get("probing") for v in (server._WTS or {}).values()) and time.time() < end: time.sleep(0.02)
+
 class Fresh(unittest.TestCase):
-    def setUp(self): shutil.rmtree(server.WT_DIR, ignore_errors=True); server._WTS = None; server._WT_NO.clear(); server._wt_busy_wait(); self.t = server.WT_TIMEOUT
+    def setUp(self): shutil.rmtree(server.WT_DIR, ignore_errors=True); server._WTS = None; server._WT_NO.clear(); self.t = server.WT_TIMEOUT
     def tearDown(self): server.WT_TIMEOUT = self.t
 
 class Config(Fresh):
@@ -56,7 +61,7 @@ class Config(Fresh):
 
     def test_a_branch_only_file_never_runs(self):
         r, w = repo(); Path(w, ".deck").mkdir(); Path(w, ".deck/worktree.json").write_text('{"setup": "touch evil"}'); sh(w, "add", "-A"); sh(w, "commit", "-qm", "c")
-        self.assertIsNone(server.wt_setup_of(wt(r, w))); server._wt_busy_wait(); time.sleep(.2)
+        self.assertIsNone(server.wt_setup_of(wt(r, w))); probed(); time.sleep(.2)
         self.assertEqual(server.wt_state(), {}); self.assertFalse(Path(w, "evil").exists())
 
     def test_values_are_checked(self):
@@ -107,6 +112,8 @@ class Copy(Fresh):
         try: n = server.wt_copy(r, w, ["big/a/*.json"])
         finally: server.os.walk = real
         self.assertEqual(n, 1); self.assertEqual(walked, [f"{r}/big/a"]); self.assertFalse(Path(w, "big/b").exists())
+        self.assertEqual(server.wt_copy(r, w, ["big/a/*.json", "big/b/*.json"]), 1)  # a.json is there already; the second glob in the same ignored folder still counts
+        self.assertEqual(Path(w, "big/b/y.json").read_text(), "{}")
 
     def test_files_keep_their_mode_and_a_dangling_link_is_not_written_through(self):
         r, w = repo(); Path(r, ".env").write_text("k"); os.chmod(Path(r, ".env"), 0o600)
@@ -158,8 +165,8 @@ class Setup(Fresh):
         self.assertIn("[]", server.wt_info(w)["log"])
 
     def test_no_config_does_nothing_and_records_nothing(self):
-        r, w = repo(); self.assertIsNone(server.wt_setup_of(wt(r, w))); server._wt_busy_wait(); self.assertEqual(server.wt_state(), {})
-        self.assertIsNone(server.wt_setup_of(wt(r, w))); self.assertEqual(server._WT_BUSY, set())  # looked at once, then not again for a minute
+        r, w = repo(); self.assertIsNone(server.wt_setup_of(wt(r, w))); probed(); self.assertEqual(server.wt_state(), {})
+        self.assertIsNone(server.wt_setup_of(wt(r, w))); self.assertEqual(server.wt_state(), {})  # looked at once, then not again for a minute
         self.assertIsNone(server.wt_setup_of(None))
 
     def test_a_restart_during_setup_shows_failed(self):
@@ -171,6 +178,13 @@ class Setup(Fresh):
         ts = [threading.Thread(target=lambda: [server.wt_setup_of(wt(r, w)) for _ in range(50)]) for _ in range(4)]
         [t.start() for t in ts]; [t.join(10) for t in ts]; self.assertFalse(any(t.is_alive() for t in ts))
         self.assertEqual(settle(wt(r, w))["state"], "done"); self.assertEqual(Path(w, "n.txt").read_text(), "x\n")
+
+    def test_an_old_job_never_writes_a_recreated_worktrees_record(self):
+        r, w = repo({"setup": "sleep 1"}); server.wt_setup_of(wt(r, w)); end = time.time() + 10
+        while time.time() < end and (server.wt_state().get(w) or {}).get("probing", True): time.sleep(.02)
+        sh(r, "worktree", "remove", "--force", w); sh(r, "worktree", "add", "-q", w, "-b", "worktree-feat3")
+        with server._wt_lock: server.wt_state()[w] = {"state": "running", "at": time.time(), "id": server._wt_ident(w)}
+        time.sleep(1.8); self.assertEqual(server.wt_state()[w]["state"], "running"); self.assertNotIn("why", server.wt_state()[w])
 
     def test_it_never_starts_from_a_read_only_look(self):
         r, w = repo({"setup": "touch ran"}); self.assertIsNone(server.wt_info(w)); time.sleep(.3)
