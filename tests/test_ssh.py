@@ -9,8 +9,9 @@ os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREF
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
 # another test module may have imported server first, with its own settings: never let these tests reach the real tmux servers or ssh
-server.TMUX_SOCKS, server.SSH_BIN, server.SSH_CM, server.SSH_HOSTS = ["decktest"], os.environ["DECK_SSH_BIN"], Path(os.environ["DECK_SSH_CM"]), Path(os.environ["DECK_SSH_HOSTS"])
-server.sockets = lambda: ["decktest"]  # remote chats write tmux options on SSH terminals: only ever this test server's
+from tests.pins import pinned
+setUpModule, tearDownModule = pinned(server, dict(TMUX_SOCKS=["decktest"], SSH_BIN=os.environ["DECK_SSH_BIN"], SSH_CM=Path(os.environ["DECK_SSH_CM"]), SSH_HOSTS=Path(os.environ["DECK_SSH_HOSTS"]),
+    sockets=lambda: ["decktest"]))  # remote chats write tmux options on SSH terminals: only ever this test server's
 
 def guard():  # a real check, not assert (python -O drops those): never run against the real tmux servers or ssh
     if server.TMUX_SOCKS != ["decktest"] or not server.SSH_BIN.endswith(("/fake_ssh.sh", "/fake_ssh_run.sh")): raise RuntimeError("tests would reach the real tmux or ssh")

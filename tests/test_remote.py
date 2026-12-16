@@ -12,7 +12,8 @@ import server
 # another test module may have imported server first, with its own settings: never let these tests reach the real tmux servers, ssh or ~/.claude
 PINS = dict(TMUX_SOCKS=["decktest"], SSH_BIN=os.environ["DECK_SSH_BIN"], SSH_CM=Path(os.environ["DECK_SSH_CM"]), SSH_HOSTS=Path(os.environ["DECK_SSH_HOSTS"]),
             RMIR=Path(TMP) / "remote", PROJ=Path(TMP) / "projects", UPL=Path(TMP) / "uploads")
-for k, v in PINS.items(): setattr(server, k, v)
+from tests.pins import pinned
+setUpModule, tearDownModule = pinned(server, PINS)
 
 def guard():  # a real check, not assert (python -O drops those): never run against the real tmux servers or ssh
     if server.TMUX_SOCKS != ["decktest"] or not server.SSH_BIN.endswith(("/fake_ssh.sh", "/fake_ssh_run.sh")): raise RuntimeError("tests would reach the real tmux or ssh")

@@ -9,9 +9,10 @@ os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREF
 for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
-server.TMUX_SOCKS, server.TMUXDIR, server.launchd_run = ["deckcatchtest"], Path(TMP) / f"tmux-{os.getuid()}", lambda *a, **k: None
-server.PROJ, server.RMIR, server.CATCHUP_DIR = Path(TMP, "projects"), Path(TMP, "remote"), Path(TMP, "catchup")
 server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
+from tests.pins import pinned
+setUpModule, tearDownModule = pinned(server, dict(TMUX_SOCKS=["deckcatchtest"], TMUXDIR=Path(TMP) / f"tmux-{os.getuid()}", launchd_run=lambda *a, **k: None,
+    PROJ=Path(TMP, "projects"), CATCHUP_DIR=Path(TMP, "catchup"), UPL=Path(TMP, "uploads"), PUSH_FILE=Path(TMP, "push.json"), RMIR=Path(TMP, "remote")), after=lambda: subprocess.run(["tmux", "-L", "deckcatchtest", "kill-server"], capture_output=True))
 
 def line(role, text):
     return json.dumps({"type": role, "cwd": "/root", "timestamp": "2026-11-18T10:00:00Z", "message": {"role": role, "content": [{"type": "text", "text": text}]}}) + "\n"
@@ -108,5 +109,4 @@ class Catchup(unittest.TestCase):
     def test_disabled(self):
         server.CATCHUP_CMD = None; self.assertIsNone(server.make_catchup(self.sid))
 
-def tearDownModule(): subprocess.run(["tmux", "-L", "deckcatchtest", "kill-server"], capture_output=True)
 if __name__ == "__main__": unittest.main()

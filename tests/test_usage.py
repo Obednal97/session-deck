@@ -14,10 +14,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
 # Never the real tmux servers or the real Aiva, even if another module imported server first: a chat a test starts (a Siri key that
 # passed, /api/new) is `cat` in a throwaway tmux server under TMP, started from here, never through launchd.
-server.TMUX_SOCKS, server.TMUXDIR, server.launchd_run = ["deckaivatest"], Path(TMP) / f"tmux-{os.getuid()}", lambda *a, **k: None
-server.AIVA_SOCK, server.AIVA_KEY, server.AIVA_LOC_SECRET = os.environ["DECK_AIVA_SOCKET"], Path(os.environ["DECK_AIVA_KEY"]), Path(os.environ["DECK_AIVA_LOCATION_SECRET_FILE"])
-server.UPL, server.PUSH_FILE, server.RMIR, server.FOLDERS = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote"), Path(TMP)
-def tearDownModule(): subprocess.run(["tmux", "-L", "deckaivatest", "kill-server"], capture_output=True)
+server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
+from tests.pins import pinned
+setUpModule, tearDownModule = pinned(server, dict(TMUX_SOCKS=["deckaivatest"], TMUXDIR=Path(TMP) / f"tmux-{os.getuid()}", launchd_run=lambda *a, **k: None,
+    AIVA_SOCK=os.environ["DECK_AIVA_SOCKET"], AIVA_KEY=Path(os.environ["DECK_AIVA_KEY"]), AIVA_LOC_SECRET=Path(os.environ["DECK_AIVA_LOCATION_SECRET_FILE"]),
+    UPL=Path(TMP, "uploads"), PUSH_FILE=Path(TMP, "push.json"), RMIR=Path(TMP, "remote"), FOLDERS=Path(TMP)), after=lambda: subprocess.run(["tmux", "-L", "deckaivatest", "kill-server"], capture_output=True))
 
 
 def rollout(day, primary, secondary, p_reset=None, mtime=None):

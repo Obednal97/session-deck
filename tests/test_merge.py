@@ -9,9 +9,10 @@ os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREF
 for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
-server.TMUX_SOCKS, server.TMUXDIR, server.launchd_run = ["deckmergetest"], Path(TMP) / f"tmux-{os.getuid()}", lambda *a, **k: None
-server.PREFS = Path(TMP, "prefs.json")
 server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
+from tests.pins import pinned
+setUpModule, tearDownModule = pinned(server, dict(TMUX_SOCKS=["deckmergetest"], TMUXDIR=Path(TMP) / f"tmux-{os.getuid()}", launchd_run=lambda *a, **k: None,
+    PREFS=Path(TMP, "prefs.json"), UPL=Path(TMP, "uploads"), PUSH_FILE=Path(TMP, "push.json"), RMIR=Path(TMP, "remote")))
 
 def sh(cwd, *a): return subprocess.run(["git", "-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", *a], capture_output=True, text=True, check=True).stdout
 
