@@ -174,3 +174,48 @@ class OfferFetch(unittest.TestCase):
         self.assertEqual((missed, reset, of, ob), (1, True, {"status": "open"}, 0))
 
 if __name__ == "__main__": unittest.main()
+
+class BrowseProxy(unittest.TestCase):  # Take control of an agent's browser: a passkey session only, Aiva's shapes, signed
+    setUpClass, tearDownClass = (classmethod(f.__func__) for f in (tp.AivaProxy.setUpClass, tp.AivaProxy.tearDownClass))
+    setUp, verify = tp.AivaProxy.setUp, tp.AivaProxy.verify
+    SE = {"ts": True, "se": ("me@example.com", "sid")}
+
+    def test_good_inputs_signed(self):
+        for b, want in (({"frame": True}, None), ({"tap": [0.25, 0.5]}, None), ({"text": "abc"}, None), ({"scroll": "up"}, None),
+                        ({"scroll": "down"}, None), *[({"key": k}, None) for k in server.BROWSE_KEYS]):
+            h = Stub("/api/aiva/browse/ag_1-x", **self.SE); self.assertTrue(server.aiva_api(h, "/api/aiva/browse/ag_1-x", b))
+            g = GOT[-1]; self.assertEqual((g["method"], g["path"], json.loads(g["body"])), ("POST", "/browse/ag_1-x", want or b)); self.verify(g)
+
+    def test_needs_a_passkey_session(self):
+        for kw in ({}, {"ts": True}, {"se": ("me@example.com", "sid")}):
+            h = Stub("/api/aiva/browse/ag_1", **kw); self.assertTrue(server.aiva_api(h, "/api/aiva/browse/ag_1", {"frame": True}))
+            self.assertEqual(h.out[0], 403, kw)
+        self.assertEqual(GOT, [])
+
+    def test_bad_inputs_and_keys_never_reach_aiva(self):
+        for b in ({}, {"frame": False}, {"frame": True, "tap": [0, 0]}, {"key": "F5"}, {"key": "enter"}, {"scroll": "left"}, {"text": "a\nb"},
+                  {"tap": [2, 0]}, {"eval": "x"}, []):
+            h = Stub("/api/aiva/browse/ag_1", **self.SE); self.assertTrue(server.aiva_api(h, "/api/aiva/browse/ag_1", b), b); self.assertEqual(h.out[0], 400, b)
+        for p in ("/api/aiva/browse/", "/api/aiva/browse/a/b", "/api/aiva/browse/../x", "/api/aiva/browse/" + "a" * 65, "/api/aiva/browse/a%2Fb"):
+            self.assertFalse(server.aiva_api(Stub(p, **self.SE), p, {"frame": True}), p)
+        self.assertFalse(server.aiva_api(Stub("/api/aiva/browse/ag_1", **self.SE), "/api/aiva/browse/ag_1"))  # no GET: a frame is a signed POST
+        self.assertEqual(GOT, [])
+        self.assertIsNone(server.qbo_input({"key": "Escape"}))  # the QuickBooks check keeps its three keys
+
+class BrowseView(unittest.TestCase):
+    def test_hash_opens_take_control(self):
+        s = (ROOT / "index.html").read_text()
+        self.assertIn(r"/^#browse\/([A-Za-z0-9_-]{1,64})$/.exec(location.hash)", s); self.assertIn("if(bk)rcOpen(bk[1])", s)
+
+@unittest.skipUnless(shutil.which("node"), "needs node")
+class BrowseInNode(unittest.TestCase):
+    run_js = ViewInNode.run_js
+    def test_take_control_looks_by_post_and_sends_to_its_key(self):
+        out = self.run_js("""
+          Q=[{active:true,frame:'QUJD',site:'karting.example'},{ok:true},{active:true,frame:'QUJD'}];rcOpen('ag_1');await flush();
+          const a=[RC.url,RC.h.textContent,RC.more.hidden,calls.slice()];
+          rcSend({scroll:'down'});await flush();await flush();
+          Q=[{active:false,reason:'That browser has closed'}];rcOpen();await flush();
+          return[a,calls.slice(1,3),RC.url,RC.more.hidden,RC.h.textContent]""")
+        self.assertEqual(out, [["/api/aiva/browse/ag_1", "Take control: karting.example", False, [{"frame": True}]],
+                               [{"scroll": "down"}, {"frame": True}], "/api/aiva/qbo-signin", True, "QuickBooks sign-in"])

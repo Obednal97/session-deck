@@ -2809,6 +2809,11 @@ def aiva_api(h, path, body=None):
         b = qbo_input(body)
         if b is None: return h.send(400, {"error": "Send one tap, up to 200 characters, or Enter, Backspace or Tab."}) or True
         ap, data = "/qbo-signin", json.dumps(b).encode()
+    elif body is not None and re.fullmatch(r"/api/aiva/browse/[A-Za-z0-9_-]{1,64}", path, re.A):  # Take control of an agent's browser: a frame can show his details, so a passkey session only
+        if not (h.via_ts() and h.session()): return h.send(403, {"error": "This needs Face ID: open the deck at its https address."}) or True
+        b = {"frame": True} if body == {"frame": True} else browse_input(body)
+        if b is None: return h.send(400, {"error": "Send one tap, up to 200 characters, a key or a scroll."}) or True
+        ap, data = path[9:], json.dumps(b).encode()
     elif body is None and re.fullmatch(r"/api/aiva/files/f_[0-9a-f]{8}", path, re.A): ap = path[9:]  # a file Aiva saved for the owner (a form's confirmation screenshot); Aiva serves only her own outputs
     else: return False
     return aiva_forward(h, ap, data)
@@ -2822,6 +2827,15 @@ def qbo_input(b):
     if k == "tap" and isinstance(v, list) and len(v) == 2 and all(type(n) in (int, float) and 0 <= n <= 1 for n in v): return {"tap": [float(n) for n in v]}
     if k == "text" and isinstance(v, str) and 1 <= len(v) <= 200 and not any(unicodedata.category(c) in ("Cc", "Cf", "Cs") for c in v) or k == "key" and v in ("Enter", "Backspace", "Tab"): return {k: v}
     return None
+
+BROWSE_KEYS = ("Enter", "Backspace", "Tab", "Escape", "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown")
+def browse_input(b):
+    """Take control's one input: qbo_input's tap and text, any of BROWSE_KEYS, or a scroll up or down; None for anything else."""
+    if isinstance(b, dict) and len(b) == 1:
+        (k, v), = b.items()
+        if k == "key" and v in BROWSE_KEYS or k == "scroll" and v in ("up", "down"): return {k: v}
+        if k == "key": return None
+    return qbo_input(b)
 
 def read_body(h, cap):
     """The request body, chunked or with a Content-Length, up to cap bytes; the status to answer (400 malformed, 413 too big) instead when it isn't."""
@@ -3963,7 +3977,7 @@ class H(BaseHTTPRequestHandler):
         if p.startswith("/api/auth/"): return self.auth(p, post=True)
         if not self.authed(): return self.send(401, {"error": "token"})
         if self.path.startswith("/api/upload?"): return self.upload()
-        raw = read_body(self, QBO_MAX if self.path.split("?")[0] == "/api/aiva/qbo-signin" else 1 << 24)
+        raw = read_body(self, QBO_MAX if self.path.split("?")[0] == "/api/aiva/qbo-signin" or self.path.startswith("/api/aiva/browse/") else 1 << 24)
         if isinstance(raw, int): return self.send(raw, {"error": "That request is too big." if raw == 413 else "bad"})
         try: body = json.loads(raw or b"{}")
         except ValueError: return self.send(400, {"error": "bad"})
