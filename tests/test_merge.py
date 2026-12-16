@@ -30,7 +30,7 @@ class T(unittest.TestCase):
         self.orig = (server.chats, server.deliver, server.tm, server.prefs_change)
         self.sent, self.tmcalls, self.pc = [], [], []
         server.chats = lambda: [self.chat]
-        server.deliver = lambda pane, text, imgs=(): self.sent.append((pane, text))
+        server.deliver = lambda pane, text, imgs=(), *_: self.sent.append((pane, text))
         server.tm = lambda *a, **k: self.tmcalls.append(a)
         server.prefs_change = lambda b: self.pc.append(b) or ({}, None)
     def tearDown(self): server.chats, server.deliver, server.tm, server.prefs_change = self.orig
@@ -90,7 +90,7 @@ class T(unittest.TestCase):
         server.chats = lambda: [self.chat, other]; r = server.done("t.1")
         self.assertFalse(r["removed"]); self.assertEqual(r["kept"], "The worktree is kept: another chat is using it."); self.assertTrue(os.path.isdir(self.wt))
     def test_merge_delivery_failure_is_reported(self):
-        commit(self.wt, "b"); commit(self.r, "c"); server.deliver = lambda pane, text, imgs=(): "tmux said no"
+        commit(self.wt, "b"); commit(self.r, "c"); server.deliver = lambda pane, text, imgs=(), *_: "tmux said no"
         self.assertEqual(server.merge("t.1"), {"error": "tmux said no"}); self.assertEqual(server.MERGES, {})
     def test_failed_git_status_is_blocked(self):
         orig = server.git

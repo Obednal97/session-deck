@@ -1,6 +1,6 @@
 """Edit and resend: Claude Code puts a prompt stopped before any reply back in its input box, so the deck must clear it
 (and only it) before typing, stop a running reply first, and show the stopped prompt as replaced, not as another message."""
-import json, os, re, sys, tempfile, time, unittest
+import http.client, json, os, re, sys, tempfile, threading, time, unittest
 from pathlib import Path
 
 TMP = tempfile.mkdtemp()
@@ -16,14 +16,18 @@ TEA = "Write a 1500 word essay on the history of tea. Do not use any tools."
 
 class Term:
     """Claude Code's screen as captured in tmux (2.1.348), driven by the keys the deck sends."""
-    def __init__(self, box="", hint=None, working=False, restore=None):
-        self.box, self.hint, self.working, self.restore, self.sent, self.keys, self.buf = box, hint, working, restore, [], [], ""
+    def __init__(self, box="", hint=None, working=False, restore=None, late=0):
+        self.box, self.hint, self.working, self.restore, self.sent, self.keys, self.buf, self.late = box, hint, working, restore, [], [], "", late
+        self.due = None
     def screen(self):
         line = "\x1b[39m❯\xa0" + (f"\x1b[2m{self.hint}\x1b[0m" if self.hint and not self.box else self.box.replace("\n", "\n  "))
         busy = ["✶ Gusting… (1s · ↓ 31 tokens · thinking)"] if self.working else ["✻ Baked for 29s · done 7:57 AM"]
         return "\n".join(["  a reply", *busy, RULE, line, RULE, "  Cost: $0.05 | Day: $59.57", ""])
     def __call__(self, key, *a, ok=False):
         if a[0] == "capture-pane":
+            if self.due is not None:
+                self.due -= 1
+                if self.due <= 0: self.box, self.due = self.restore, None
             s = self.screen(); return s if "-e" in a else re.sub(r"\x1b\[[0-9;]*m", "", s)
         if a[0] == "set-buffer": self.buf = a[-1]
         elif a[0] == "paste-buffer": self.box += self.buf
@@ -31,14 +35,17 @@ class Term:
             k = a[-1]; self.keys.append(k)
             if k == "Enter" and self.box: self.sent.append(self.box); self.box = ""
             elif k == "C-c": self.box = ""
-            elif k == "Escape" and self.working: self.working = False; self.box = self.restore or self.box
+            elif k == "Escape" and self.working:
+                self.working = False
+                if self.late: self.due = self.late
+                else: self.box = self.restore or self.box
         return True if ok else ""
 
 class Deliver(unittest.TestCase):
     def setUp(self): self.old = server.tm
     def tearDown(self): server.tm = self.old
     def run_deliver(self, term, text, known=()):
-        server.tm = term; return server.deliver("t.1", text, (), lambda: known)
+        server.tm = term; return server.deliver("t.1", text, (), lambda: [(k, 0) for k in known])
 
     def test_a_stopped_prompt_put_back_in_the_box_is_cleared_not_glued(self):
         t = Term(box=TEA)  # what the pane showed after Esc stopped the reply before any text
@@ -61,6 +68,31 @@ class Deliver(unittest.TestCase):
         self.assertIsNone(self.run_deliver(t, "Just say hi.", [TEA]))
         self.assertEqual(t.sent, ["Just say hi."]); self.assertNotIn("C-c", t.keys)
 
+    def test_the_owners_own_paste_survives_a_deck_send(self):
+        for box in ("[Pasted text #3 +12 lines]", "[Image #1]", "[Image #1] look at this"):
+            t = Term(box=box)
+            self.assertIn("message box", self.run_deliver(t, "Just say hi.", [TEA, "look at this"]))
+            self.assertEqual((t.sent, t.box), ([], box)); self.assertNotIn("C-c", t.keys)
+
+    def test_a_placeholder_matches_only_a_prompt_of_its_shape(self):
+        canals = "Think hard, then write a 2000 word essay on canals.\n" + "\n".join(f"Point {i}" for i in range(30))
+        self.assertTrue(server.same_prompt("[Pasted text #2 +30 lines]", canals))
+        self.assertTrue(server.same_prompt("Before [Pasted text #2 +30 lines] after", "Before\n\n" + canals + "\n\nafter"))
+        self.assertFalse(server.same_prompt("[Pasted text #3 +12 lines]", canals))
+        self.assertFalse(server.same_prompt("[Pasted text #3 +12 lines]", TEA))
+        self.assertFalse(server.same_prompt("[Image #1]", TEA)); self.assertFalse(server.same_prompt("[Image #1] look", "look"))
+        self.assertTrue(server.same_prompt("[Image #1] look", "look", 1))
+
+    def test_text_isnt_cleared_while_claude_works(self):  # Ctrl-C would stop the reply
+        t = Term(box=TEA, working=True)
+        self.assertIn("working", self.run_deliver(t, "Just say hi.", [TEA]))
+        self.assertEqual((t.sent, t.box), ([], TEA)); self.assertNotIn("C-c", t.keys)
+
+    def test_a_late_restored_prompt_is_waited_for(self):
+        t = Term(working=True, restore=TEA, late=4); server.tm = t
+        self.assertIsNone(server.stop_reply("t.1", expect=True)); self.assertEqual(t.box, TEA)
+        self.assertIsNone(server.deliver("t.1", "Just say hi.", (), lambda: [(TEA, 0)])); self.assertEqual(t.sent, ["Just say hi."])
+
     def test_prompt_match_ignores_wrapping(self):
         self.assertTrue(server.same_prompt("Write a 1500 word essay on the history\n  of tea. Do not use any tools.", TEA))
         self.assertFalse(server.same_prompt("Write a 1500 word essay", TEA))
@@ -69,7 +101,7 @@ class Deliver(unittest.TestCase):
         t = Term(working=True, restore=TEA); server.tm = t
         self.assertIsNone(server.stop_reply("t.1"))
         self.assertEqual(t.keys, ["Escape"]); self.assertFalse(t.working)
-        self.assertIsNone(server.deliver("t.1", "Just say hi.", (), lambda: [TEA])); self.assertEqual(t.sent, ["Just say hi."])
+        self.assertIsNone(server.deliver("t.1", "Just say hi.", (), lambda: [(TEA, 0)])); self.assertEqual(t.sent, ["Just say hi."])
 
     def test_stop_that_doesnt_take_says_so(self):
         t, wait = Term(working=True), server.STOP_WAIT
@@ -95,14 +127,58 @@ class Transcript(unittest.TestCase):
         self.assertEqual(self.items([prompt("a", "r", TEA), reply("b", "a", "Tea."), prompt("c", "b", "Thanks")]),
                          [("user", TEA), ("assistant", "Tea."), ("user", "Thanks")])
 
+    def stopped(self, lines):
+        f = Path(TMP, f"{self.id()}.jsonl"); f.write_text("\n".join(lines) + "\n"); old = server.chat_file
+        server.chat_file = lambda sid, host=None: f
+        try: return server.stopped_prompt("s")
+        finally: server.chat_file = old
+
+    def test_only_an_unanswered_last_prompt_is_offered(self):
+        self.assertEqual(self.stopped([reply("z", "r", "Hello."), prompt("a", "z", TEA)]), [(TEA, 0)])
+        self.assertEqual(self.stopped([prompt("a", "r", TEA), reply("b", "a", "Tea.")]), [])
+        self.assertEqual(self.stopped([prompt("a", "r", TEA), reply("b", "a", "Tea, the"), prompt("c", "b", "[Request interrupted by user]")]), [])
+        img = jl(type="user", uuid="a", parentUuid="r", promptId="xa", message={"role": "user", "content": [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": ""}}, {"type": "text", "text": "[Image #1] look"}]})
+        self.assertEqual(self.stopped([reply("z", "r", "Hello."), img]), [("look", 1)])
+
     def test_the_internal_tag_never_reaches_the_page(self):
         f = Path(TMP, "tag.jsonl"); f.write_text(prompt("a", "r", TEA) + "\n")
         self.assertFalse([k for x in server.messages(f) for k in x if k.startswith("_")])
 
 class Sent(unittest.TestCase):
-    def test_text_glued_onto_a_stopped_prompt_is_not_left_queued(self):
-        server.SENT["g"] = [("Just say hi.", time.time() - 2)]
-        items = [{"role": "user", "kind": "text", "text": TEA + "Just say hi.", "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}]
-        self.assertFalse([x for x in server.with_sent("g", items) if x.get("queued")])
+    def test_a_short_queued_text_isnt_taken_for_the_end_of_another(self):
+        server.SENT["g"] = [("ok", time.time() - 2)]
+        items = [{"role": "user", "kind": "text", "text": "that's ok", "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())}]
+        self.assertEqual([x["text"] for x in server.with_sent("g", items) if x.get("queued")], ["ok"])
+
+class Merge(unittest.TestCase):
+    def test_merge_clears_a_stopped_prompt_too(self):
+        got, old = [], {k: getattr(server, k) for k in ("wt_chat", "merge_state", "deliver", "stopped_prompt")}
+        server.wt_chat = lambda p: ({"pane": p, "session": "s"}, {"base": "main"})
+        server.merge_state = lambda w: {"state": "needs-chat", "why": "behind"}
+        server.stopped_prompt = lambda sid, host=None: [(TEA, 0)] if sid == "s" else []
+        server.deliver = lambda pane, text, imgs=(), known=lambda: (): got.append(known())
+        try: self.assertTrue(server.merge("t.1")["asked"])
+        finally: [setattr(server, k, v) for k, v in old.items()]; server.MERGES.clear()
+        self.assertEqual(got, [[(TEA, 0)]])
+
+class Retry(unittest.TestCase):
+    def test_a_retried_send_is_sent_once(self):  # the page retries after a dropped connection with the same id
+        names = ("valid_pane", "remote_chats", "chats", "pane_screen", "view_agent", "deliver", "stop_reply", "TOK")
+        old, sent = {k: getattr(server, k) for k in names}, []
+        server.valid_pane, server.remote_chats, server.chats = lambda p: True, lambda: [], lambda: [{"pane": "t.1"}]
+        server.pane_screen, server.view_agent, server.TOK = lambda p: {"menu": None, "login": None, "working": True}, lambda p, ag=None: None, "edit-test"
+        server.stop_reply = lambda p, expect=False: time.sleep(0.4)
+        server.deliver = lambda pane, text, imgs=(), known=lambda: (): sent.append(text)
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H); srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start(); out = []
+        def post():
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=15)
+            c.request("POST", "/api/send", json.dumps({"pane": "t.1", "text": "Just say hi.", "edit": 1, "id": "retry1"}),
+                      {"X-Deck-Token": server.TOK, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
+            r = c.getresponse(); out.append((r.status, json.loads(r.read())))
+        try:
+            ts = [threading.Thread(target=post) for _ in range(2)]; [x.start() for x in ts]; [x.join() for x in ts]
+        finally: srv.shutdown(); srv.server_close(); [setattr(server, k, v) for k, v in old.items()]
+        self.assertEqual(sent, ["Just say hi."]); self.assertEqual([s for s, _ in out], [200, 200])
 
 if __name__ == "__main__": unittest.main()

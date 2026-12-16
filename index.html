@@ -1491,7 +1491,7 @@ async function send(t){
  }else if(!show&&t)try{if(localStorage.getItem(key)===t)localStorage.removeItem(key)}catch(e){}
 }
 $('send').onclick=async()=>{if($('send').classList.contains('stop')){await api('/api/key',{pane:cur.pane,key:'Escape'});return setTimeout(poll,300)}send($('ta').value)};
-const grow=()=>{const t=$('ta');if(!t.value.trim())editKey='';t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px';$('commands').hidden=!!t.value;keepDraft();sendBtn()};$('ta').addEventListener('input',grow);
+const grow=()=>{const t=$('ta');if(!t.value.trim()&&editKey===dk())editKey='';t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px';$('commands').hidden=!!t.value;keepDraft();sendBtn()};$('ta').addEventListener('input',grow);
 $('ta').onkeydown=e=>{
  if(e.isComposing)return;
  const list=!$('at').hidden?$('at'):!$('slash').hidden&&!cur?.aiva&&!cur?.menu&&!cur?.login?$('slash'):null;

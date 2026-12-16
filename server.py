@@ -398,31 +398,51 @@ def close_viewer(pane):
         if input_box(pane) is not None or not re.search(r"(?i)esc to close", tm(pane, "capture-pane", "-p", "-t", "{P}")[-600:]): return
         tm(pane, "send-keys", "-t", "{P}", "Escape"); time.sleep(0.5)
 
-PASTED = re.compile(r"\[(?:Pasted text #\d+(?: \+\d+ lines)?|Image #\d+)\]")
+PASTED = re.compile(r"\[(?:Pasted text #\d+(?: \+(\d+) lines)?|(Image) #\d+)\]")
 
-def same_prompt(box, text):
-    """Whether the input box holds this prompt: wrapping aside, and a long paste or image shown as its placeholder."""
-    sq = lambda s: re.sub(r"\s+", "", s)
-    return bool(re.fullmatch(".*".join(re.escape(sq(p)) for p in PASTED.split(box)), sq(text), re.S))
+def same_prompt(box, text, imgs=0):
+    """Whether the input box holds this prompt (with imgs images): wrapping aside, a long paste shown as its placeholder
+    standing for text with that many line breaks, and [Image #N] only for a prompt that had an image."""
+    p = PASTED.split(box); lit = lambda s: r"\s*".join(map(re.escape, s.split()))
+    if sum(map(bool, p[2::3])) > imgs: return False
+    pat = r"\s*".join([lit(p[0])] + [("" if im else r"(?:[^\n]*\n){%s}[^\n]*" % n if n else r"[^\n]+") + r"\s*" + lit(after) for n, im, after in zip(p[1::3], p[2::3], p[3::3])])
+    return bool(re.fullmatch(r"\s*" + pat + r"\s*", text))
+
+def stopped_prompt(sid, host=None):
+    """[(text, images)] of the transcript's last item when it is a prompt with no reply after it: the one Claude Code puts back in
+    its box when a reply is stopped before any text. [] otherwise."""
+    f = isinstance(sid, str) and chat_file(sid, host); t, n = None, 0
+    for x in reversed(messages(f, 20) if f else []):
+        if x["role"] != "user" or x["kind"] not in ("text", "image") or x["kind"] == "text" and t is not None: break
+        if x["kind"] == "image": n += 1
+        else: t = x["text"]
+    return [(t, n)] if t and not t.startswith("[Request interrupted by user") else []
 
 STOP_WAIT = 8
-def stop_reply(pane):
-    """Esc, as the terminal stops a reply; None once Claude has stopped, else why not."""
+def stop_reply(pane, expect=False):
+    """Esc, as the terminal stops a reply; None once Claude has stopped, else why not. With expect (the prompt had no reply yet),
+    waits up to 2 s more for Claude Code to put it back in the box."""
     tm(pane, "send-keys", "-t", "{P}", "Escape"); end = time.time() + STOP_WAIT
     while time.time() < end:
         time.sleep(0.25)
-        if not pane_screen(pane)["working"]: return time.sleep(0.3)  # it puts a prompt stopped before any reply back in the box just after
+        if pane_screen(pane)["working"]: continue
+        for _ in range(8 if expect else 1):
+            time.sleep(0.25)
+            if input_box(pane, typed=True): break
+        return
     return "Couldn't stop Claude's reply, so the message wasn't sent. Try again."
 
 def deliver(pane, text, imgs=(), known=lambda: ()):
     """Types a message into a chat and sends it. Returns None once it is sent, else why it wasn't (nothing is left typed in the chat).
-    The input box must be empty first; text in it that is one of known() (Claude Code puts a prompt stopped before any reply back) is cleared."""
+    The input box must be empty first; text in it that is one of known(), [(text, images)] (Claude Code puts a prompt stopped before any
+    reply back), is cleared."""
     close_viewer(pane)
     if input_box(pane, 15) is None:  # a chat that is still starting: wait for its input box, or the paste lands nowhere
         return "Not sent: Claude's message box isn't showing in this chat's terminal."
     t = input_box(pane, typed=True)
     if t:
-        if not any(same_prompt(t, k) for k in known()): return "Not sent: there's text in the terminal's message box. Send or clear it there first."
+        if not any(same_prompt(t, k, n) for k, n in known()): return "Not sent: there's text in the terminal's message box. Send or clear it there first."
+        if pane_screen(pane)["working"]: return "Not sent: Claude is working and there's text in the terminal's message box. Try again when it stops."
         CTRL_C[pane] = time.time(); tm(pane, "send-keys", "-t", "{P}", "C-c"); time.sleep(0.3)  # clears the box; a quick second Ctrl-C would exit
         if input_box(pane, typed=True): return "Not sent: couldn't clear the terminal's message box. Try again."
     def paste(t): return tm(pane, "set-buffer", "-b", "deck", "--", t, ok=True) and tm(pane, "paste-buffer", "-p", "-d", "-b", "deck", "-t", "{P}", ok=True)
@@ -1363,6 +1383,7 @@ def parse_lines(lines, n0, items, delivered, side, remote=None):
 
 CTRL_C = {}  # pane -> when the deck last sent Ctrl-C
 SENT = {}  # session -> [(text, time)] sent from the deck; Claude Code doesn't save text queued during /compact
+SEND_LOCKS = {}  # pane -> held while a message is stopped for and typed in, so a retried request can't do it twice
 SENT_IDS = {}  # the page's id for each message -> the reply, so a request repeated after a dropped connection isn't sent twice
 
 def tail(f, size=3_000_000):
@@ -1378,7 +1399,7 @@ def with_sent(sid, items, f=None):
     for t, at in SENT.get(sid, []):
         if time.time() - at > 900: continue
         n = norm(t)
-        if any(x.get("role") == "user" and when(x) >= at - 5 and (norm(x.get("text")).endswith(n) or len(x.get("text") or "") >= 6000 and n.startswith(norm(x["text"]))) for x in items): continue  # user_item cuts at 6000
+        if any(x.get("role") == "user" and when(x) >= at - 5 and (norm(x.get("text")) == n or len(x.get("text") or "") >= 6000 and n.startswith(norm(x["text"]))) for x in items): continue  # user_item cuts at 6000
         if f and end is None: end = tail(f)  # read once per call, not once per message
         sp = r'\s|\\[ntr]'  # one space or escaped newline per step: a repeated group of repeats, (?:(?:\s)+)*, backtracks exponentially over a run of blank lines
         if f and re.search(r'"content":"(?:%s|<pasted_content id=\\"\w+\\">|\[Image #\d+\])*' % sp + ("(?:%s)+" % sp).join(re.escape(json.dumps(w, ensure_ascii=False)[1:-1]) for w in n.split()) + r'(?:%s|</pasted_content id=\\"\w+\\">)*"' % sp, end): continue  # pasted text is saved in a wrapper, and an image as [Image #N] before it
@@ -1749,7 +1770,7 @@ def merge(pane):
     ms = merge_state(w); base = w["base"]
     if ms["state"] in ("blocked", "nothing"): return {"error": ms["why"]}
     if ms["state"] == "needs-chat":
-        if err := deliver(pane, MERGE_PROMPT.format(base=base)): return {"error": err}
+        if err := deliver(pane, MERGE_PROMPT.format(base=base), (), lambda: stopped_prompt(s.get("session"))): return {"error": err}
         MERGES[pane] = {"at": time.time(), "base": base}
         return {"asked": True, "why": ms["why"]}
     return ff(pane, w, ms)
@@ -3634,6 +3655,40 @@ class H(BaseHTTPRequestHandler):
         if not text: return say(200, "I didn't catch anything to send.")
         w = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("wait", ["25"])[0]
         return say(200, siri_ask(text, max(0, min(int(w) if w.isdigit() else 25, 55))))
+    def send_msg(self, pane, body):
+        i = str(body.get("id") or "")[:40]
+        if SENT_IDS.get(i): return self.send(200, SENT_IDS[i])  # a retried request: sent already
+        sc = pane_screen(pane)
+        if sc["menu"]: return self.send(409, {"error": "Claude is asking a question. Answer it first."})
+        if sc["login"]: return self.send(409, {"error": "Claude is waiting for you to sign in. Use the sign-in card."})
+        text = str(body.get("text", ""))[:20000]
+        ag, c = None, next((x for x in chats() if x["pane"] == pane), {})
+        fs, R = body.get("files", []), RUPL.get(pane, {}) if c.get("remote") else None  # a remote chat: only server paths its own uploads made
+        files = attached(fs) if R is None else fs if isinstance(fs, list) and len(fs) <= 20 and all(isinstance(x, str) and x in R for x in fs) else None
+        if files is None: return self.send(400, {"error": "files"})
+        imgs = [f for f in files if os.path.splitext(f)[1][1:] in IMG]
+        if len(imgs) < len(files):  # Claude opens other files itself when it sees the path
+            text = (text.rstrip() + "\n\n" + "\n".join(f"Attached: {f} ({R[f][0]}, {human(R[f][1])})" if isinstance(f, str) else
+                                                        f"Attached: {f} ({NAMES.get(str(f), f.name)}, {human(f.stat().st_size)})" for f in files if f not in imgs)).strip()
+        if body.get("agent"):  # a subagent of this chat: its own transcript, its own input in the terminal
+            f = re.fullmatch(r"[0-9a-f-]{36}", str(body.get("session", ""))) and chat_file(body["session"], c.get("host"))
+            ag = next((a for a in agents(f) if a["id"] == body["agent"]), None) if f else None
+            if not ag: return self.send(404, {"error": "That subagent wasn't found."})
+        err = view_agent(pane, ag)
+        if err: return self.send(409, {"error": err})
+        sid = c.get("session")
+        if body.get("edit") and not ag and sc["working"]:  # Edit and resend replaces the running reply
+            err = stop_reply(pane, bool(stopped_prompt(sid, c.get("host")))); _live[0] = _rch[0] = 0
+            if err: return self.send(409, {"error": err})
+        t0 = time.time()  # before delivering: under load Claude Code can record the prompt seconds before deliver returns
+        err = deliver(pane, text, imgs, lambda: [] if ag else stopped_prompt(sid, c.get("host")))
+        if ag: view_agent(pane); _live[0] = _rch[0] = 0  # back to the main agent, where the terminal normally sits
+        if err: _live[0] = _rch[0] = 0; return self.send(409, {"error": err})
+        if sid and not ag and text.strip() and not text.startswith("!"): SENT.setdefault(sid, []).append((text.strip(), t0))
+        r = {"ok": True, "text": text}
+        if i: SENT_IDS[i] = r; [SENT_IDS.pop(k) for k in list(SENT_IDS)[:-50]]
+        return self.send(200, r)
+
     def do_POST(self):
         p = self.path.split("?")[0]
         if re.fullmatch(r"/api/siri(/[\w-]{20,})?", p): return self.siri()
@@ -3814,40 +3869,7 @@ class H(BaseHTTPRequestHandler):
             r = stop_proc(pane, pid) if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 else {"error": "pid"}
             return self.send(409 if "error" in r else 200, r)  # 409 carries the reason to the page
         if self.path == "/api/send":
-            sc = pane_screen(pane)
-            if sc["menu"]: return self.send(409, {"error": "Claude is asking a question. Answer it first."})
-            if sc["login"]: return self.send(409, {"error": "Claude is waiting for you to sign in. Use the sign-in card."})
-            text = str(body.get("text", ""))[:20000]
-            if body.get("id") and SENT_IDS.get(body["id"]): return self.send(200, SENT_IDS[body["id"]])  # a retried request: sent already
-            ag, c = None, next((x for x in chats() if x["pane"] == pane), {})
-            fs, R = body.get("files", []), RUPL.get(pane, {}) if c.get("remote") else None  # a remote chat: only server paths its own uploads made
-            files = attached(fs) if R is None else fs if isinstance(fs, list) and len(fs) <= 20 and all(isinstance(x, str) and x in R for x in fs) else None
-            if files is None: return self.send(400, {"error": "files"})
-            imgs = [f for f in files if os.path.splitext(f)[1][1:] in IMG]
-            if len(imgs) < len(files):  # Claude opens other files itself when it sees the path
-                text = (text.rstrip() + "\n\n" + "\n".join(f"Attached: {f} ({R[f][0]}, {human(R[f][1])})" if isinstance(f, str) else
-                                                            f"Attached: {f} ({NAMES.get(str(f), f.name)}, {human(f.stat().st_size)})" for f in files if f not in imgs)).strip()
-            if body.get("agent"):  # a subagent of this chat: its own transcript, its own input in the terminal
-                f = re.fullmatch(r"[0-9a-f-]{36}", str(body.get("session", ""))) and chat_file(body["session"], c.get("host"))
-                ag = next((a for a in agents(f) if a["id"] == body["agent"]), None) if f else None
-                if not ag: return self.send(404, {"error": "That subagent wasn't found."})
-            err = view_agent(pane, ag)
-            if err: return self.send(409, {"error": err})
-            sid = c.get("session")
-            if body.get("edit") and not ag and sc["working"]:  # Edit and resend replaces the running reply
-                err = stop_reply(pane); _live[0] = _rch[0] = 0
-                if err: return self.send(409, {"error": err})
-            def known():  # a prompt stopped before any reply is the transcript's last, and Claude Code put it back in the box
-                f = sid and not ag and find_file(sid)
-                return [t for t, _ in SENT.get(sid, [])] + ([x["text"] for x in messages(f, 20) if x["role"] == "user" and x["kind"] == "text"][-1:] if f else [])
-            t0 = time.time()  # before delivering: under load Claude Code can record the prompt seconds before deliver returns
-            err = deliver(pane, text, imgs, known)
-            if ag: view_agent(pane); _live[0] = _rch[0] = 0  # back to the main agent, where the terminal normally sits
-            if err: _live[0] = _rch[0] = 0; return self.send(409, {"error": err})
-            if sid and not ag and text.strip() and not text.startswith("!"): SENT.setdefault(sid, []).append((text.strip(), t0))
-            r = {"ok": True, "text": text}
-            if body.get("id"): SENT_IDS[str(body["id"])[:40]] = r; [SENT_IDS.pop(k) for k in list(SENT_IDS)[:-50]]
-            return self.send(200, r)
+            with SEND_LOCKS.setdefault(pane, threading.Lock()): return self.send_msg(pane, body)  # a retried request waits for the first, then gets its answer
         if self.path == "/api/login":  # the code from Claude's sign-in page, typed into its sign-in screen
             code = body.get("code").strip() if isinstance(body.get("code"), str) else ""
             if not re.fullmatch(r"[\x21-\x7e]{1,500}", code): return self.send(400, {"error": "That code doesn't look right. Copy it again."})
