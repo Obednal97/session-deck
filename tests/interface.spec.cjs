@@ -6,7 +6,7 @@ const root = path.resolve(__dirname, '..');
 
 test.use({ serviceWorkers: 'block', reducedMotion: 'reduce' });
 
-async function openDeck(page, {allWaiting = false, catchUp = false} = {}) {
+async function openDeck(page, {allWaiting = false, catchUp = false, agents = []} = {}) {
   const cwd = '/Users/demo/projects/notes';
   const menu = { question: 'Which file should I update?', options: [{ label: 'README.md' }, { label: 'index.html' }] };
   const live = [
@@ -46,7 +46,7 @@ async function openDeck(page, {allWaiting = false, catchUp = false} = {}) {
     if (api.startsWith('session/')) json = {items};
     if (api.startsWith('catchup/')) json = {asked:'Fix the parser', where:'Tests pass <b>x</b>', move:'Review and merge', stale:false};
     if (api === 'search') json = {results:[]};
-    if (api.startsWith('info/')) json = {agents:[]};
+    if (api.startsWith('info/')) json = {agents};
     return json ? route.fulfill({json}) : route.fulfill({status:404, json:{}});
   });
   await page.goto('https://deck.invalid/deck/');
@@ -358,4 +358,29 @@ test('catch-up card shows for a chat with news and hides on ×', async ({page}) 
   await page.screenshot({path: process.env.SHOT || 'catchup-card.png'});
   await page.locator('#catch button').click();
   await expect(page.locator('#catch')).toBeHidden();
+});
+
+test('a Workflow run groups its agents, counts only agents, and opens them read-only', async ({page}) => {
+  await page.setViewportSize({width:390,height:844});
+  const t = '2026-12-17T10:00:00Z', run = 'wf_1234abcd-5ef';
+  await openDeck(page, {agents: [
+    {id:run, desc:'Workflow: build-it', group:1, parent:null, running:true, first:t, last:t, tools:4, total:900},
+    {id:'bbb222', desc:'Reconcile plan', parent:run, wf:1, phase:'Reconcile', running:true, first:t, last:t, tools:2, total:500},
+    {id:'aaa111', desc:'Gate check', parent:run, wf:1, phase:'Gate', running:false, first:t, last:t, tools:2, total:400},
+    {id:'ccc333', desc:'Plain agent', parent:null, running:false, first:t, last:t, tools:1, total:15},
+  ]});
+  await page.locator('[data-live="ssh.3"]').click();
+  await expect(page.locator('#sbn')).toHaveText('1');
+  await page.locator('#sab').click();
+  await expect(page.locator('#rps')).toHaveText('1 running of 3');
+  const group = page.locator(`#rpl .agr[data-a="${run}"]`);
+  await group.click();
+  await expect(page.locator('#rpl .agr[data-a="bbb222"]')).toContainText('Reconcile · ');
+  await group.click();  // a group only folds: it has no transcript to open
+  await expect(page.locator('#rpl .agr[data-a="bbb222"]')).toHaveCount(0);
+  await expect(page.locator('#rp')).toHaveClass(/on/);
+  await group.click();
+  await page.locator('#rpl .agr[data-a="bbb222"]').click();
+  await expect(page.locator('#title')).toHaveText('Subagent: Reconcile plan');
+  await expect(page.locator('#foot')).toBeHidden();
 });

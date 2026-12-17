@@ -704,11 +704,11 @@ function closeMenu(){dOpen=false;$('drawer').classList.remove('on');$('scrim').c
 $('mb').onclick=openMenu;$('scrim').onclick=()=>rOpen?closeRP():closeMenu();document.addEventListener('keydown',e=>{if(e.key=='Escape'){if(rOpen)closeRP();else if(dOpen)closeMenu()}});
 /* subagents of the open chat: a right-hand panel (swipe in from the right edge, or the header button), running first */
 let rOpen=false,rpAll=[],rpT=0,rpS=null;
-function rpDraw(){const top=kidsOf(rpAll,null),R=top.filter(a=>a.running),F=top.filter(a=>!a.running);$('rps').textContent=rpAll.length?`${rpAll.filter(a=>a.running).length} running of ${rpAll.length}`:'';
+function rpDraw(){const top=kidsOf(rpAll,null),R=top.filter(a=>a.running),F=top.filter(a=>!a.running);const A=rpAll.filter(a=>!a.group);$('rps').textContent=A.length?`${A.filter(a=>a.running).length} running of ${A.length}`:'';
  $('rpl').innerHTML=rpAll.length?`<section><div class=sec>Running<span>${R.length||''}</span></div><div class="card agc2">${agentRows(R,rpAll)||'<div class=none>Nothing running now.</div>'}</div></section>`+
   (F.length?`<section><div class=sec>Finished<span>${F.length}</span></div><div class="card agc2">${agentRows(F,rpAll)}</div></section>`:''):'<div class=none>No subagents in this chat yet.</div>'}
 async function rpLoad(){if(!cur||!cur.session)return;const me=cur;let d;try{d=await api('/api/info/'+cur.session+hq())}catch(e){return}if(cur!==me)return;rpS=me.session;rpAll=d.agents||[];rpBadge();if(rOpen)rpDraw()}
-function rpBadge(){const n=rpAll.filter(a=>a.running).length,b=$('sbn');$('sab').hidden=!cur||!cur.session||cur.agent||!rpAll.length;b.hidden=!n;b.textContent=n}
+function rpBadge(){const n=rpAll.filter(a=>a.running&&!a.group).length,b=$('sbn');$('sab').hidden=!cur||!cur.session||cur.agent||!rpAll.length;b.hidden=!n;b.textContent=n}
 const rpReset=()=>{const r=$('rp'),c=$('scrim');r.classList.remove('drag');c.classList.remove('drag');r.style.transform=c.style.opacity=''};// never leave a half-finished drag behind
 function openRP(){if(!cur||!cur.session)return;rpReset();rOpen=true;rpDraw();$('rp').classList.add('on');$('scrim').classList.add('on');rpLoad()}
 function closeRP(){rpReset();rOpen=false;$('rp').classList.remove('on');$('scrim').classList.remove('on')}
@@ -1106,18 +1106,20 @@ const dur=(a,b)=>{const s=Math.max(0,Math.round(((b?new Date(b):Date.now())-new 
 const when=t=>t?new Date(t).toLocaleString([],{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'unknown';
 const mb=b=>b>1048576?(b/1048576).toFixed(1)+' MB':Math.round(b/1024)+' KB';
 const drow=(k,v)=>v==null||v===''?'':`<dt>${k}</dt><dd>${v}</dd>`;
+/* a Workflow run's row (group) isn't an agent, so counts leave it out */
 const kidsOf=(all,pid)=>all.filter(a=>(a.parent||null)==pid).sort((x,y)=>(y.running-x.running)||(y.first||'').localeCompare(x.first||''));
 let agOpen=new Set();
-/* subagents as a collapsed tree: a row with children expands on the first tap and opens on the next; the count pill toggles */
+/* subagents as a collapsed tree: a row with children expands on the first tap and opens on the next; the count pill toggles.
+   A Workflow run is a row of its own (group) that only toggles; its agents open read-only, as the terminal can't message them */
 const agentRows=(list,all)=>list.map(a=>{const k=kidsOf(all,a.id),o=agOpen.has(a.id),r=k.filter(x=>x.running).length;
- return`<div class=agn><button class=agr data-a="${esc(a.id)}" data-d="${esc(a.desc||'')}" data-k=${k.length}${o?' data-o=1':''}><b>${a.running?'<i class=dot></i>':''}${esc(a.desc||a.id)}</b><small>${tok(a.total)} tokens · ${dur(a.first,a.running?null:a.last)} · ${a.tools} tool call${a.tools==1?'':'s'}</small>${k.length?`<em class=agc data-t=1 title="Subagents">${r?'<i class=dot></i>':''}${k.length}<span>${o?'▾':'▸'}</span></em>`:''}</button>${k.length&&o?`<div class=agk>${agentRows(k,all)}</div>`:''}</div>`}).join('');
+ return`<div class=agn><button class=agr data-a="${esc(a.id)}" data-d="${esc(a.desc||'')}" data-k=${k.length}${o?' data-o=1':''}${a.group?' data-g=1':''}${a.wf?' data-w=1':''}><b>${a.running?'<i class=dot></i>':''}${esc(a.desc||a.id)}</b><small>${a.phase?esc(a.phase)+' · ':''}${tok(a.total)} tokens · ${dur(a.first,a.running?null:a.last)} · ${a.tools} tool call${a.tools==1?'':'s'}</small>${k.length?`<em class=agc data-t=1 title="Subagents">${r?'<i class=dot></i>':''}${k.length}<span>${o?'▾':'▸'}</span></em>`:''}</button>${k.length&&o?`<div class=agk>${agentRows(k,all)}</div>`:''}</div>`}).join('');
 function agTap(e,redraw){const ag=e.target.closest('.agr');if(!ag)return false;const id=ag.dataset.a,k=+ag.dataset.k;
- if(k&&(e.target.closest('[data-t]')||!agOpen.has(id))){agOpen.has(id)?agOpen.delete(id):agOpen.add(id);redraw();return true}
- openAgent(id,ag.dataset.d);return true}
-function openAgent(id,desc){hideSheet();if(rOpen)closeRP();if(COL&&COL!='agp'&&parent.deck&&parent.deck.agent)return parent.deck.agent(cur.session,id,desc,cur.pane||cur.via,RH(cur));const v=cur.pane||cur.via;stack.push(cur);open_({session:cur.session,agent:id,title:'Subagent: '+desc,ro:v?0:1,via:v,...RH(cur)&&{host:cur.host}})}
+ if(k&&(e.target.closest('[data-t]')||!agOpen.has(id)||ag.dataset.g)){agOpen.has(id)?agOpen.delete(id):agOpen.add(id);redraw();return true}
+ if(!ag.dataset.g)openAgent(id,ag.dataset.d,ag.dataset.w);return true}
+function openAgent(id,desc,ro){hideSheet();if(rOpen)closeRP();const v=ro?null:cur.pane||cur.via;if(COL&&COL!='agp'&&parent.deck&&parent.deck.agent)return parent.deck.agent(cur.session,id,desc,v,RH(cur));stack.push(cur);open_({session:cur.session,agent:id,title:'Subagent: '+desc,ro:v?0:1,via:v,...RH(cur)&&{host:cur.host}})}
 sb.addEventListener('click',e=>agTap(e,()=>{if(info&&$('agl'))$('agl').innerHTML=agentsBlock(info.agents||[],agFull)}));
-function agentsBlock(all,full){const t=kidsOf(all,null),n=all.filter(a=>a.running).length,show=full?t:t.slice(0,6);
- return all.length?`<button class=srow id=agopen><span>Subagents</span><small>${n?n+' running of ':''}${all.length} ›</small></button>`:''}
+function agentsBlock(all,full){const t=kidsOf(all,null),A=all.filter(a=>!a.group),n=A.filter(a=>a.running).length,show=full?t:t.slice(0,6);
+ return all.length?`<button class=srow id=agopen><span>Subagents</span><small>${n?n+' running of ':''}${A.length} ›</small></button>`:''}
 const setupRows=u=>u?drow('Worktree setup',u.state=='running'?'Running…':u.state=='failed'?`<span class=sfail>Setup failed</span>${u.why?' · '+esc(u.why):''}`:'Done'+(u.copied?` · ${u.copied} file${u.copied==1?'':'s'} copied`:''))+drow('Ports',u.ports?`${u.ports.base}-${u.ports.base+u.ports.n-1} (<code>PORT</code>, <code>DECK_PORT_BASE</code>)`:''):'';
 const setupLog=u=>u&&u.log?`<details class=more2${u.state=='failed'?' open':''}><summary>Setup log</summary><pre class=wlog>${esc(u.log)}</pre></details>`:'';
 let info=null,agFull=false;

@@ -1685,7 +1685,7 @@ def info(f):
     sub = f.parent / f.stem / "subagents"
     return {"session": f.stem, "file": str(f).replace(str(HOME), "~"), "bytes": f.stat().st_size, "cwd": file_cwd(f),
             "first": first, "last": last, "branch": branch, "version": version, "model": model,
-            "prompts": users, "replies": asst, "tools": tools, "subagents": len(list(sub.glob("*.jsonl"))) if sub.exists() else 0}
+            "prompts": users, "replies": asst, "tools": tools, "subagents": len(list(sub.glob("**/agent-*.jsonl"))) if sub.exists() else 0}
 
 def agent_stats(a):
     first = last = model = None; tools = out = ctx = lo = 0; seen = set()
@@ -1703,16 +1703,41 @@ def agent_stats(a):
             ctx = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
     return {"first": first, "last": last, "model": model, "tools": tools, "out": out, "ctx": ctx, "total": ctx + lo}  # total = what Claude Code reports
 
+def agent_file(f, aid):  # a subagent's transcript: <session>/subagents, or a Workflow run's own folder under it
+    d = f.parent / f.stem / "subagents"; a = d / f"agent-{aid}.jsonl"
+    return a if a.exists() else next(d.glob(f"workflows/wf_*/agent-{aid}.jsonl"), a)
+
+def wf_done(j):  # the agent ids a Workflow run's journal records an outcome for ("started" alone means still going)
+    done = set()
+    for l in j.read_text(errors="ignore").splitlines():
+        try: o = json.loads(l)
+        except ValueError: continue
+        if o.get("agentId") and o.get("type") != "started": done.add(o["agentId"])
+    return done
+
+_wfn = {}
+def wf_name(f, run):  # the run's meta.name, from the Workflow call's result in the chat's transcript (found once, then kept)
+    if run not in _wfn:
+        m = re.search(rb'"workflowName": ?"([^"]{1,100})", ?"runId": ?"' + re.escape(run.encode()) + rb'"', f.read_bytes())
+        if not m: return run
+        _wfn[run] = m.group(1).decode(errors="ignore")
+    return _wfn[run]
+
 def agents(f):
     d = f.parent / f.stem / "subagents"; res = []
-    for meta in d.glob("*.meta.json") if d.exists() else []:
+    for meta in [*d.glob("*.meta.json"), *d.glob("workflows/wf_*/*.meta.json")] if d.exists() else []:
         try: m = json.loads(meta.read_text())
         except Exception: continue
-        aid = meta.name[6:-10]; j = d / f"agent-{aid}.jsonl"
+        aid = meta.name[6:-10]; j = meta.parent / f"agent-{aid}.jsonl"; run = meta.parent.name if meta.parent != d else None
         if not j.exists(): continue
-        res.append({"id": aid, "desc": m.get("description"), "type": m.get("agentType"), "parent": m.get("parentAgentId"),
-                    "depth": m.get("spawnDepth", 1), "running": not m.get("finished") and time.time() - j.stat().st_mtime < 600,
-                    **cached(j, agent_stats)})
+        fin = m.get("finished") or run and (meta.parent / "journal.jsonl").exists() and aid in cached(meta.parent / "journal.jsonl", wf_done)
+        res.append({"id": aid, "desc": m.get("description"), "type": m.get("agentType"), "parent": m.get("parentAgentId") or run,
+                    "depth": m.get("spawnDepth", 1), "running": not fin and time.time() - j.stat().st_mtime < 600,
+                    **({"wf": 1, "phase": m.get("workflowPhase")} if run else {}), **cached(j, agent_stats)})
+    for run in {a["parent"] for a in res if a.get("wf")}:  # a Workflow run: a row of its own that its agents sit under
+        ks = [a for a in res if a["parent"] == run]; ts = [a[k] for a in ks for k in ("first", "last") if a[k]]
+        res.append({"id": run, "desc": "Workflow: " + wf_name(f, run), "group": 1, "parent": None, "depth": 0, "running": any(a["running"] for a in ks),
+                    "first": min(ts, default=None), "last": max(ts, default=None), "tools": sum(a["tools"] for a in ks), "total": sum(a["total"] for a in ks)})
     by = {a["id"]: a for a in res}  # an agent waiting on a running subagent of its own is still running
     for a in [a for a in res if a["running"]]:
         p = by.get(a["parent"])
@@ -1829,7 +1854,7 @@ def procs_view(pane):
     foot = tm(pane, "capture-pane", "-p", "-t", "{P}").split("─" * 20)[-1]  # below the input box: "· 2 shells"
     n = re.search(r"(\d+) shells?\b", foot)
     return {"pid": c, "procs": sh, "helpers": hl, "shells": int(n.group(1)) if n else 0, "state": s.get("state"),
-            "agents": [{"id": a["id"], "desc": a["desc"], "first": a["first"]} for a in (agents(f) if f else []) if a["running"]]}
+            "agents": [{"id": a["id"], "desc": a["desc"], "first": a["first"]} for a in (agents(f) if f else []) if a["running"] and not a.get("group")]}
 
 def stop_proc(pane, pid):
     """SIGTERM a chat's background process and everything under it, then SIGKILL what is left after 3 s.
@@ -2934,7 +2959,7 @@ def art_lines(fs):
 
 def artifacts():
     fs = {}
-    for f in [*PROJ.glob("*/*.jsonl"), *PROJ.glob("*/*/subagents/*.jsonl")]:
+    for f in [*PROJ.glob("*/*.jsonl"), *PROJ.glob("*/*/subagents/*.jsonl"), *PROJ.glob("*/*/subagents/workflows/*/agent-*.jsonl")]:
         try: s = f.stat(); fs[str(f)] = (s.st_mtime, s.st_size)
         except OSError: pass
     for k in [k for k in _arts if k not in fs]: del _arts[k]
@@ -4002,12 +4027,12 @@ class H(BaseHTTPRequestHandler):
         qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); hq = (qs.get("host") or [None])[0]  # a remote chat's host, for the routes that take a session id
         m = re.fullmatch(r"/api/agent/([0-9a-f-]{36})/([0-9a-z]+)", path)
         if m:
-            f = chat_file(m.group(1), hq); a = f and f.parent / f.stem / "subagents" / f"agent-{m.group(2)}.jsonl"
+            f = chat_file(m.group(1), hq); a = f and agent_file(f, m.group(2))
             return self.send(200, {"items": messages(a, 200, side=True)}) if a and a.exists() else self.send(404, {"error": "none"})
         m = re.fullmatch(r"/api/img/([0-9a-f-]{36})(?:/([0-9a-z]+))?/(\d+)/(\d+)/(-?\d+)", path)
         if m:
             f = chat_file(m.group(1), hq)
-            if f and m.group(2): f = f.parent / f.stem / "subagents" / f"agent-{m.group(2)}.jsonl"
+            if f and m.group(2): f = agent_file(f, m.group(2))
             try: ct, data = image(f, int(m.group(3)), int(m.group(4)), int(m.group(5)))
             except Exception: return self.send(404, {"error": "img"})
             return self.send(200, data, ct or "application/octet-stream", hdrs=() if ct else (("Content-Disposition", "attachment"),))
@@ -4033,7 +4058,7 @@ class H(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/diff/([0-9a-f-]{36})(?:/([0-9a-z]+))?/([\w-]{6,100})", path)
         if m:
             f = chat_file(m.group(1), hq)
-            if f and m.group(2): f = f.parent / f.stem / "subagents" / f"agent-{m.group(2)}.jsonl"
+            if f and m.group(2): f = agent_file(f, m.group(2))
             return self.send(200, {"diff": full_tool_diff(f, m.group(3)) if f and f.exists() else None})
         m = re.fullmatch(r"/api/changes/([\w.-]+)", path)
         if m:
