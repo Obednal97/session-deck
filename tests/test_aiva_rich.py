@@ -326,7 +326,7 @@ class Stub:
     def __init__(self, path): self.path, self.headers, self.out = path, {}, None
     def via_ts(self): return False
     def session(self): return None
-    def send(self, code, body, ctype="application/json", csp=None): self.out = (code, json.loads(body) if isinstance(body, bytes) else body)
+    def send(self, code, body, ctype="application/json", csp=None, hdrs=()): self.out = (code, json.loads(body) if isinstance(body, bytes) else body); return True
 
 class PartsThroughProxy(unittest.TestCase):
     @classmethod

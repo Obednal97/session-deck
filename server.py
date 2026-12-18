@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Session Deck: shows live tmux Claude Code sessions as chats and types into them.
 Binds 127.0.0.1 (and DECK_SOCKET) only. Needs the token from <DECK_SECRETS>/session-deck.json for every local /api call."""
-import html, http.client, json, os, plistlib, random, re, secrets, shlex, shutil, socket, stat, subprocess, sys, tempfile, threading, time, urllib.parse, uuid
+import base64, datetime, hashlib, hmac, html, http.client, json, os, plistlib, random, re, secrets, shlex, shutil, socket, socketserver, stat, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -41,6 +41,22 @@ def put(p, text):
     with os.fdopen(fd, "w") as fh: fh.write(text)
     os.replace(t, p)
 
+def b64u(b): return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
+def ub64(s): return base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
+def arg(h, k, d=""): return (urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query).get(k) or [d])[0]  # a request's first ?k=
+def narg(h, k, d): v = arg(h, k); return int(v) if v.isdigit() else d
+def cut(t, n): return t if len(t) <= n else t[:n - 1] + "…"
+def keep(d, k, v, n=50):  # d[k] = v, keeping the newest n; pop(k, None): two uploads at once may both drop the same oldest
+    d[k] = v
+    for o in list(d)[:-n]: d.pop(o, None)
+def tilde(p): return str(p).replace(str(HOME), "~")  # for showing a path, never for using it
+
+def jget(p, kind=dict):
+    """A JSON state file's contents if they are a kind, else an empty kind (missing, unreadable or hand-edited wrong)."""
+    try: d = json.loads(p.read_text())
+    except (OSError, ValueError): return kind()
+    return d if isinstance(d, kind) else kind()
+
 TMUXDIR = Path(os.environ.get("TMUX_TMPDIR") or "/private/tmp") / f"tmux-{os.getuid()}"
 _socks = {}  # socket name -> (when checked, has sessions); a new socket is checked at once, so a just-started server shows
 def sockets():
@@ -49,7 +65,7 @@ def sockets():
         if s.name.endswith("test") and not os.environ.get("DECK_SHOW_TEST"): continue  # throwaway servers used when testing the deck itself (tmux -L <name>test)
         if s.name == AUTH_SOCK or s.name.startswith("deck-auth-"): continue  # Connections' sign-ins (any deck's): never chats
         t, ok = _socks.get(s.name, (0, False))
-        if now - t > 60: ok = subprocess.run(["tmux", "-L", s.name, "has-session"], capture_output=True).returncode == 0; _socks[s.name] = (now, ok)
+        if now - t > 60: ok = getattr(cp(["tmux", "-L", s.name, "has-session"], timeout=8), "returncode", 1) == 0; _socks[s.name] = (now, ok)
         if ok: out.append(s.name)
     return out
 
@@ -99,7 +115,7 @@ def view_target(pane):
     """(tmux session to attach, the one made for this view or None). An SSH terminal's own session; for a chat, a new session grouped
     with the chat's, showing the chat's window, so the Mac's own clients in that session stay on the window they were on. When that
     window goes (/exit, End chat), tmux would move the view to another chat's window: its hook ends the view instead."""
-    t = next((t for t in ssh_terms() if t["pane"] == pane), None)
+    t = term_of(pane)
     if t: return t["session"], None
     sock, n = pane.rsplit(".", 1)
     s, w = next((l.split("\t")[1:] for l in run("tmux", "-L", sock, "list-panes", "-a", "-F", "#{pane_id}\t#{session_name}\t#{window_index}").splitlines()
@@ -180,13 +196,16 @@ def roomy():
         if n == "0" and (w, h) != tuple(map(str, ROOMY)):
             tm(p, "resize-window", "-t", "{P}", "-x", str(ROOMY[0]), "-y", str(ROOMY[1])); tm(p, "set-option", "-wu", "-t", "{P}", "window-size")
 
-def term_reaper():
-    while True:
-        time.sleep(10)
-        try: roomy()
-        except Exception: pass
-        try: reattach()
-        except Exception as e: print("reattach:", e, flush=True)
+def loop(secs, *fns, first=False):
+    """Runs each fn every secs seconds (first: from the start) in a thread of its own; an error is logged and the loop goes on."""
+    def go():
+        if not first: time.sleep(secs)
+        while True:
+            for fn in fns:
+                try: fn()
+                except Exception as e: print(f"{fn.__name__}: {type(e).__name__}: {e}", flush=True)
+            time.sleep(secs)
+    threading.Thread(target=go, daemon=True).start()
 
 def tm(key, *args, ok=False, inp=None):
     """Run tmux against the server and pane named by key ("ssh.63"); "{P}" in args becomes the pane target. With ok, whether it worked.
@@ -225,10 +244,15 @@ def enter(pane, box=lambda p: input_box(p, typed=True), tries=5):
 
 def ctrl_c(pane): CTRL_C[pane] = time.time(); keys(pane, "C-c")  # stamped, so the page's own Ctrl-C right after is held back (a quick second one exits)
 
-PANE_RE = r"[\w-]+\.\d+"
+PANE_RE, SID_RE = r"[\w-]+\.\d+", r"[0-9a-f-]{36}"  # a pane's key ("ssh.63"); a chat's session id
 
 def run(*a, inp=None):
     return subprocess.run(a, capture_output=True, text=True, input=inp, timeout=8).stdout
+
+def cp(argv, inp=None, timeout=15, **kw):
+    """argv's CompletedProcess (text, output captured), or None if it couldn't start or didn't finish in time."""
+    try: return subprocess.run(argv, input=inp, capture_output=True, text=True, timeout=timeout, **kw)
+    except (OSError, subprocess.TimeoutExpired): return None
 
 def cwd_of(pid):
     for l in run("lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn").splitlines():
@@ -251,15 +275,12 @@ def title_of(f):
     c = custom_title(f)
     if c: return c
     t = None
-    try:
-        with open(f, "rb") as fh:
-            fh.seek(0, 2); n = fh.tell(); fh.seek(max(0, n - 200000))
-            for l in fh.read().decode("utf8", "ignore").split("\n"):
-                if '"ai-title"' in l:
-                    try: t = json.loads(l).get("aiTitle") or t
-                    except Exception: pass
-    except Exception:
-        pass
+    try: ls = tail(f, 200000).split("\n")
+    except OSError: return None
+    for l in ls:
+        if '"ai-title"' in l:
+            try: t = json.loads(l).get("aiTitle") or t
+            except Exception: pass
     return t
 
 def first_prompt(f):
@@ -278,6 +299,8 @@ def first_prompt(f):
 def title_of(f, _t=title_of):
     t = _t(f)
     return t if t and not t.startswith("/") else (first_prompt(f) or t)
+
+def fresh(): _live[0] = _rch[0] = 0  # after anything that changes the chat list: the next look asks again
 
 _live, _live_lock = [0, None], threading.RLock()
 def live_sessions():
@@ -759,8 +782,8 @@ def device():
 _acc = [0, None]
 def accounts():
     if time.time() - _acc[0] < 30 and _acc[1] is not None: return _acc[1]
-    rows, exe = [], "rotate" in ENGINES and engine_exe("rotate")
-    for l in (run(exe, "status") if exe else "").splitlines()[1:]:
+    rows, r = [], rclaude("status", timeout=8)  # on the status poll: a slow one is no rows, not a failed poll
+    for l in (r.stdout if r else "").split("\n")[1:]:
         c = re.split(r"\s{2,}", l.strip())
         if len(c) >= 6 and c[0].isdigit():
             rows.append({"name": c[1], "status": c[2], "h5": c[3], "week": c[4], "until": c[5] if c[5] != "-" else None,
@@ -785,9 +808,7 @@ def codex_usage():
     _cdx[0], _cdx[1] = time.time(), None
     for f in codex_rollouts():
         try:
-            with open(f, "rb") as fh:
-                fh.seek(0, 2); fh.seek(max(0, fh.tell() - 512 * 1024)); tail = fh.read().decode("utf-8", "replace")
-            rl = next(json.loads(l)["payload"]["rate_limits"] for l in reversed(tail.split("\n")) if '"rate_limits"' in l and l.endswith("}"))
+            rl = next(json.loads(l)["payload"]["rate_limits"] for l in reversed(tail(f, 512 * 1024).split("\n")) if '"rate_limits"' in l and l.endswith("}"))
             p, w, now = rl["primary"], rl["secondary"], time.time()
             pct = lambda x: float(x["used_percent"]) if x["resets_at"] > now else 0.0  # a window that has reset is empty
             _cdx[1] = {"h5": pct(p), "week": pct(w), "h5_reset": int(p["resets_at"]), "week_reset": int(w["resets_at"]), "plan": rl.get("plan_type"), "at": f.stat().st_mtime}
@@ -796,7 +817,6 @@ def codex_usage():
     return None
 
 def iso_ts(x):
-    import datetime
     try: return datetime.datetime.fromisoformat(str(x).replace("Z", "+00:00")).timestamp()
     except ValueError: return 0
 
@@ -887,8 +907,8 @@ _mod = [0, None]
 def account_models():
     """rclaude's account -> the model ids it can use, newest first (`rclaude models`, which caches Anthropic's list)."""
     if time.time() - _mod[0] < 300 and _mod[1] is not None: return _mod[1]
-    exe = "rotate" in ENGINES and engine_exe("rotate")
-    try: d = json.loads(run(exe, "models", "--json") or "{}") if exe else {}
+    r = rclaude("models", "--json")
+    try: d = json.loads(r.stdout or "{}") if r else {}
     except ValueError: d = {}
     _mod[1] = d if isinstance(d, dict) else {}; _mod[0] = time.time(); return _mod[1]
 
@@ -897,9 +917,8 @@ def pid_sessions():
     """Claude Code's own <pid>.json per running chat: sessionId (updated in place by /clear and /resume), cwd, status."""
     out = {}
     for j in SESSDIR.glob("*.json"):
-        try: d = json.loads(j.read_text())
-        except Exception: continue
-        if isinstance(d, dict) and isinstance(d.get("pid"), int) and d.get("sessionId"): out[d["pid"]] = d
+        d = jget(j)
+        if isinstance(d.get("pid"), int) and d.get("sessionId"): out[d["pid"]] = d
     return out
 
 RSTATE = Path(os.environ.get("RCLAUDE_STATE_DIR") or "~/.local/state/claude-rotate").expanduser() / "state.json"
@@ -1058,7 +1077,7 @@ CODEX_PERMS = {"bypass": ["--dangerously-bypass-approvals-and-sandbox"], "defaul
 
 def codex_models():
     """The models Codex offers on this login, from the cache it keeps up to date, in its own order: id and name."""
-    try: ms = json.loads((Path(os.environ.get("CODEX_HOME") or HOME / ".codex") / "models_cache.json").read_text()).get("models") or []
+    try: ms = json.loads((codex_home() / "models_cache.json").read_text()).get("models") or []
     except Exception: return []
     return [{"id": m["slug"], "name": m.get("display_name") or m["slug"]} for m in sorted(ms, key=lambda m: m.get("priority", 99)) if isinstance(m, dict) and m.get("visibility") == "list" and m.get("slug")]
 
@@ -1123,7 +1142,7 @@ def openrouter_start():
         for k in [k for k, v in OR_PENDING.items() if v[1] < now] + list(OR_PENDING)[:-4]: OR_PENDING.pop(k, None)
         OR_PENDING[state] = (ver, now + 600)
     return "https://openrouter.ai/auth?" + urllib.parse.urlencode({"callback_url": ORIGIN + CK_PATH + "/api/openrouter/callback/" + state,
-        "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(ver.encode()).digest()).rstrip(b"=").decode(), "code_challenge_method": "S256",
+        "code_challenge": b64u(hashlib.sha256(ver.encode()).digest()), "code_challenge_method": "S256",
         "key_label": "Session Deck", "limit": "10"})
 
 def openrouter_callback(h, state):
@@ -1135,7 +1154,7 @@ def openrouter_callback(h, state):
     with OR_LOCK: v = (h.login() if h.via_ts() else h.local()) and OR_PENDING.pop(state, None)  # someone else's request can't spend the owner's state
     if not v or v[1] < time.time():
         return page(403, "This sign-in link has expired or was already used. Connect again from Session Deck › Settings.")
-    code = (urllib.parse.parse_qs(urllib.parse.urlsplit(h.path).query).get("code") or [""])[0]
+    code = arg(h, "code")
     st, d = or_http("POST", OR_API + "/auth/keys", {"code": code, "code_verifier": v[0], "code_challenge_method": "S256"}) if 0 < len(code) <= 1000 else (400, None)
     k = d.get("key") if isinstance(d, dict) else None
     if st != 200 or not isinstance(k, str) or not re.fullmatch(r"[\w-]{20,300}", k, re.A):
@@ -1162,11 +1181,10 @@ def claude_in(cdir, *a):
     exe = claude_exe()
     return ([exe, *a], ["-e", "CLAUDE_CONFIG_DIR=" + os.path.expanduser(cdir)]) if cdir else (["/usr/bin/env", "-u", "CLAUDE_CONFIG_DIR", exe, *a], [])
 
-def rclaude(*a, inp=None):
+def rclaude(*a, inp=None, timeout=30):
     """rclaude's CompletedProcess (argv, never a shell), or None when it isn't this deck's engine or didn't finish."""
     exe = has_engine("rotate") and engine_exe("rotate")
-    try: return subprocess.run([exe, *a], input=inp, capture_output=True, text=True, timeout=30) if exe else None
-    except (OSError, subprocess.TimeoutExpired): return None
+    return cp([exe, *a], inp, timeout) if exe else None
 
 def rotate_accounts():
     """`rclaude accounts --json`: (its tiers in rotation order, or None on a config error or with no rclaude; whether it said there's no
@@ -1188,10 +1206,10 @@ def claude_who(cdir):
     c = _who.get(cdir)
     if c and time.time() - c[0] < 60: return c[1]
     (argv, e), w = claude_in(cdir, "auth", "status", "--json"), None
-    try:
-        d = json.loads(subprocess.run(argv, env={**os.environ, **({"CLAUDE_CONFIG_DIR": e[1].partition("=")[2]} if e else {})}, capture_output=True, text=True, timeout=15).stdout) if claude_exe() else None
-        if isinstance(d, dict): w = {"signedIn": bool(d.get("loggedIn")), "email": d["email"] if isinstance(d.get("email"), str) else None}
-    except (OSError, ValueError, subprocess.TimeoutExpired): pass
+    r = claude_exe() and cp(argv, env={**os.environ, **({"CLAUDE_CONFIG_DIR": e[1].partition("=")[2]} if e else {})})
+    try: d = json.loads(r.stdout) if r else None
+    except ValueError: d = None
+    if isinstance(d, dict): w = {"signedIn": bool(d.get("loggedIn")), "email": d["email"] if isinstance(d.get("email"), str) else None}
     _who[cdir] = (time.time(), w); return w
 
 def acc_fresh(): _acc[0] = _mod[0] = 0; _who.clear()  # after anything changes rclaude's accounts
@@ -1227,20 +1245,15 @@ def claude_remove(name):
     return (200, None) if r and r.returncode == 0 else (409, said(r) or "Claude Rotate didn't remove it.")
 
 def codex_conn():  # codex runs in HOME: it reads config from the folder it runs in, and fails on one this account can't read
-    try: r = subprocess.run([engine_exe("codex"), "login", "status"], capture_output=True, text=True, timeout=15, cwd=HOME)
-    except (OSError, subprocess.TimeoutExpired): r = None
+    r = cp([engine_exe("codex"), "login", "status"], cwd=HOME)
     on = bool(r) and r.returncode == 0 and bool(re.search(r"^Logged in\b", r.stdout + "\n" + r.stderr, re.M))
     u = codex_usage() if on else None
     return {"connected": on, "plan": (u or {}).get("plan"), "usage": u}
 
 def codex_logout():
-    try: r = subprocess.run([engine_exe("codex"), "logout"], capture_output=True, text=True, timeout=15, cwd=HOME)
-    except (OSError, subprocess.TimeoutExpired): r = None
-    _cdx[0] = 0; return bool(r) and r.returncode == 0
+    r = cp([engine_exe("codex"), "logout"], cwd=HOME); _cdx[0] = 0; return bool(r) and r.returncode == 0
 
-def atm(*a):
-    try: return subprocess.run(["tmux", "-L", AUTH_SOCK, *a], capture_output=True, text=True, timeout=8)
-    except (OSError, subprocess.TimeoutExpired): return None
+def atm(*a): return cp(["tmux", "-L", AUTH_SOCK, *a], timeout=8)
 
 def flow_screen(sess):
     """(screen and its short scrollback, wrapped lines joined; whether its program has ended; its exit status), or None once it's gone.
@@ -1256,7 +1269,7 @@ def auth_screen(kind, plain, dead=False, status=None):
     out before anything reaches the page. The link only on the provider's own hosts, joined back from hard-wrapped lines."""
     S = [re.sub(r"[─-╿]", " ", l).strip() for l in plain.splitlines() if not l.startswith("Pane is dead")]  # box drawing
     while S and not S[-1]: S.pop()
-    words, out = [s for s in S if s], {"step": "working", "url": None, "code": None, "text": ""}
+    words, out = [s for s in S if s], fstep("working")
     hide = lambda t: re.sub(r"sk-ant-\S*", "[hidden]", t)[:300]
     host = OPENAI_HOST if kind == "codex" else LOGIN_HOST
     u = next((i for i in range(len(S) - 1, -1, -1) if host.match(S[i])), None)
@@ -1283,6 +1296,8 @@ def auth_screen(kind, plain, dead=False, status=None):
     if re.search(r"Paste code here if prompted\s*>(?:\s*\n(?:Esc to \w+.*))?\Z", "\n".join(words)): return {**out, "step": "code"}
     return {**out, "step": "link" if kind == "codex" and out["url"] and out["code"] else "working"}
 
+def fstep(step, text=""): return {"step": step, "url": None, "code": None, "text": text}  # a sign-in's state for the page
+
 def flow_end(f):
     atm("kill-session", "-t", f"={f['sess']}")
     if f.get("tmp"): shutil.rmtree(f["tmp"], ignore_errors=True)
@@ -1294,18 +1309,18 @@ def flow_watch(kind, f):
     try:
         while FLOWS.get(kind) is f and f["step"] not in ("done", "error"):
             s = flow_screen(f["sess"]) if time.time() < f["exp"] else None
-            st = auth_screen(kind, *s) if s else {"step": "error", "url": None, "code": None, "text": "The sign-in timed out. Start again." if time.time() >= f["exp"] else "The sign-in stopped."}
+            st = auth_screen(kind, *s) if s else fstep("error", "The sign-in timed out. Start again." if time.time() >= f["exp"] else "The sign-in stopped.")
             tok = st.pop("token", None)
             if tok:
                 flow_end(f)
                 r = rclaude("add-token", f["name"], "--stdin", *(["--email", f["email"]] if f["email"] else []), inp=tok + "\n"); del tok
-                st = {"step": "done", "url": None, "code": None, "text": ""} if r and r.returncode == 0 else {"step": "error", "url": None, "code": None, "text": said(r) or "Claude Rotate couldn't save the token."}
+                st = fstep("done") if r and r.returncode == 0 else fstep("error", said(r) or "Claude Rotate couldn't save the token.")
             with FLOW_LOCK:
                 if FLOWS.get(kind) is f and not (f.get("sent", 0) > time.time() - 2 and st["step"] == "code"): f.update(st)  # the code just typed may not show yet
             if f["step"] not in ("done", "error"): time.sleep(AUTH_TICK)
     finally:
         with FLOW_LOCK:
-            if f["step"] not in ("done", "error"): f.update(step="error", url=None, code=None, text="The sign-in stopped.")
+            if f["step"] not in ("done", "error"): f.update(fstep("error", "The sign-in stopped."))
         flow_end(f); acc_fresh(); _cdx[0] = 0
 
 def flow_start(kind, b):
@@ -1340,7 +1355,7 @@ def flow_start(kind, b):
             atm("kill-session", "-t", f"={sess}")
             if tmp: shutil.rmtree(tmp, ignore_errors=True)
             return 500, "Couldn't start the sign-in."
-        FLOWS[kind] = f = {"sess": sess, "exp": time.time() + AUTH_TTL, "step": "working", "url": None, "code": None, "text": "", "name": name, "email": email, "tmp": tmp}
+        FLOWS[kind] = f = {"sess": sess, "exp": time.time() + AUTH_TTL, **fstep("working"), "name": name, "email": email, "tmp": tmp}
     threading.Thread(target=flow_watch, args=(kind, f), daemon=True).start()
     return None, None
 
@@ -1364,12 +1379,11 @@ def flow_get(kind):
     f = FLOWS.get(kind)
     return f and {"step": f["step"], "url": f["url"], "code": f["code"] if kind == "codex" else None, "text": f["text"], "name": f["name"]}
 
-def is_git(cwd):
-    return subprocess.run(["git", "-C", cwd, "rev-parse", "--is-inside-work-tree"], capture_output=True).returncode == 0
+def is_git(cwd): return not git(cwd, "rev-parse", "--is-inside-work-tree")[0]  # git()'s timeout: /api/git names the folder
 
 def claude_args(engine, perm, model, effort, name, resume, fork, sid=None):
     """Claude's flags for a new chat (a Mac's or a server's), or None when one of them isn't allowed. sid: the new session's id (--session-id)."""
-    if resume and not re.fullmatch(r"[0-9a-f-]{36}", resume): return None
+    if resume and not re.fullmatch(SID_RE, resume): return None
     perm, model, effort = str(perm), str(model or ""), str(effort or "")
     if engine == "openrouter":  # a model OpenRouter lists (never a Claude one, which would bill Claude through it); effort means nothing to most of them
         model, effort = model or openrouter_default(), ""
@@ -1383,6 +1397,9 @@ def claude_args(engine, perm, model, effort, name, resume, fork, sid=None):
     return a
 
 LAUNCHCTL = "launchctl"
+def lc(*a):
+    r = cp([LAUNCHCTL, *a], timeout=10)
+    return (r.returncode, (r.stdout + r.stderr).strip()) if r else (1, "launchctl didn't answer.")
 # Where rclaude keeps its tokens, config and state, when the deck's environment says (a launchd daemon can't use the Keychain, so it sets
 # RCLAUDE_TOKEN_FILE): every chat gets them, as rclaude and its hooks look tokens up again in each one
 CHAT_ENV = ("RCLAUDE_TOKEN_FILE", "RCLAUDE_CONFIG", "RCLAUDE_STATE_DIR")
@@ -1407,12 +1424,12 @@ def launchd_run(argv, wait=8):
             "EnvironmentVariables": {k: v for k, v in os.environ.items() if k not in ("TMUX", "TMUX_PANE")}, "WorkingDirectory": str(HOME),  # not the deck's folder: a deploy replaces it, and a server whose folder is gone starts every new window in it
             "StandardOutPath": str(out), "StandardErrorPath": str(out)}))
         dom = next((x for x in (f"gui/{os.getuid()}", f"user/{os.getuid()}")
-                    if subprocess.run([LAUNCHCTL, "bootstrap", x, str(job)], capture_output=True, timeout=8).returncode == 0), None)
+                    if not lc("bootstrap", x, str(job))[0]), None)
         if not dom: return None
         end = time.time() + wait  # for tmux: once -P has printed the pane (or an error) and the client has exited, so a chain after it has run too
         while time.time() < end and not (out.exists() and out.read_text().endswith("\n") and
-                                         "state = running" not in run(LAUNCHCTL, "print", f"{dom}/{label}")): time.sleep(0.05)
-        subprocess.run([LAUNCHCTL, "bootout", f"{dom}/{label}"], capture_output=True, timeout=8)  # the job only; a tmux server it started has left its process group
+                                         "state = running" not in lc("print", f"{dom}/{label}")[1]): time.sleep(0.05)
+        lc("bootout", f"{dom}/{label}")  # the job only; a tmux server it started has left its process group
         return out.read_text() if out.exists() else ""
     finally: shutil.rmtree(d, ignore_errors=True)
 
@@ -1438,16 +1455,16 @@ def start(cwd, engine, resume, fork=False, perm="bypass", model=None, effort=Non
     name = name or os.path.basename(cwd) + (f" ({engine})" if engine in ("local", "codex", "openrouter") else "")
     sock = next((s for s in TMUX_SOCKS if s in sockets()), TMUX_SOCKS[-1])  # the first running server; a new one only if none is
     target = os.environ.get("DECK_TMUX_SESSION", "work")  # new chats become windows in this session
-    if subprocess.run(["tmux", "-L", sock, "has-session", "-t", f"={target}"], capture_output=True).returncode:
+    if getattr(cp(["tmux", "-L", sock, "has-session", "-t", f"={target}"], timeout=8), "returncode", 1):
         r = tmux_new(sock, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", target, "-c", cwd, "-n", name, *env, *full)
     else:
         r = run("tmux", "-L", sock, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={target}:", "-c", cwd, "-n", name, *env, *full)
-    _live[0] = _rch[0] = 0; _socks.pop(sock, None)  # the chat may have started a new tmux server
+    fresh(); _socks.pop(sock, None)  # the chat may have started a new tmux server
     return f"{sock}.{r.strip()[1:]}" if r.strip().startswith("%") else None
 
 _cxf = {}  # a Codex chat's id -> its rollout, which never moves
 def find_file(session):
-    if not re.fullmatch(r"[0-9a-f-]{36}", session): return None
+    if not re.fullmatch(SID_RE, session): return None
     for f in PROJ.glob(f"*/{session}.jsonl"): return f
     for f in RMIR.glob(f"*/{session}.jsonl"): return f  # a remote chat's mirror
     if session in _cxf and _cxf[session].exists(): return _cxf[session]
@@ -1746,15 +1763,11 @@ def tail(f, size=3_000_000):
         h.seek(max(0, f.stat().st_size - size)); return h.read().decode("utf8", "ignore")
 
 def with_sent(sid, items, f=None):
-    import datetime
-    def when(x):
-        try: return datetime.datetime.fromisoformat(x["ts"].replace("Z", "+00:00")).timestamp()
-        except Exception: return 0
     keep, end, norm = [], None, lambda s: " ".join((s or "").split())  # Claude Code turns a pasted tab into spaces, so compare words only
     for t, at in SENT.get(sid, []):
         if time.time() - at > 900: continue
         n = norm(t)
-        if any(x.get("role") == "user" and when(x) >= at - 5 and (norm(x.get("text")) == n or len(x.get("text") or "") >= 6000 and n.startswith(norm(x["text"]))) for x in items): continue  # user_item cuts at 6000
+        if any(x.get("role") == "user" and iso_ts(x.get("ts")) >= at - 5 and (norm(x.get("text")) == n or len(x.get("text") or "") >= 6000 and n.startswith(norm(x["text"]))) for x in items): continue  # user_item cuts at 6000
         if f and end is None: end = tail(f)  # read once per call, not once per message
         sp = r'\s|\\[ntr]'  # one space or escaped newline per step: a repeated group of repeats, (?:(?:\s)+)*, backtracks exponentially over a run of blank lines
         if f and re.search(r'"content":"(?:%s|<pasted_content id=\\"\w+\\">|\[Image #\d+\])*' % sp + ("(?:%s)+" % sp).join(re.escape(json.dumps(w, ensure_ascii=False)[1:-1]) for w in n.split()) + r'(?:%s|</pasted_content id=\\"\w+\\">)*"' % sp, end): continue  # pasted text is saved in a wrapper, and an image as [Image #N] before it
@@ -1763,7 +1776,6 @@ def with_sent(sid, items, f=None):
     return items + [{"role": "user", "kind": "text", "text": t, "queued": True} for t, _ in keep]
 
 def image(f, n, bi, ii):
-    import base64
     for k, l in enumerate(open(f, encoding="utf8", errors="ignore")):
         if k == n:
             o = json.loads(l); b = ((o.get("message") or {}).get("content") or (o.get("attachment") or {}).get("prompt"))[bi]  # a queued prompt's are in its attachment
@@ -1775,7 +1787,7 @@ IMG_TYPES = {"image/png", "image/jpeg", "image/gif", "image/webp"}  # shown as i
 def info(f):
     if f.name.startswith("rollout-"):  # a Codex chat: counted from its chat items
         its, m = messages(f, 0), codex_meta(f); ts = [i["ts"] for i in its if i.get("ts")]
-        return {"session": sid_of(f), "file": str(f).replace(str(HOME), "~"), "bytes": f.stat().st_size, "cwd": m["cwd"], "first": ts[0] if ts else None,
+        return {"session": sid_of(f), "file": tilde(f), "bytes": f.stat().st_size, "cwd": m["cwd"], "first": ts[0] if ts else None,
                 "last": ts[-1] if ts else None, "branch": m["branch"], "version": m["version"], "model": None, "prompts": sum(i["role"] == "user" for i in its),
                 "replies": sum(i["role"] == "assistant" and i["kind"] == "text" for i in its), "tools": sum(i["kind"] == "tool" for i in its), "subagents": 0}
     first = last = branch = version = model = None; users = asst = tools = 0
@@ -1794,7 +1806,7 @@ def info(f):
             asst += sum(1 for b in m.get("content") or [] if isinstance(b, dict) and b.get("type") == "text" and b.get("text", "").strip())
             tools += sum(1 for b in m.get("content") or [] if isinstance(b, dict) and b.get("type") == "tool_use")
     sub = f.parent / f.stem / "subagents"
-    return {"session": f.stem, "file": str(f).replace(str(HOME), "~"), "bytes": f.stat().st_size, "cwd": file_cwd(f),
+    return {"session": f.stem, "file": tilde(f), "bytes": f.stat().st_size, "cwd": file_cwd(f),
             "first": first, "last": last, "branch": branch, "version": version, "model": model,
             "prompts": users, "replies": asst, "tools": tools, "subagents": len(list(sub.glob("**/agent-*.jsonl"))) if sub.exists() else 0}
 
@@ -1975,7 +1987,6 @@ def stop_proc(pane, pid):
     """SIGTERM a chat's background process and everything under it, then SIGKILL what is left after 3 s.
     The pid must be under that pane's claude process right now, or in a tree launchd adopted from it whose root still has the
     remembered start time (checked here, not taken from the list), and be this user's."""
-    import signal
     t = ps_table(0); k = kids_of(t); root = tm(pane, "display", "-p", "-t", "{P}", "#{pane_pid}").strip()
     c = chat_pid(t, k, int(root)) if root.isdigit() else None
     ok = subtree(k, c) + [x for r in detached(t, k, {c}).get(c, []) for x in [r] + subtree(k, r)] if c else []
@@ -2020,7 +2031,7 @@ def valid_pane(p):  # the Mac's own chats first: a local chat's 1 s status poll 
 def chat_cwd(key):
     """(folder, host) of a live pane or a saved chat: host None for the Mac's own, else the server's (its folder is never looked for on the Mac).
     Git only ever runs in one of these, never in a path the client names. (None, None) if not known."""
-    if re.fullmatch(PANE_RE, key): s = next((s for s in chats() if s["pane"] == key), {}); c, hid = s.get("cwd"), s.get("host")
+    if re.fullmatch(PANE_RE, key): s = chat_of(key, {}); c, hid = s.get("cwd"), s.get("host")
     else: f = find_file(key); c, hid = f and cached(f, file_cwd), f and remote_of(f)
     h = hid and ssh_host(hid)
     return (c, h) if c and (h if hid else os.path.isdir(c)) else (None, None)
@@ -2107,9 +2118,8 @@ MERGES, _wt = {}, {}  # pane -> {"at", "base"} for a merge asked of the chat; cw
 
 def gitw(cwd, *a, timeout=60):
     """Git that may write: (returncode, stdout and stderr)."""
-    try: r = subprocess.run(["git", "-C", cwd, *a], capture_output=True, text=True, timeout=timeout, stdin=subprocess.DEVNULL)
-    except subprocess.TimeoutExpired: return 1, "git didn't finish."
-    return r.returncode, (r.stdout + r.stderr).strip()
+    r = cp(["git", "-C", cwd, *a], timeout=timeout, stdin=subprocess.DEVNULL)
+    return (r.returncode, (r.stdout + r.stderr).strip()) if r else (1, "git didn't finish.")
 
 def base_branch(root):
     rc, o = git(root, "symbolic-ref", "--short", "refs/remotes/origin/HEAD")
@@ -2139,8 +2149,7 @@ _WTS, _WT_NO, _wt_lock = None, {}, threading.Lock()  # path -> record; path -> (
 def wt_state():
     global _WTS
     if _WTS is None:
-        try: _WTS = json.loads((WT_DIR / "state.json").read_text())
-        except (OSError, ValueError): _WTS = {}
+        _WTS = jget(WT_DIR / "state.json")
         for v in _WTS.values():
             if v.get("state") == "running": v.update(state="failed", why="The deck restarted while it ran.")  # no job survives a restart
     return _WTS
@@ -2307,7 +2316,7 @@ def wt_info(cwd):
     except OSError: log = ""
     return {**v, "log": log}
 
-GH = shutil.which("gh", path=f"{HOME}/.local/bin:{os.environ.get('PATH', '')}:/usr/local/bin:/opt/homebrew/bin")  # None: no chip, nothing else changes
+GH = which("gh")  # None: no chip, nothing else changes
 _PRB, _PRC, _pr_lock, _pr_gate = {}, {}, threading.Lock(), threading.BoundedSemaphore(3)  # cwd -> {at, key, busy, seen}; (root, branch) -> {at, pr, busy, ttl, seen}; at most 3 gh runs at once
 PR_URL = re.compile(r"https://github\.com/")
 
@@ -2391,7 +2400,7 @@ def merge_state(w):
 
 def wt_chat(pane):
     """The chat and its worktree (looked up afresh, not from the cache), or an error for a remote chat."""
-    s = re.fullmatch(PANE_RE, pane) and next((x for x in chats() if x["pane"] == pane), None)
+    s = re.fullmatch(PANE_RE, pane) and chat_of(pane)
     if s and s.get("remote"): return s, {"error": "Done and Merge work on this Mac's chats only."}
     return s, s and worktree_of(s.get("cwd") or "", fresh=True)
 
@@ -2446,14 +2455,11 @@ def done(pane):
     return {"ended": True, "archived": sid, "removed": removed, "kept": kept}
 
 # --- Web Push (RFC 8291 aes128gcm + RFC 8292 VAPID) and the attention watcher ---
-import base64, hashlib, hmac, struct, urllib.request, urllib.error
 PUSH_FILE = HOME / "Library/Application Support/session-deck/push.json"
 VAPID_SUB = os.environ.get("DECK_VAPID_SUB", "mailto:deck@example.com")
 PUSH_HOSTS = {"web.push.apple.com", "fcm.googleapis.com", "push.services.mozilla.com"} | set(filter(None, os.environ.get("DECK_PUSH_HOSTS", "").split(",")))
 PWA = {"/manifest.webmanifest": "application/manifest+json", "/sw.js": "text/javascript; charset=utf-8", **{f"/icons/{n}.png": "image/png" for n in ("180", "192", "512", "maskable-512")}}
 SEEN, WATCH, _push_lock = {}, {}, threading.Lock()  # pane -> last /api/status poll; pane -> watcher state
-b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
-unb64u = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 _hm = lambda k, m: hmac.new(k, m, hashlib.sha256).digest()
 
 _vapid = []
@@ -2466,9 +2472,9 @@ def vapid():
 
 def encrypt(p256dh, auth, data, salt=None, sk=None):
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
-    sk, salt, ua = sk or ec.generate_private_key(ec.SECP256R1()), salt or os.urandom(16), unb64u(p256dh)
+    sk, salt, ua = sk or ec.generate_private_key(ec.SECP256R1()), salt or os.urandom(16), ub64(p256dh)
     asp = sk.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
-    ikm = _hm(_hm(unb64u(auth), sk.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), ua))), b"WebPush: info\0" + ua + asp + b"\1")
+    ikm = _hm(_hm(ub64(auth), sk.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), ua))), b"WebPush: info\0" + ua + asp + b"\1")
     prk = _hm(salt, ikm)
     cek, nonce = _hm(prk, b"Content-Encoding: aes128gcm\0\1")[:16], _hm(prk, b"Content-Encoding: nonce\0\1")[:12]
     return salt + struct.pack(">IB", 4096, len(asp)) + asp + AESGCM(cek).encrypt(nonce, data + b"\2", None)
@@ -2486,8 +2492,7 @@ def push_ok(endpoint):  # only known push services, so a subscription can't make
     return any(h == x or h.endswith("." + x) for x in PUSH_HOSTS) and (u.scheme == "https" or h == "127.0.0.1")
 
 def push_subs():
-    try: return json.loads(PUSH_FILE.read_text()).get("subs", [])
-    except Exception: return []
+    return jget(PUSH_FILE).get("subs", [])
 
 def save_subs(subs):
     put(PUSH_FILE, json.dumps({"subs": subs}, indent=1))
@@ -2524,7 +2529,7 @@ def last_reply(sid, hid=None):
     for it in reversed(messages(f, 30) if f else []):
         if it["role"] == "assistant" and it["kind"] == "text":
             t = re.sub(r"\s+", " ", re.sub(r"[#*_`>|]+", "", it["text"])).strip()
-            return t if len(t) <= 140 else t[:139] + "…"
+            return cut(t, 140)
 
 CATCHUP_DIR = HOME / "Library/Caches/session-deck/catchup"
 CATCHUP_TIMEOUT = 90
@@ -2534,7 +2539,7 @@ CATCHUP_PROMPT = ("Summarise where this coding chat is up to for its owner, who 
                   "Base them only on what is shown below (requests, the tools it ran with their first line of output, git state and its reply); don't guess about anything not shown. No markdown.\n\n")
 CATCHUP_LIMITS = {"asked": 140, "where": 140, "move": 80}
 # No --bare: it skips the keychain, so a subscription sign-in fails. Haiku, no tools, no settings, no saved session.
-_cl = shutil.which("claude", path=f"{HOME}/.local/bin:{os.environ.get('PATH', '')}:/usr/local/bin:/opt/homebrew/bin")  # not engine_exe: a deck may not offer the claude engine
+_cl = which("claude")  # not engine_exe: a deck may not offer the claude engine
 CATCHUP_CMD = [_cl, "-p", "--model", "haiku", "--no-session-persistence", "--tools", "", "--setting-sources", ""] if os.environ.get("DECK_CATCHUP") != "0" and _cl else None
 _catch_lock = threading.Lock()
 
@@ -2555,8 +2560,7 @@ def catchup_git(cwd):
 def catchup_input(f, cwd=None):
     its = messages(f, 200)
     ask = [k for k, i in enumerate(its) if i["role"] == "user" and i["kind"] == "text" and not i.get("queued") and i["text"].strip()]
-    clip = lambda t, n: t if len(t) <= n else t[:n - 1] + "\u2026"
-    first, last = (clip(its[ask[0]]["text"].strip(), 1500), clip(its[ask[-1]]["text"].strip(), 1500)) if ask else ("", "")
+    first, last = (cut(its[ask[0]]["text"].strip(), 1500), cut(its[ask[-1]]["text"].strip(), 1500)) if ask else ("", "")
     reply = next((i["text"].strip() for i in reversed(its) if i["role"] == "assistant" and i["kind"] == "text"), "")
     acts, room = [], 2200  # what the latest turn did, newest kept: the reply alone can't show whether a commit or a test really happened
     for i in reversed(its[ask[-1] + 1:] if ask else its):
@@ -2569,15 +2573,11 @@ def catchup_input(f, cwd=None):
     head += catchup_git(cwd or cached(f, file_cwd)) + "Latest reply:\n"  # at most 1500 + 1500 + 2200 + 200 and labels: the reply gets the rest
     return head + reply[max(0, len(reply) - max(0, 6000 - len(head))):]  # the reply's start goes first
 
-def _catch_read(sid):
-    try: return json.loads((CATCHUP_DIR / f"{sid}.json").read_text())
-    except Exception: return None
-
 def make_catchup(sid, cwd=None):
     f = CATCHUP_CMD and find_file(sid)
     if not f: return None
     with _catch_lock:
-        size = f.stat().st_size; c = _catch_read(sid)
+        size = f.stat().st_size; c = jget(CATCHUP_DIR / f"{sid}.json")
         if c and c.get("size") == size: return None if c.get("failed") else c
         out, why = None, "no JSON"
         try:
@@ -2585,14 +2585,14 @@ def make_catchup(sid, cwd=None):
             r = subprocess.run(CATCHUP_CMD, input=CATCHUP_PROMPT + catchup_input(f, cwd), capture_output=True, text=True, timeout=CATCHUP_TIMEOUT, cwd=tmp)
             why = f"exit {r.returncode}" if r.returncode else "no JSON"
             d = json.JSONDecoder().raw_decode(r.stdout[r.stdout.index("{"):])[0]
-            if all(isinstance(d.get(k), str) for k in CATCHUP_LIMITS): out = {k: (d[k] if len(d[k]) <= n else d[k][:n - 1] + "…") for k, n in CATCHUP_LIMITS.items()}
+            if all(isinstance(d.get(k), str) for k in CATCHUP_LIMITS): out = {k: cut(d[k], n) for k, n in CATCHUP_LIMITS.items()}
             else: why = "missing fields"
         except subprocess.TimeoutExpired: why = "timed out"
         except Exception: pass
         if not out: print(f"catchup {sid[:8]}: failed ({why})", flush=True)
         res = {**out, "size": size, "at": time.time()} if out else {"size": size, "at": time.time(), "failed": True}
-        try: CATCHUP_DIR.mkdir(parents=True, exist_ok=True); (CATCHUP_DIR / f"{sid}.json").write_text(json.dumps(res))
-        except Exception: pass
+        try: put(CATCHUP_DIR / f"{sid}.json", json.dumps(res))
+        except OSError: pass
         return out and res
 
 PERM_PLAIN = {}  # hash of a permission prompt -> {what, options} in plain English, None while Haiku works it out, or when it failed (to retry after a minute)
@@ -2630,7 +2630,7 @@ def perm_plain(menu):
     return None
 
 def catchup(sid):
-    c, f = _catch_read(sid), find_file(sid)
+    c, f = jget(CATCHUP_DIR / f"{sid}.json"), find_file(sid)
     if not c or c.get("failed") or not f: return None
     return {**c, "stale": c.get("size") != f.stat().st_size}
 
@@ -2649,7 +2649,7 @@ def watch_once():
         msg = None
         if a == "needs" and not w["need"]:
             q = (s["menu"] or {}).get("question") or ("Codex" if s.get("engine") == "codex" else "Claude") + " is waiting for your answer."
-            msg = {"kind": "needs", "body": "Needs you: " + (q if len(q) <= 128 else q[:127] + "…")}; kick_catchup(s)
+            msg = {"kind": "needs", "body": "Needs you: " + cut(q, 128)}; kick_catchup(s)
         elif w["busy"] and not busy and a != "needs":
             w["fin"] = now; kick_catchup(s)
             if p in MERGES and w["busy"] > MERGES[p]["at"]: MERGES.pop(p, None); threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # the turn that got the request; the notice replaces "done"
@@ -2688,10 +2688,10 @@ def end_chat(pane):
     submit(pane, "/exit")
 
 SIRI, SIRI_LOCK = {}, threading.Lock()  # "pane": the Siri chat
+SIRI_NAME = r"[\w' -]{1,30}"  # its file sits beside PREFS (siri.json)
 def siri_name():  # what the user calls it: "Hey Siri, <name>"; also the chat's name
-    try: n = json.loads((PREFS.with_name("siri.json")).read_text()).get("name")
-    except Exception: n = None
-    return n if isinstance(n, str) and re.fullmatch(r"[\w' -]{1,30}", n) else "Deck"
+    n = jget(PREFS.with_name("siri.json")).get("name")
+    return n if isinstance(n, str) and re.fullmatch(SIRI_NAME, n) else "Deck"
 def siri_prompt(name):
     return (f"You are {name}. The user is speaking to you through Siri on their phone, and your last message of each turn is read aloud "
             "to them. Do what they ask, then end with one to three short sentences of plain spoken text: no markdown, lists, code, "
@@ -2711,7 +2711,7 @@ def siri_pane():
     if not p: return None
     SIRI["pane"] = p
     for _ in range(40):  # until Claude is running in it
-        _live[0] = _rch[0] = 0
+        fresh()
         if any(x["pane"] == p for x in live_sessions()): break
         time.sleep(0.5)
     return p
@@ -2755,19 +2755,8 @@ def idle_sweep():
         pv = procs_view(s["pane"])
         if pv["procs"] or pv["shells"] or pv["agents"]: continue
         print(f"idle-end {s['pane']} {s['title'] or s['name']!r}: no activity for {(time.time() - s['mtime']) / 86400:.1f} days", flush=True)
-        end_chat(s["pane"]); _live[0] = _rch[0] = 0
+        end_chat(s["pane"]); fresh()
 
-def idler():
-    while True:
-        time.sleep(600)
-        try: idle_sweep()
-        except Exception as e: print("idle-end:", e, flush=True)
-
-def watcher():
-    while True:
-        time.sleep(2)
-        try: watch_once(); proc_summary()  # the summary also remembers each chat's processes, for when launchd adopts them
-        except Exception as e: print("watcher:", e, flush=True)
 UPL = HOME / "Library" / "Caches" / "session-deck" / "uploads"
 UP_MAX, NAMES = 1 << 30, {}  # NAMES: saved path -> the file's name on the phone, for the "Attached:" line
 RUPL = {}  # a remote chat's pane -> {server path of each upload ssh_put made for it: (name on the phone, size)}, the only files /api/send passes it
@@ -2829,14 +2818,8 @@ def tidy_uploads():
         if d.is_dir() and d.name != time.strftime("%Y-%m-%d") and not any(d.iterdir()): d.rmdir()
     for f in RMIR.rglob("*.json*") if RMIR.exists() else ():  # remote transcripts' mirrors untouched for 30 days
         if f.is_file() and time.time() - f.stat().st_mtime > 30 * 86400: f.unlink(missing_ok=True)
-
-def tidy_loop():
-    while True:
-        try: tidy_uploads()
-        except Exception: pass
-        time.sleep(3600)
 # --- Schedule page: this account's launchd jobs, the Mac's own (LaunchDaemons, admins only, read-only), and the loops (CronCreate) inside live chats ---
-import plistlib, datetime, grp, pwd
+import grp, pwd
 AGENTS, DOM = HOME / "Library/LaunchAgents", f"gui/{os.getuid()}"
 DAEMONS = Path("/Library/LaunchDaemons")
 def is_admin():
@@ -2845,11 +2828,8 @@ def is_admin():
 ADMIN = is_admin()  # only an admin's deck lists the Mac's own jobs; other accounts' decks never see them
 DDIR = HOME / "Library/Application Support/session-deck"
 JOB_INFO = DDIR / "jobs.json"  # the owner's own names and one-line descriptions, {label: {"name", "about"}}; kept out of the repo
-RUNS_FILE = DDIR / "job-runs.json"  # {label: [launchd's run count, when the deck saw it go up]}, kept by run_watch
-def _rd(f):
-    try: d = json.loads(f.read_text()); return d if isinstance(d, dict) else {}
-    except (OSError, ValueError): return {}
-RUNS = _rd(RUNS_FILE)
+RUNS_FILE = DDIR / "job-runs.json"  # {label: [launchd's run count, when the deck saw it go up]}, kept by note_runs
+RUNS = jget(RUNS_FILE)
 VENDOR = ("com.apple.", "com.google.", "com.microsoft.", "com.adobe.", "homebrew.", "us.zoom.")  # other apps' agents: not yours to run
 SELF = "local.session-deck"  # the deck's own job is never run or paused from the deck
 WD, MON = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"], "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -2890,17 +2870,13 @@ def next_run(sci):
             if t: best = min(best or t, t); break
     return best.timestamp() if best else None
 
-def lc(*a):
-    r = subprocess.run(["launchctl", *a], capture_output=True, text=True, timeout=10)
-    return r.returncode, (r.stdout + r.stderr).strip()
-
 _jobs = [0, None]
 def jobs(fresh=False):
     """This account's LaunchAgents with launchd's state for each. A deck running for an account that isn't logged in at the
     Mac has no gui domain: its jobs show as not loaded."""
     if not fresh and _jobs[1] is not None and time.time() - _jobs[0] < 8: return _jobs[1]
     off = set(re.findall(r'"([^"]+)" => (?:disabled|true)', lc("print-disabled", DOM)[1]))
-    out, info = [], _rd(JOB_INFO)
+    out, info = [], jget(JOB_INFO)
     for p, dom in [*((p, DOM) for p in sorted(AGENTS.glob("*.plist"))), *((p, "system") for p in (sorted(DAEMONS.glob("*.plist")) if ADMIN else []))]:
         try: d = plistlib.loads(p.read_bytes())
         except Exception: continue
@@ -2923,26 +2899,22 @@ def jobs(fresh=False):
                     re.sub(r"^(sh\.brew|homebrew\.mxcl|local|com|org|net|io|dev|app|uk|me)\.", "", label).replace(".", " ").replace("-", " ").replace("_", " ").capitalize()),
                     "about": str(inf.get("about") or "")[:300] or None,
                     "kind": "sched" if (cal(sci) or si) and not keep else "service", "cal": bool(cal(sci)), "when": when, "next": next_run(sci) if cal(sci) else None,
-                    "argv": " ".join(x.replace(str(HOME), "~") for x in argv)[:2000], "plist": str(p).replace(str(HOME), "~"),
+                    "argv": " ".join(map(tilde, argv))[:2000], "plist": tilde(p),
                     "last": max([os.stat(x).st_mtime for x in logs if os.path.isfile(x)] + [seen] * isinstance(seen, (int, float)), default=None), "loaded": not rc,
                     "running": (g("pid") or "").isdigit(), "runs": int(g("runs")) if (g("runs") or "").isdigit() else None,
                     "exit": int(ex.group()) if ex else None, "paused": dom == DOM and label in off, "self": label.startswith(SELF), "system": dom == "system",
                     "_plist": str(p), "_logs": logs})
     _jobs[:] = [time.time(), out]; return out
 
-def run_watch():
+def note_runs():
     """launchd keeps no start time, only a run count, so once a minute the deck notes when each job's count went up.
     A log's time alone misleads: many jobs only write when they find something to do."""
-    while True:
-        try:
-            ch = False
-            for j in jobs(True):
-                n, prev = j["runs"], RUNS.get(j["label"])
-                if not isinstance(n, int) or (prev and prev[0] == n): continue
-                RUNS[j["label"]] = [n, time.time() if prev and n > prev[0] else (prev or [0, None])[1]]; ch = True  # first sight or a reload: no time
-            if ch: put(RUNS_FILE, json.dumps(RUNS))
-        except Exception as e: print("run-watch:", e, flush=True)
-        time.sleep(60)
+    ch = False
+    for j in jobs(True):
+        n, prev = j["runs"], RUNS.get(j["label"])
+        if not isinstance(n, int) or (prev and prev[0] == n): continue
+        RUNS[j["label"]] = [n, time.time() if prev and n > prev[0] else (prev or [0, None])[1]]; ch = True  # first sight or a reload: no time
+    if ch: put(RUNS_FILE, json.dumps(RUNS))
 
 def job(label):
     return next((j for j in jobs(True) if j["label"] == label), None) if isinstance(label, str) else None
@@ -2957,8 +2929,8 @@ def job_log(label, n=80, cap=65536):
             if not os.path.isfile(p): raise OSError
             with open(p, "rb") as fh:
                 size = fh.seek(0, 2); fh.seek(max(0, size - cap)); ls = fh.read().decode("utf8", "replace").splitlines()[1 if size > cap else 0:]
-            out.append({"path": p.replace(str(HOME), "~"), "text": re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", "\n".join(ls[-n:]))})
-        except OSError: out.append({"path": p.replace(str(HOME), "~"), "text": None})
+            out.append({"path": tilde(p), "text": ANSI.sub("", "\n".join(ls[-n:]))})
+        except OSError: out.append({"path": tilde(p), "text": None})
     return {"label": label, "logs": out}
 
 def job_action(label, action):
@@ -3001,8 +2973,7 @@ def loops_in(f):
             elif b.get("type") == "tool_use" and b.get("name") == "CronCreate": made[b.get("id")] = (b.get("input") or {}, o.get("timestamp"))
             elif b.get("type") == "tool_result" and b.get("tool_use_id") in made and not b.get("is_error") and isinstance(o.get("toolUseResult"), dict):
                 inp, ts = made[b["tool_use_id"]]; tr = o["toolUseResult"]
-                try: at = datetime.datetime.fromisoformat(str(ts).replace("Z", "+00:00")).timestamp()
-                except ValueError: at = 0
+                at = iso_ts(ts)
                 out.append((at, bool(tr.get("durable")), {"id": str(tr.get("id")), "prompt": re.sub(r"\s+", " ", str(inp.get("prompt") or ""))[:300],
                             "when": cron_words(inp.get("cron") or tr.get("humanSchedule"), tr.get("recurring", True), tr.get("nextFireAt")),
                             "recurring": tr.get("recurring", True), "next": tr.get("nextFireAt")}))
@@ -3048,12 +3019,11 @@ def art_lines(fs):
                     tx = b.get("content") if isinstance(b.get("content"), str) else json.dumps(b.get("content"))
                     u = ART_URL.match(str(tr.get("url") or "")) or ART_URL.search(tx)
                     if not u: continue
-                    try: at = datetime.datetime.fromisoformat(str(o.get("timestamp")).replace("Z", "+00:00")).timestamp()
-                    except ValueError: at = 0
+                    at = iso_ts(o.get("timestamp"))
                     p = Path(f); sid = o.get("sessionId") or (p.parent.parent.name if p.parent.name == "subagents" else p.stem)
                     hits.setdefault(f, []).append({"url": u.group(), "t": at, "title": str(tr.get("title") or inp.get("title") or Path(str(inp.get("file_path") or "")).stem or "")[:200],
                                                    "typed": bool(tr.get("type") or inp.get("type_url")),
-                                                   "session": sid if re.fullmatch(r"[0-9a-f-]{36}", str(sid)) else None, "cwd": o.get("cwd")})
+                                                   "session": sid if re.fullmatch(SID_RE, str(sid)) else None, "cwd": o.get("cwd")})
     return hits
 
 def artifacts():
@@ -3094,14 +3064,13 @@ def mark_shared(url):
 
 def pages_api(h, path, body=None):
     """/api/scheduled and /api/artifacts for GET (body None) and POST; False when the path is another route's."""
-    q = urllib.parse.parse_qs(urllib.parse.urlparse(h.path).query)
-    if body is None and path == "/api/scheduled": return h.send(200, scheduled()) or True
+    if body is None and path == "/api/scheduled": return h.send(200, scheduled())
     if body is None and path == "/api/scheduled/log":
-        r = job_log(q.get("label", [""])[0]); return h.send(200 if r else 404, r or {"error": "That job isn't in the list."}) or True
-    if body is None and path == "/api/artifacts": return h.send(200, {"artifacts": artifacts()}) or True
+        r = job_log(arg(h, "label")); return h.send(200 if r else 404, r or {"error": "That job isn't in the list."})
+    if body is None and path == "/api/artifacts": return h.send(200, {"artifacts": artifacts()})
     if body is not None and path in ("/api/scheduled", "/api/artifacts"):
         r = job_action(body.get("label"), body.get("action")) if path == "/api/scheduled" else mark_shared(body.get("url")) if body.get("shared") is True else {"error": "bad"}
-        return h.send(409 if "error" in r else 200, r) or True
+        return h.send(409 if "error" in r else 200, r)
     return False
 
 # Aiva, a local assistant on a Unix socket. Reads pass straight through. Writes are signed with the deck's key, which never decides a
@@ -3119,31 +3088,31 @@ def aiva_api(h, path, body=None):
     # aiva-intake:start  files from Aiva's chat and the thread mode, ahead of the other branches
     if path == "/api/aiva/thread-mode":  # GET reads it; POST sets it, only to one of Aiva's two modes
         if body is None: return aiva_forward(h, "/thread-mode", None)
-        if not isinstance(body, dict) or body.get("mode") not in ("all", "chief-of-staff"): return h.send(400, {"error": "The mode is all or chief-of-staff."}) or True
+        if not isinstance(body, dict) or body.get("mode") not in ("all", "chief-of-staff"): return h.send(400, {"error": "The mode is all or chief-of-staff."})
         return aiva_forward(h, "/thread-mode", json.dumps({"mode": body["mode"]}).encode())
     if isinstance(body, dict) and path == "/api/aiva/messages" and body.get("files"):  # the page sends upload paths; Aiva gets each file's name and bytes
         raw, fs = body["files"], attached(body["files"])
-        if fs is None or any(str(p) not in AIVA_UP for p in fs): return h.send(400, {"error": "Those files aren't on the Mac any more. Attach them again."}) or True
-        if len(fs) > AIVA_FILES: return h.send(400, {"error": f"Up to {AIVA_FILES} files at a time."}) or True
+        if fs is None or any(str(p) not in AIVA_UP for p in fs): return h.send(400, {"error": "Those files aren't on the Mac any more. Attach them again."})
+        if len(fs) > AIVA_FILES: return h.send(400, {"error": f"Up to {AIVA_FILES} files at a time."})
         names = [NAMES.get(str(r)) or NAMES.get(str(p)) or p.name for r, p in zip(raw, fs)]
         names = [n if Path(n).suffix.lower() == p.suffix else Path(n).stem + p.suffix for n, p in zip(names, fs)]  # the saved type's extension: HEIC saved as .jpg, a pasted image
         big = next((n for n, p in zip(names, fs) if p.stat().st_size > AIVA_MAX), None)
-        if big or sum(p.stat().st_size for p in fs) > AIVA_TOTAL: return h.send(413, {"error": f"{big} is over 10 MB." if big else "That's over 25 MB in all."}) or True
+        if big or sum(p.stat().st_size for p in fs) > AIVA_TOTAL: return h.send(413, {"error": f"{big} is over 10 MB." if big else "That's over 25 MB in all."})
         b = {"text": str(body.get("text") or "").strip(), "device": body.get("device") if body.get("device") in ("phone", "laptop") else "unknown",
              "files": [{"name": n, "data": base64.b64encode(p.read_bytes()).decode()} for n, p in zip(names, fs)]}
         return aiva_forward(h, "/messages", json.dumps(b).encode())
     # aiva-intake:end
     if body is None and path in ("/api/aiva/messages", "/api/aiva/approvals", "/api/aiva/offers", "/api/aiva/qbo-signin"):
         q = [(k, v) for k, v in urllib.parse.parse_qsl(urllib.parse.urlparse(h.path).query) if k in ("after", "tail")] if path == "/api/aiva/messages" else []
-        if any(not re.fullmatch(r"\d{1,12}", v, re.A) for k, v in q): return h.send(400, {"error": "after and tail are whole numbers"}) or True
+        if any(not re.fullmatch(r"\d{1,12}", v, re.A) for k, v in q): return h.send(400, {"error": "after and tail are whole numbers"})
         if path == "/api/aiva/offers":
             q = [(k, v) for k, v in urllib.parse.parse_qsl(urllib.parse.urlparse(h.path).query) if k == "status"]
-            if any(v not in ("open", "yes", "no", "always", "never", "expired", "all") for k, v in q): return h.send(400, {"error": "bad status"}) or True
+            if any(v not in ("open", "yes", "no", "always", "never", "expired", "all") for k, v in q): return h.send(400, {"error": "bad status"})
         ap = path[9:] + ("?" + urllib.parse.urlencode(q) if q else "")
         if path == "/api/aiva/qbo-signin": data = b'{"frame": true}'  # the look is a signed POST: only a signed look may start Aiva's sign-in
     elif body is not None and re.fullmatch(r"/api/aiva/approvals/[\w-]{1,64}/nonce", path, re.A):  # Tier 3: only a passkey session can answer it
         se = h.via_ts() and h.session()
-        if not se: return h.send(403, {"error": "This needs Face ID: open the deck at its https address."}) or True
+        if not se: return h.send(403, {"error": "This needs Face ID: open the deck at its https address."})
         return aiva_forward(h, path[9:], b"{}", {"rpId": RP_ID, "allow": allow(user(se[0]))})
     elif body is not None and (path == "/api/aiva/messages" or re.fullmatch(r"/api/aiva/(?:approvals|offers)/[\w-]{1,64}", path, re.A)):
         ap, se = path[9:], h.via_ts() and h.session()
@@ -3157,16 +3126,16 @@ def aiva_api(h, path, body=None):
             c, pk = body.get("card"), body.get("passkey")  # the card the page showed, and a Tier 3 decision's assertion, for Aiva to check
             if isinstance(c, str) and re.fullmatch(r"[0-9a-f]{64}", c): b["card"] = c
             if isinstance(pk, dict): b["passkey"] = {k: pk[k] for k in ("id", "clientDataJSON", "authenticatorData", "signature", "nonce") if isinstance(pk.get(k), str)}
-        if not ok: return h.send(400, {"error": "bad"}) or True
+        if not ok: return h.send(400, {"error": "bad"})
         data = json.dumps(b).encode()
     elif body is not None and path == "/api/aiva/qbo-signin":  # the robot check: one tap, text or key, checked here before Aiva sees it
         b = qbo_input(body)
-        if b is None: return h.send(400, {"error": "Send one tap, up to 200 characters, or Enter, Backspace or Tab."}) or True
+        if b is None: return h.send(400, {"error": "Send one tap, up to 200 characters, or Enter, Backspace or Tab."})
         ap, data = "/qbo-signin", json.dumps(b).encode()
     elif body is not None and re.fullmatch(r"/api/aiva/browse/[A-Za-z0-9_-]{1,64}", path, re.A):  # Take control of an agent's browser: a frame can show his details, so a passkey session only
-        if not (h.via_ts() and h.session()): return h.send(403, {"error": "This needs Face ID: open the deck at its https address."}) or True
+        if not (h.via_ts() and h.session()): return h.send(403, {"error": "This needs Face ID: open the deck at its https address."})
         b = {"frame": True} if body == {"frame": True} else browse_input(body)
-        if b is None: return h.send(400, {"error": "Send one tap, up to 200 characters, a key or a scroll."}) or True
+        if b is None: return h.send(400, {"error": "Send one tap, up to 200 characters, a key or a scroll."})
         ap, data = path[9:], json.dumps(b).encode()
     elif body is None and re.fullmatch(r"/api/aiva/files/f_[0-9a-f]{8}", path, re.A): ap = path[9:]  # a file Aiva saved for the owner (a form's confirmation screenshot); Aiva serves only her own outputs
     else: return False
@@ -3212,18 +3181,18 @@ def aiva_forward(h, ap, data, add=None):
     hd = {}
     if data is not None:
         try: key = AIVA_KEY.read_text().strip().encode()
-        except OSError: return h.send(503, {"error": "The deck's Aiva key is missing (run secrets-mount)."}) or True
+        except OSError: return h.send(503, {"error": "The deck's Aiva key is missing (run secrets-mount)."})
         ts = str(int(time.time()))
         hd = {"Content-Type": "application/json", "X-Aiva-Ts": ts,
               "X-Aiva-Sig": hmac.new(key, "|".join(["POST", ap, ts, hashlib.sha256(data).hexdigest()]).encode(), hashlib.sha256).hexdigest()}
     c = AivaConn("aiva", timeout=15)
     try: c.request("POST" if data is not None else "GET", ap, data, hd); r = c.getresponse(); code, out = r.status, r.read()
-    except (FileNotFoundError, ConnectionRefusedError): return h.send(503, {"error": "Aiva isn't running"}) or True
-    except (OSError, ValueError, http.client.HTTPException): return h.send(504, {"error": "Aiva didn't answer."}) or True
+    except (FileNotFoundError, ConnectionRefusedError): return h.send(503, {"error": "Aiva isn't running"})
+    except (OSError, ValueError, http.client.HTTPException): return h.send(504, {"error": "Aiva didn't answer."})
     finally: c.close()
     if code == 401: code, out = 502, {"error": "Aiva didn't accept the deck's signature."}  # the page reads a 401 as its own sign-in failing
     if add and code == 200: out = {**json.loads(out), **add}
-    return h.send(code, out) or True
+    return h.send(code, out)
 
 # Location from the owner's phone (OwnTracks, HTTP mode, Basic auth with the location secret) or from the deck page itself (the usual token or session).
 # The body goes to Aiva unchanged. Nothing here logs the header, the secret or the body.
@@ -3233,27 +3202,26 @@ LOC_CHALLENGE = (("WWW-Authenticate", 'Basic realm="Aiva location"'),)
 def aiva_location(h):
     ah = h.headers.get("Authorization") or ""
     if ah:
-        bad, now = ("loc-bad",) + (() if h.via_ts() else ("local",)), time.time()  # wrong tries on the local port never lock out the phone
-        if sum(now - t < 600 for t in HITS.get(bad, ())) >= 20: return h.send(429, {"error": "too many"}) or True
+        bad = ("loc-bad",) + (() if h.via_ts() else ("local",))  # wrong tries on the local port never lock out the phone
+        if strikes(bad) >= 20: return h.send(429, {"error": "too many"})
         try: sec = AIVA_LOC_SECRET.read_text().strip().encode()
-        except OSError: return h.send(503, {"error": "Location isn't set up"}) or True
+        except OSError: return h.send(503, {"error": "Location isn't set up"})
         try: pw = base64.b64decode(ah.split(None, 1)[1].strip()).partition(b":")[2] if ah[:6].lower() == "basic " else None
         except (ValueError, IndexError): pw = None
         who = h.login() if h.via_ts() else h.local()  # the deck's own login check, as the Siri route
-        if not who or not sec or pw is None or not hmac.compare_digest(pw, sec): limited(bad, 0, 600); return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE) or True
-    elif not (h.authed() and h.same_origin()): return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE) or True  # the page's own: as /api/siri, a session cookie alone could come from another tailnet page
+        if not who or not sec or pw is None or not hmac.compare_digest(pw, sec): limited(bad, 0, 600); return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE)
+    elif not (h.authed() and h.same_origin()): return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE)  # the page's own: as /api/siri, a session cookie alone could come from another tailnet page
     data = read_body(h, LOC_MAX)
-    if isinstance(data, int): return h.send(data, {"error": "too big" if data == 413 else "bad"}) or True
-    if not data: return h.send(400, {"error": "bad"}) or True
+    if isinstance(data, int): return h.send(data, {"error": "too big" if data == 413 else "bad"})
+    if not data: return h.send(400, {"error": "bad"})
     return aiva_forward(h, "/location", data)
 # Passkeys (WebAuthn, Face ID) for the Tailscale route; direct local requests keep the token.
-import base64, hashlib, hmac
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import ec, padding, rsa
 def _ts():
     """`tailscale status` for this Mac: its HTTPS name (the default passkey domain) and the login it's signed in with."""
     try:
-        d = json.loads(subprocess.run([shutil.which("tailscale", path=f"{os.environ.get('PATH', '')}:/opt/homebrew/bin:/usr/local/bin") or "tailscale",
+        d = json.loads(subprocess.run([which("tailscale") or "tailscale",
                                        "status", "--json"], capture_output=True, timeout=5).stdout)
         return d["Self"]["DNSName"].rstrip("."), d["User"][str(d["Self"]["UserID"])]["LoginName"]
     except Exception: return "localhost", ""
@@ -3268,15 +3236,12 @@ CK, CK_PATH = "__Secure-deck", os.environ.get("DECK_COOKIE_PATH", "/deck")  # th
 TTL = int(os.environ.get("DECK_SESSION_TTL", 30 * 86400))  # sliding: refreshed when a session is used
 TS_USERS = {u.strip().lower() for u in (os.environ.get("DECK_TS_USER") or TS_LOGIN).split(",") if u.strip()}  # default: the Mac's own login
 STORE = Path(os.environ.get("DECK_STORE", HOME / "Library/Application Support/session-deck/passkeys.json"))
-b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
-ub64 = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 LOCK, CHAL, HITS = threading.RLock(), {}, {}
 DB = json.loads(STORE.read_text()) if STORE.exists() else {}  # {login: {uid, creds: [...], sessions: {sid: {...}}}}
 
 CODES = STORE.parent / "setup-codes.json"  # one-time Face ID setup codes: sha256 -> expiry (made with: server.py --setup-code)
 def setup_code_ok(c):
-    try: d = json.loads(CODES.read_text())
-    except Exception: return False
+    d = jget(CODES)
     h = hashlib.sha256(c.strip().upper().replace("-", "").encode()).hexdigest()
     return any(secrets.compare_digest(h, k) and t > time.time() for k, t in d.items())
 
@@ -3303,11 +3268,9 @@ def vault_key(h):
 # Pins and archived chats, kept here so every device sees the same. One deck runs per macOS account, so this file is per person.
 PREFS = Path(os.environ.get("DECK_PREFS") or STORE.parent / "prefs.json")
 PIN_TYPES, PREF_KEYS, _prefs_lock = {"chat", "project", "job", "artifact"}, ("pins", "archived", "archivedProjects"), threading.Lock()
-SID_RE = r"[0-9a-f-]{36}"
 
 def prefs():
-    try: d = json.loads(PREFS.read_text())
-    except Exception: d = {}
+    d = jget(PREFS)
     return {k: d[k] if isinstance(d.get(k), list) else [] for k in PREF_KEYS}
 
 def short(v, n=200):  # a non-empty single-line string, or None
@@ -3366,9 +3329,7 @@ def ssh_config_names():
     return sorted(n for n in names if parse_addr(n))
 
 def ssh_hosts():
-    try: d = json.loads(SSH_HOSTS.read_text())
-    except Exception: d = []
-    return [h for h in d if isinstance(h, dict)] if isinstance(d, list) else []
+    return [h for h in jget(SSH_HOSTS, list) if isinstance(h, dict)]
 
 def ssh_hosts_write(hs): put(SSH_HOSTS, json.dumps(hs))
 
@@ -3446,7 +3407,7 @@ def ssh_open(hid, password=None, rcmd=None, opts=None):
                 ";", "set-option", "-t", f"={s}:", "@deck_ssh", hid, ";", "set-option", "-t", f"={s}:", "status", "off", ";", "set-option", "-w", "-t", f"={s}:", "remain-on-exit", "on",
                 *([";", "set-option", "-t", f"={s}:", "@deck_ssh_host", json.dumps({k: h.get(k) for k in ("name", "host", "user", "port", "auth")})] if h.get("temp") else []),
                 *[x for k, v in (opts or {}).items() for x in (";", "set-option", "-t", f"={s}:", f"@{k}", str(v))])
-    _live[0] = _rch[0] = 0; _socks.pop(sock, None)  # this may have started the tmux server
+    fresh(); _socks.pop(sock, None)  # this may have started the tmux server
     if not r.strip().startswith("%"): return None
     pane = f"{sock}.{r.strip()[1:]}"
     if feed: threading.Thread(target=pw_feed, args=(pane, password, h), daemon=True).start()
@@ -3513,6 +3474,9 @@ def ssh_run(host, script, inp=None, timeout=120, out=None):
     f = inp is not None and not isinstance(inp, bytes)
     return subprocess.run(ssh_argv(host, ["sh", "-c", shlex.quote(script)], batch=True), input=None if f else inp, stdin=inp if f else None if inp is not None else subprocess.DEVNULL,
                           stdout=out or subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout)
+
+def ssh_fail(e, bad):  # what to tell the page when an SSH route fails: our own message, a bad request (bad), or a slow server
+    return str(e) if isinstance(e, RuntimeError) else bad if isinstance(e, ValueError) else "The server took too long to answer."
 
 def ssh_err(r):
     """What a failed ssh_run says to the page: the server's first line of stderr, or for ssh's own failure (no live connection) what to do."""
@@ -3629,7 +3593,7 @@ def ssh_sync(host, sid):
     """Brings RMIR/<hid>/<sid>.jsonl and its subagent files up to date in one ssh_run: the mirror's path, or None if the server has no such
     transcript. At most once per 1.5 s per chat; a failed run keeps the mirror as it is. A file the server has shortened (or a changed
     .meta.json) comes whole; a mirror out of step with its append is dropped, so it comes whole next time."""
-    if not (isinstance(sid, str) and re.fullmatch(r"[0-9a-f-]{36}", sid)): return None
+    if not (isinstance(sid, str) and re.fullmatch(SID_RE, sid)): return None
     k, d = (host["id"], sid), RMIR / host["id"]; f = d / f"{sid}.jsonl"
     with _sync_lock:
         if time.time() - _SYNC.get(k, 0) < 1.5: return f if f.exists() else None
@@ -3740,6 +3704,9 @@ def rmatch(hid, items):
         if c and (len(box) == 1 or len(fx) == 1):
             x = max(c, key=lambda x: x["startedAt"]); mine.add(x["pid"]); put(t, rpid=x["pid"], claude=x["sessionId"], rkind="hand"); _RBOX.pop(t["pane"], None)
 
+def chat_of(pane, none=None): return next((s for s in chats() if s["pane"] == pane), none)
+def term_of(pane): return next((t for t in ssh_terms() if t["pane"] == pane), None)
+
 _rch = [0, None]  # remote_chats' answer and when, kept 1 s; cleared with _live's
 def remote_chats():
     if time.time() - _rch[0] < 1 and _rch[1] is not None: return _rch[1]
@@ -3811,8 +3778,7 @@ def rhistory(host, limit=100):
         for l in L:
             try: d.update(json.loads("{" + l + "}"))
             except ValueError: pass
-        try: t = datetime.datetime.fromisoformat(str(d.get("timestamp")).replace("Z", "+00:00")).timestamp()
-        except ValueError: t = 0
+        t = iso_ts(d.get("timestamp"))
         s = lambda k: d.get(k) if isinstance(d.get(k), str) and d.get(k) else None
         out.append({"session": sid, "cwd": s("cwd"), "title": s("customTitle") or s("aiTitle"), "mtime": t})
     return out
@@ -3856,7 +3822,7 @@ def rresume(t):
     """The command that brings back a remote chat (an ssh_terms item): its current session (@deck_claude, which a /clear changes) resumed
     with the flags it started with, in the same server tmux session (@deck_rtmux) when it has one. None when its options don't allow one."""
     try:
-        if not re.fullmatch(SID_RE, t["claude"]) or t["rkind"] == "tmux" and not re.fullmatch(r"deck-[0-9a-f-]{36}", t["rtmux"]): return None
+        if not re.fullmatch(SID_RE, t["claude"]) or t["rkind"] == "tmux" and not re.fullmatch(rf"deck-{SID_RE}", t["rtmux"]): return None
         w = shlex.split(tm(t["pane"], "display", "-p", "-t", "{P}", "#{@deck_rcmd}").rstrip("\n"))
         w = shlex.split(w[w.index("new-session") + 6]) if t["rkind"] == "tmux" else w
         x = shlex.split(w[3]); k = len(x) - 1 - x[::-1].index("&&")
@@ -3945,6 +3911,7 @@ def take(c, login, kind):  # single use: gone whether or not the rest of the che
 def limited(key, n, win):
     now = time.time(); h = [t for t in HITS.get(key, ()) if now - t < win] + [now]; HITS[key] = h
     return len(h) > n
+def strikes(key, win=600): return sum(time.time() - t < win for t in HITS.get(key, ()))  # wrong tries so far, without adding one
 
 def sign(v): return b64u(hmac.new(KEY, v.encode(), hashlib.sha256).digest())
 def cookie(login=None, sid=None):
@@ -3952,6 +3919,7 @@ def cookie(login=None, sid=None):
     return f"{CK}={v + '.' + sign(v) if v else ''}; Max-Age={TTL if v else 0}; Path={CK_PATH}; HttpOnly; Secure; SameSite=Strict"
 
 class H(BaseHTTPRequestHandler):
+    timeout = 300  # a client that stops mid-request frees its thread; the terminal and uploads set their own
     def log_message(self, *a): pass
     def send(self, code, body, ctype="application/json", csp=None, hdrs=()):
         b = body if isinstance(body, bytes) else json.dumps(body).encode()
@@ -3961,7 +3929,10 @@ class H(BaseHTTPRequestHandler):
         for k, v in hdrs: self.send_header(k, v)
         ck = self.__dict__.pop("_ck", None)  # a session cookie set or slid during this request
         if ck: self.send_header("Set-Cookie", ck)
-        self.send_header("Content-Length", str(len(b))); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(b)
+        self.send_header("Content-Length", str(len(b))); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(b); return True  # so a route helper can `return h.send(...)` for "handled"
+    def result(self, err=None, ok=None, code=409):
+        """err for the page to show (409: the page shows any 409's reason), else ok or {"ok": True}."""
+        return self.send(code, {"error": err}) if err else self.send(200, {"ok": True} if ok is None else ok)
     def authed(self, tok=""):
         # The Host header is chosen by the client, so it decides nothing. Anything on the Tailscale route needs the owner's login
         # (tailscale serve sets Tailscale-User-Login itself and drops any copy the client sends) plus a passkey session cookie bound
@@ -4059,14 +4030,14 @@ class H(BaseHTTPRequestHandler):
             if path == "/api/auth/logout":
                 with LOCK: u["sessions"].pop(se[1], None); save()
                 self._ck = cookie(); return self.send(200, {"ok": True})
-        except Exception:
-            return self.send(400, {"error": "The passkey check failed."})
+        except Exception as e:  # a bad passkey is the usual one; the type says when it's the Mac (a disk error) instead
+            print(f"passkey check: {type(e).__name__}", flush=True); return self.send(400, {"error": "The passkey check failed."})
         self.send(404, {"error": "nf"})
     def do_GET(self):
         path = self.path.split("?")[0]
         h = self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or ""  # tailscale serve rewrites Host when it proxies to a Unix socket
         if self.via_ts() and h != urllib.parse.urlsplit(ORIGIN).netloc and h.split(":")[0] in HOSTS - {"127.0.0.1", "localhost"}:  # http://<mac>/deck, :8080: passkeys need the https name
-            self.send_response(301); self.send_header("Location", ORIGIN + "/deck" + self.path); self.send_header("Content-Length", "0"); self.end_headers(); return
+            self.send_response(301); self.send_header("Location", ORIGIN + CK_PATH + self.path); self.send_header("Content-Length", "0"); self.end_headers(); return
         if path == "/":  # its two inline scripts run by a nonce; a script anything else put in the page has none
             n = secrets.token_urlsafe(18)
             return self.send(200, (HERE / "index.html").read_bytes().replace(b"<script>", f'<script nonce="{n}">'.encode()), "text/html; charset=utf-8", CSP.replace("{n}", n))
@@ -4081,10 +4052,9 @@ class H(BaseHTTPRequestHandler):
         if m: return self.file(m)
         m = re.fullmatch(r"/api/term/(" + PANE_RE + ")", path)
         if m:  # a browser WebSocket can't send X-Deck-Token, so locally the token comes in the query
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); n = lambda k, d: int(q[k][0]) if q.get(k, [""])[0].isdigit() else d
-            if not self.authed(q.get("tok", [""])[0]): return self.send(401, {"error": "token"})
+            if not self.authed(arg(self, "tok")): return self.send(401, {"error": "token"})
             if not (valid_pane(m.group(1)) or valid_term(m.group(1))): return self.send(404, {"error": "This terminal has closed."})
-            if ws_handshake(self): term_bridge(self, m.group(1), n("cols", 80), n("rows", 24))
+            if ws_handshake(self): term_bridge(self, m.group(1), narg(self, "cols", 80), narg(self, "rows", 24))
             return
         if not self.authed(): return self.send(401, {"error": "token"})
         if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"): return self.send(403, {"error": "Wrong origin."})  # a few GETs act (a signed look at Aiva, a chat marked seen): only the deck's own page
@@ -4094,81 +4064,79 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/push/key":
             return self.send(200, {"key": b64u(vapid()[1])})
         if path == "/api/sessions":
-            ps_ = proc_summary(); live = [{**s, "attn": attn(s), "procs": ps_.get(s["pane"]), "move": (_catch_read(s["session"]) or {}).get("move") if s.get("session") else None} for s in live_sessions()]
+            ps_ = proc_summary(); live = [{**s, "attn": attn(s), "procs": ps_.get(s["pane"]), "move": jget(CATCHUP_DIR / f"{s['session']}.json").get("move") if s.get("session") else None} for s in live_sessions()]
             ssh, rc = ssh_state(), [{**s, "attn": attn(s)} for s in remote_chats()]; ps = {s["pane"] for s in rc}  # a remote chat shows as a chat, not as its terminal
             return self.send(200, {"live": live, "history": history(skip={s["session"] for s in live}), "ssh": {**ssh, "terms": [t for t in ssh["terms"] if t["pane"] not in ps], "chats": rc}})
         if path == "/api/search":
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("q", [""])[0].strip()
+            q = arg(self, "q").strip()
             return self.send(200, {"results": search(q) if len(q) >= 3 else []})
         if path == "/api/folders": return self.send(200, {"folders": folders()})
         if path == "/api/prefs": return self.send(200, prefs())
         if path == "/api/ssh/vault": return self.send(200, {"key": vault_key(self)})
         if path == "/api/ssh/hosts": return self.send(200, {"hosts": ssh_hosts(), "config": ssh_config_names()})
         if path in ("/api/ssh/rinfo", "/api/ssh/rfolders", "/api/ssh/rhistory"):  # for the new remote chat sheet and the host page
-            q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); h = ssh_host((q.get("host") or [None])[0])
+            h = ssh_host(arg(self, "host", None))
             if not h: return self.send(400, {"error": "That host wasn't found."})
-            try: return self.send(200, rinfo(h) if path == "/api/ssh/rinfo" else {"history": rhistory(h)} if path == "/api/ssh/rhistory" else {"folders": rfolders(h, (q.get("path") or ["~"])[0])})
-            except RuntimeError as e: return self.send(400, {"error": str(e)})
-            except ValueError: return self.send(400, {"error": "That folder or host address isn't valid."})
-            except subprocess.TimeoutExpired: return self.send(400, {"error": "The server took too long to answer."})
+            try: return self.send(200, rinfo(h) if path == "/api/ssh/rinfo" else {"history": rhistory(h)} if path == "/api/ssh/rhistory" else {"folders": rfolders(h, arg(self, "path", "~"))})
+            except (RuntimeError, ValueError, subprocess.TimeoutExpired) as e: return self.send(400, {"error": ssh_fail(e, "That folder or host address isn't valid.")})
         if path == "/api/config":
             return self.send(200, {"home": str(HOME), "root": str(FOLDERS), "engines": [{"id": k, "label": v[1], "sub": v[2], **({"ready": bool(or_key())} if k == "openrouter" else {})} for k, v in ENGINES.items() if engine_exe(k)],
                                    "codex": codex_models() if "codex" in ENGINES and engine_exe("codex") else []})  # only what this user has installed
         if path == "/api/git":
-            c = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("cwd", [""])[0]
+            c = arg(self, "cwd")
             return self.send(200, {"git": os.path.isdir(c) and is_git(c)})
-        qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); hq = (qs.get("host") or [None])[0]  # a remote chat's host, for the routes that take a session id
-        m = re.fullmatch(r"/api/agent/([0-9a-f-]{36})/([0-9a-z]+)", path)
+        hq = arg(self, "host", None)  # a remote chat's host, for the routes that take a session id
+        m = re.fullmatch(rf"/api/agent/({SID_RE})/([0-9a-z]+)", path)
         if m:
             f = chat_file(m.group(1), hq); a = f and agent_file(f, m.group(2))
             return self.send(200, {"items": messages(a, 200, side=True)}) if a and a.exists() else self.send(404, {"error": "none"})
-        m = re.fullmatch(r"/api/img/([0-9a-f-]{36})(?:/([0-9a-z]+))?/(\d+)/(\d+)/(-?\d+)", path)
+        m = re.fullmatch(rf"/api/img/({SID_RE})(?:/([0-9a-z]+))?/(\d+)/(\d+)/(-?\d+)", path)
         if m:
             f = chat_file(m.group(1), hq)
             if f and m.group(2): f = agent_file(f, m.group(2))
             try: ct, data = image(f, int(m.group(3)), int(m.group(4)), int(m.group(5)))
             except Exception: return self.send(404, {"error": "img"})
             return self.send(200, data, ct or "application/octet-stream", hdrs=() if ct else (("Content-Disposition", "attachment"),))
-        m = re.fullmatch(r"/api/session/([0-9a-f-]{36})", path)
+        m = re.fullmatch(rf"/api/session/({SID_RE})", path)
         if m:
             f = chat_file(m.group(1), hq)
-            n = int((urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("n") or ["60"])[0])
+            n = narg(self, "n", 60)
             return self.send(200, {"items": with_sent(m.group(1), messages(f, min(n, 2000)), f)}) if f else self.send(404, {"error": "none"})
-        m = re.fullmatch(r"/api/btw/([0-9a-f-]{36})", path)
+        m = re.fullmatch(rf"/api/btw/({SID_RE})", path)
         if m:  # a chat's side questions, and whether its terminal shows the panel
-            f, q = chat_file(m.group(1), hq), qs.get("pane", [""])[0]
+            f, q = chat_file(m.group(1), hq), arg(self, "pane")
             p = side_panel(q) if re.fullmatch(PANE_RE, q) and valid_pane(q) else None
             return self.send(200, {"chats": btw_chats(f) if f else [], "panel": bool(p)})
-        m = re.fullmatch(r"/api/catchup/([0-9a-f-]{36})", path)
+        m = re.fullmatch(rf"/api/catchup/({SID_RE})", path)
         if m: return self.send(200, catchup(m.group(1)) or {})
-        m = re.fullmatch(r"/api/info/([0-9a-f-]{36})", path)
+        m = re.fullmatch(rf"/api/info/({SID_RE})", path)
         if m:
-            q = qs.get("pane", [""])[0]
-            t = next((t for t in ssh_terms() if t["pane"] == q), None)
+            q = arg(self, "pane")
+            t = term_of(q)
             f = chat_file(m.group(1), hq or (t and t["host"]))  # a remote chat's pane names its host
             if not f and t and t["claude"] == m.group(1):  # a remote chat before its first message: no transcript yet, but Chat info (End, Rename) must open
                 return self.send(200, {"session": m.group(1), "file": None, "agents": [], "running": pane_elapsed(q), "pane": q})
             if not f: return self.send(404, {"error": "none"})
-            if qs.get("agents") == ["1"]: return self.send(200, {"agents": agents(f)})  # the subagent polls: no whole-transcript info() for them
+            if arg(self, "agents") == "1": return self.send(200, {"agents": agents(f)})  # the subagent polls: no whole-transcript info() for them
             d = cached(f, info)
             d = {**d, "agents": agents(f), "setup": wt_info(d.get("cwd"))}
             if re.fullmatch(PANE_RE, q): d = {**d, "running": pane_elapsed(q), "pane": q}
             return self.send(200, d)
-        m = re.fullmatch(r"/api/diff/([0-9a-f-]{36})(?:/([0-9a-z]+))?/([\w-]{6,100})", path)
+        m = re.fullmatch(rf"/api/diff/({SID_RE})(?:/([0-9a-z]+))?/([\w-]{{6,100}})", path)
         if m:
             f = chat_file(m.group(1), hq)
             if f and m.group(2): f = agent_file(f, m.group(2))
             return self.send(200, {"diff": full_tool_diff(f, m.group(3)) if f and f.exists() else None})
         m = re.fullmatch(r"/api/changes/([\w.-]+)", path)
         if m:
-            (cwd, h), fq = chat_cwd(m.group(1)), urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("file")
+            (cwd, h), fq = chat_cwd(m.group(1)), arg(self, "file")
             if not cwd: return self.send(200, {"error": "This chat's folder isn't known."})
-            try: return self.send(200, change_diff(cwd, fq[0], h) if fq else changes(cwd, host=h))
+            try: return self.send(200, change_diff(cwd, fq, h) if fq else changes(cwd, host=h))
             except (subprocess.TimeoutExpired, ValueError): return self.send(200, {"error": "Couldn't read the changes on the server."})
         m = re.fullmatch(r"/api/status/(" + PANE_RE + ")", path)
         if m and valid_pane(m.group(1)):
-            SEEN[m.group(1)] = time.time(); q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            if q.get("f") == ["1"] and DEV_RE.fullmatch((q.get("d") or [""])[0]): VIEW[(m.group(1), q["d"][0])] = time.time()
+            SEEN[m.group(1)] = time.time(); d = arg(self, "d")
+            if arg(self, "f") == "1" and DEV_RE.fullmatch(d): VIEW[(m.group(1), d)] = time.time()
             s = next((s for s in live_sessions() if s["pane"] == m.group(1)), None) or next((s for s in remote_chats() if s["pane"] == m.group(1)), {})
             return self.send(200, {**screen(m.group(1)), "device": device(), "accounts": accounts(), "plan": s.get("plan"), "pinned": s.get("pinned")})
         if path == "/api/usage": return self.send(200, {"plans": accounts(), "codex": codex_usage() if "codex" in ENGINES else None, "openrouter": openrouter_usage()})
@@ -4183,10 +4151,9 @@ class H(BaseHTTPRequestHandler):
         m = re.fullmatch(r"/api/procs/(" + PANE_RE + ")", path)
         if m and valid_pane(m.group(1)): return self.send(200, procs_view(m.group(1)))
         if path == "/api/files":
-            qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
-            p = qs.get("pane", [""])[0]; cwd, h = chat_cwd(p) if re.fullmatch(PANE_RE, p) else (None, None)  # cwd comes from the live chat, never the client
+            p = arg(self, "pane"); cwd, h = chat_cwd(p) if re.fullmatch(PANE_RE, p) else (None, None)  # cwd comes from the live chat, never the client
             if not cwd: return self.send(404, {"error": "pane"})
-            try: return self.send(200, {"files": files(cwd, qs.get("q", [""])[0][:100], host=h)})
+            try: return self.send(200, {"files": files(cwd, arg(self, "q")[:100], host=h)})
             except ValueError: return self.send(200, {"files": []})
         self.send(404, {"error": "nf"})
     def file(self, m):
@@ -4194,7 +4161,7 @@ class H(BaseHTTPRequestHandler):
         download may not carry it, but the Tailscale login is still needed; on the local port, the token (the page adds it), as any account
         on the Mac can reach that. Shown in the browser when it can't run script, else downloaded."""
         exp, pb, mac = m.groups()
-        ok = self.login() if self.via_ts() else self.authed((urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("tok") or [""])[0])
+        ok = self.login() if self.via_ts() else self.authed(arg(self, "tok"))
         try: p = ub64(pb).decode() if ok and hmac.compare_digest(mac.encode(), sign(exp + "." + pb).encode()) and int(exp) >= time.time() else ""  # the signature before anything touches the path
         except Exception: p = ""
         ext, fs = os.path.splitext(p)[1][1:].lower(), bool(p) and Path(p).resolve().is_relative_to((UPL / "from-ssh").resolve())  # Get file's: any type, but only shown if in OUT_SHOW
@@ -4217,17 +4184,17 @@ class H(BaseHTTPRequestHandler):
             while left > 0 and (blk := fh.read(min(left, 1 << 20))): self.wfile.write(blk); left -= len(blk)
     def upload(self):
         """Raw file body, streamed to the uploads folder under a name the server picks."""
-        q = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query); pane = q.get("pane", [""])[0]
-        av = q.get("aiva", [""])[0] == "1" and not pane  # aiva-intake: a file for Aiva's chat, saved here like any upload
-        c = re.fullmatch(PANE_RE, pane) and next((x for x in chats() if x["pane"] == pane), None)  # a chat first: a remote chat's pane is an SSH terminal's too
-        term = re.fullmatch(PANE_RE, pane) and not c and next((t for t in ssh_terms() if t["pane"] == pane), None)  # an SSH terminal's uploads go on to its server as they are
+        pane = arg(self, "pane")
+        av = arg(self, "aiva") == "1" and not pane  # aiva-intake: a file for Aiva's chat, saved here like any upload
+        c = re.fullmatch(PANE_RE, pane) and chat_of(pane)  # a chat first: a remote chat's pane is an SSH terminal's too
+        term = re.fullmatch(PANE_RE, pane) and not c and term_of(pane)  # an SSH terminal's uploads go on to its server as they are
         if not c and not term and not av: return self.send(400, {"error": "This chat isn't running any more."})
         rh = (term or c or {}).get("host")  # a remote chat's go through the chat filter, then on to its server
         try: n = int(self.headers["Content-Length"])
         except Exception: n = -1
         if n < 0: return self.send(411, {"error": "The upload had no size."})
         if n > UP_MAX: return self.send(413, {"error": "Files over 1 GB can't be attached. Move them with Syncthing instead."})
-        name = re.sub(r"[\x00-\x1f()/\\]", "", q.get("name", [""])[0]).strip()[:120] or "file"
+        name = re.sub(r"[\x00-\x1f()/\\]", "", arg(self, "name")).strip()[:120] or "file"
         if av and n > AIVA_MAX: return self.send(413, {"error": f"{name} is over 10 MB, the most Aiva takes."})  # aiva-intake
         d = UPL / time.strftime("%Y-%m-%d"); d.mkdir(parents=True, exist_ok=True)
         sv = os.statvfs(d)
@@ -4256,14 +4223,14 @@ class H(BaseHTTPRequestHandler):
                     if not p.exists(): raise OSError("sips")
                     tmp.unlink(); ext = "jpg"
                 else: tmp.rename(p)
-        except Exception:
-            tmp.unlink(missing_ok=True); return self.send(400, {"error": f"{name}: the upload failed."})
+        except Exception as e:
+            print(f"upload: {type(e).__name__}: {e}", flush=True); tmp.unlink(missing_ok=True); return self.send(400, {"error": f"{name}: the upload failed."})
         out = {"path": str(p), "kind": "image" if ext in IMG else "file", "name": name, "size": p.stat().st_size}
-        if av: AIVA_UP[str(p.resolve())] = True; [AIVA_UP.pop(k) for k in list(AIVA_UP)[:-50]]  # aiva-intake
+        if av: keep(AIVA_UP, str(p.resolve()), True)  # aiva-intake
         if not rh: NAMES[str(p)] = name; return self.send(200, out)
         try:
             sp = ssh_put(ssh_host(rh) or {}, p, name if term else f"{Path(name).stem}.{ext}")  # its type's extension, so Claude on the server sees an image as one
-            if c: R = RUPL.setdefault(pane, {}); R[sp] = (name, out["size"]); [R.pop(k) for k in list(R)[:-50]]
+            if c: keep(RUPL.setdefault(pane, {}), sp, (name, out["size"]))
             return self.send(200, {**out, "path": sp, "remote": True})
         except (RuntimeError, ValueError, subprocess.TimeoutExpired) as e: p.unlink(missing_ok=True); return self.send(400, {"error": str(e) if isinstance(e, RuntimeError) else f"{name} didn't reach the server."})
     def siri(self):
@@ -4271,8 +4238,8 @@ class H(BaseHTTPRequestHandler):
         needs just one address; or X-Siri-Key), as a Shortcut can't use a passkey. Or the usual sign-in. Answers in plain text, so
         the Shortcut reads out errors too."""
         say = lambda code, t: self.send(code, t.encode(), "text/plain; charset=utf-8")
-        bad, now = ("siri-bad",) + (() if self.via_ts() else ("local",)), time.time()  # as aiva_location: the local port has its own count
-        if sum(now - t < 600 for t in HITS.get(bad, ())) >= 10: return say(429, "Too many wrong Siri keys. Try again in ten minutes.")
+        bad = ("siri-bad",) + (() if self.via_ts() else ("local",))  # as aiva_location: the local port has its own count
+        if strikes(bad) >= 10: return say(429, "Too many wrong Siri keys. Try again in ten minutes.")
         given = self.path.split("?")[0][len("/api/siri/"):] or self.headers.get("X-Siri-Key", "")
         key = secrets.compare_digest(given.encode("utf8", "replace"), SEC["siri_key"].encode())
         if not (self.authed() and self.same_origin() or key and (self.login() if self.via_ts() else self.local())):  # a session alone isn't enough: ts.net is a public suffix, so another tailnet page is same-site and gets the cookie
@@ -4285,12 +4252,11 @@ class H(BaseHTTPRequestHandler):
         except Exception: text = m.group(1) if m else raw
         text = re.sub(r"\s+", " ", str(text)).strip()
         if not text: return say(200, "I didn't catch anything to send.")
-        w = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("wait", ["25"])[0]
-        return say(200, siri_ask(text, max(0, min(int(w) if w.isdigit() else 25, 55))))
+        return say(200, siri_ask(text, max(0, min(narg(self, "wait", 25), 55))))
     def send_msg(self, pane, body):
         i = str(body.get("id") or "")[:40]
         if SENT_IDS.get(i): return self.send(200, SENT_IDS[i])  # a retried request: sent already
-        ag, c = None, next((x for x in chats() if x["pane"] == pane), {}); cx = c.get("engine") == "codex"
+        ag, c = None, chat_of(pane, {}); cx = c.get("engine") == "codex"
         sc = codex_screen(pane) if cx else pane_screen(pane)
         if sc["menu"] or cx and sc["state"]: return self.send(409, {"error": f"{'Codex' if cx else 'Claude'} is asking a question. Answer it first."})
         if sc["login"]: return self.send(409, {"error": "Claude is waiting for you to sign in. Use the sign-in card."})
@@ -4303,44 +4269,44 @@ class H(BaseHTTPRequestHandler):
             text = (text.rstrip() + "\n\n" + "\n".join(f"Attached: {f} ({R[f][0]}, {human(R[f][1])})" if isinstance(f, str) else
                                                         f"Attached: {f} ({NAMES.get(str(f), f.name)}, {human(f.stat().st_size)})" for f in files if f not in imgs)).strip()
         if body.get("agent"):  # a subagent of this chat: its own transcript, its own input in the terminal
-            f = re.fullmatch(r"[0-9a-f-]{36}", str(body.get("session", ""))) and chat_file(body["session"], c.get("host"))
+            f = re.fullmatch(SID_RE, str(body.get("session", ""))) and chat_file(body["session"], c.get("host"))
             ag = next((a for a in agents(f) if a["id"] == body["agent"]), None) if f else None
             if not ag: return self.send(404, {"error": "That subagent wasn't found."})
         err = None if cx else view_agent(pane, ag)
         if err: return self.send(409, {"error": err})
         sid = c.get("session")
         if body.get("edit") and not ag and sc["working"] and not cx:  # Edit and resend replaces the running reply
-            err = stop_reply(pane, bool(stopped_prompt(sid, c.get("host")))); _live[0] = _rch[0] = 0
+            err = stop_reply(pane, bool(stopped_prompt(sid, c.get("host")))); fresh()
             if err: return self.send(409, {"error": err})
         t0 = time.time()  # before delivering: under load Claude Code can record the prompt seconds before deliver returns
         err = codex_deliver(pane, text) if cx else deliver(pane, text, imgs, lambda: [] if ag else stopped_prompt(sid, c.get("host")))
-        if ag: view_agent(pane); _live[0] = _rch[0] = 0  # back to the main agent, where the terminal normally sits
-        if err: _live[0] = _rch[0] = 0; return self.send(409, {"error": err})
+        if ag: view_agent(pane); fresh()  # back to the main agent, where the terminal normally sits
+        if err: fresh(); return self.send(409, {"error": err})
         if sid and not ag and text.strip() and not text.startswith("!"): SENT.setdefault(sid, []).append((text.strip(), t0))
         r = {"ok": True, "text": text}
-        if i: SENT_IDS[i] = r; [SENT_IDS.pop(k) for k in list(SENT_IDS)[:-50]]
+        if i: keep(SENT_IDS, i, r)
         return self.send(200, r)
 
     def do_POST(self):
-        p = self.path.split("?")[0]
-        if re.fullmatch(r"/api/siri(/[\w-]{20,})?", p): return self.siri()
-        if p == "/api/aiva/location": return aiva_location(self)
+        path = self.path.split("?")[0]
+        if re.fullmatch(r"/api/siri(/[\w-]{20,})?", path): return self.siri()
+        if path == "/api/aiva/location": return aiva_location(self)
         # H12: every other POST is the deck page's own, and all but an upload's raw bytes are JSON
         if not self.same_origin(): return self.send(403, {"error": "Wrong origin."})
-        if p != "/api/upload" and self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json": return self.send(415, {"error": "Send JSON."})
-        if p.startswith("/api/auth/"): return self.auth(p, post=True)
+        if path != "/api/upload" and self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json": return self.send(415, {"error": "Send JSON."})
+        if path.startswith("/api/auth/"): return self.auth(path, post=True)
         if not self.authed(): return self.send(401, {"error": "token"})
         if self.path.startswith("/api/upload?"): return self.upload()
-        raw = read_body(self, QBO_MAX if self.path.split("?")[0] == "/api/aiva/qbo-signin" or self.path.startswith("/api/aiva/browse/") else 1 << 24)
+        raw = read_body(self, QBO_MAX if path == "/api/aiva/qbo-signin" or path.startswith("/api/aiva/browse/") else 1 << 24)
         if isinstance(raw, int): return self.send(raw, {"error": "That request is too big." if raw == 413 else "bad"})
         try: body = json.loads(raw or b"{}")
         except ValueError: return self.send(400, {"error": "bad"})
         if not isinstance(body, dict): return self.send(400, {"error": "bad"})  # every route reads it with .get
-        if self.path == "/api/rename":
+        if path == "/api/rename":
             name = re.sub(r"\s+", " ", str(body.get("name", ""))).strip()[:80]
             sid = str(body.get("session", "")); f = find_file(sid)
             pane = body.get("pane") or ""
-            s = re.fullmatch(PANE_RE, pane) and next((x for x in chats() if x["pane"] == pane), None)
+            s = re.fullmatch(PANE_RE, pane) and chat_of(pane)
             live = bool(s) and not s.get("dropped")
             h = None if f and not remote_of(f) or not re.fullmatch(SID_RE, sid) else ssh_host((s or {}).get("host") or body.get("host") or (f and remote_of(f)))  # a remote chat's title goes on the server, never the mirror
             if not name: return self.send(400, {"error": "name"})
@@ -4359,57 +4325,57 @@ class H(BaseHTTPRequestHandler):
                     did.append("claude")
             if body.get("tmux") and s:
                 tm(pane, "rename-window", "-t", "{P}", name); did.append("tmux")
-            _live[0] = _rch[0] = 0
+            fresh()
             return self.send(200, {"done": did})
-        if self.path == "/api/new":
+        if path == "/api/new":
             p = start(str(body.get("cwd", "")), body.get("engine"), body.get("resume"), bool(body.get("fork")), body.get("perm") or "bypass",
                       body.get("model"), body.get("effort"), body.get("name"), bool(body.get("worktree")), body.get("account"))
             return self.send(200, {"pane": p}) if p else self.send(400, {"error": "bad"})
-        if self.path == "/api/overseer":
+        if path == "/api/overseer":
             with SIRI_LOCK: p = siri_pane()
-            return self.send(200, {"pane": p}) if p else self.send(400, {"error": "The overseer chat couldn't start."})
-        if self.path in ("/api/merge", "/api/done"):
-            r = (merge if self.path == "/api/merge" else done)(str(body.get("pane", ""))); _live[0] = _rch[0] = 0
+            return self.result(None if p else "The overseer chat couldn't start.", {"pane": p})
+        if path in ("/api/merge", "/api/done"):
+            r = (merge if path == "/api/merge" else done)(str(body.get("pane", ""))); fresh()
             return self.send(409 if "error" in r else 200, r)
-        if self.path == "/api/end":  # /exit, or with kill the pane itself; only ever a pane that is running Claude right now
-            pane = str(body.get("pane", "")); _live[0] = _rch[0] = 0
-            s = re.fullmatch(PANE_RE, pane) and next((x for x in chats() if x["pane"] == pane), None)
+        if path == "/api/end":  # /exit, or with kill the pane itself; only ever a pane that is running Claude right now
+            pane = str(body.get("pane", "")); fresh()
+            s = re.fullmatch(PANE_RE, pane) and chat_of(pane)
             if not s: return self.send(200, {"gone": True})
             kill = body.get("kill") or s.get("dropped")  # a dropped remote chat: /exit would reach ssh or a password prompt, so it is closed
-            rt = s.get("remote") and next((t["rtmux"] for t in ssh_terms() if t["pane"] == pane), "")  # the server's tmux session keeps its first name through a /clear
-            if kill and rt and re.fullmatch(r"deck-[0-9a-f-]{36}", rt) and (h := ssh_host(s["host"])):  # Claude in it would outlive the connection
+            rt = s.get("remote") and (term_of(pane) or {}).get("rtmux", "")  # the server's tmux session keeps its first name through a /clear
+            if kill and rt and re.fullmatch(rf"deck-{SID_RE}", rt) and (h := ssh_host(s["host"])):  # Claude in it would outlive the connection
                 try: ssh_run(h, "tmux kill-session -t " + shlex.quote("=" + rt), timeout=15)
                 except (subprocess.TimeoutExpired, ValueError): pass
             if kill: tm(pane, "kill-pane", "-t", "{P}")
             else: end_chat(pane)
-            _live[0] = _rch[0] = 0; return self.send(200, {"ok": True})  # straight away: the pane may already be gone
-        if pages_api(self, self.path, body) or aiva_api(self, self.path.split("?")[0], body): return
-        if not self.conn_ok(self.path): return
-        m = FLOW_PATH.fullmatch(self.path)
+            fresh(); return self.send(200, {"ok": True})  # straight away: the pane may already be gone
+        if pages_api(self, path, body) or aiva_api(self, path, body): return
+        if not self.conn_ok(path): return
+        m = FLOW_PATH.fullmatch(path)
         if m:
             k, act = m.groups()
             if act == "cancel": flow_cancel(k); return self.send(200, {"ok": True})
             if not act and limited(("auth-flow",), 10, 600): return self.send(429, {"error": "Too many sign-ins started. Wait ten minutes."})
             code, err = flow_code(k, body.get("code")) if act else flow_start(k, body)
-            return self.send(code or 200, {"error": err} if err else {"ok": True})
-        if self.path == "/api/connections/claude/setup": code, err = claude_setup(); return self.send(code, {"error": err} if err else {"ok": True})
-        if self.path in ("/api/connections/claude/order", "/api/connections/claude/remove"):
-            code, err = claude_order(body.get("names")) if self.path.endswith("/order") else claude_remove(body.get("name"))
-            return self.send(code, {"error": err} if err else {"ok": True})
-        if self.path == "/api/connections/codex/logout": return self.send(200, {"ok": True}) if codex_logout() else self.send(409, {"error": "Codex didn't sign out. Try again."})
-        if self.path == "/api/openrouter/start": return self.send(200, {"url": openrouter_start()})
-        if self.path == "/api/openrouter/disconnect": put(OR_ENV, ""); _oru[:] = [0, None]; return self.send(200, {"ok": True})  # emptied, not removed: secrets-mount would link a removed one back
-        if self.path == "/api/siri/key":  # a new key; the old one stops working at once
+            return self.result(err, code=code)
+        if path == "/api/connections/claude/setup": code, err = claude_setup(); return self.result(err, code=code)
+        if path in ("/api/connections/claude/order", "/api/connections/claude/remove"):
+            code, err = claude_order(body.get("names")) if path.endswith("/order") else claude_remove(body.get("name"))
+            return self.result(err, code=code)
+        if path == "/api/connections/codex/logout": return self.result(None if codex_logout() else "Codex didn't sign out. Try again.")
+        if path == "/api/openrouter/start": return self.send(200, {"url": openrouter_start()})
+        if path == "/api/openrouter/disconnect": put(OR_ENV, ""); _oru[:] = [0, None]; return self.send(200, {"ok": True})  # emptied, not removed: secrets-mount would link a removed one back
+        if path == "/api/siri/key":  # a new key; the old one stops working at once
             SEC["siri_key"] = secrets.token_urlsafe(24); save_secrets(SEC); return self.send(200, {"url": ORIGIN + CK_PATH + "/api/siri/" + SEC["siri_key"]})
-        if self.path == "/api/siri/name":
+        if path == "/api/siri/name":
             n = re.sub(r"\s+", " ", str(body.get("name", ""))).strip()
-            if not re.fullmatch(r"[\w' -]{1,30}", n): return self.send(400, {"error": "Use up to 30 letters, numbers or spaces."})
-            f = PREFS.with_name("siri.json"); f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps({"name": n}))
+            if not re.fullmatch(SIRI_NAME, n): return self.result("Use up to 30 letters, numbers or spaces.")
+            put(PREFS.with_name("siri.json"), json.dumps({"name": n}))
             return self.send(200, {"name": n})
-        if self.path == "/api/push/subscribe":
+        if path == "/api/push/subscribe":
             sub = body.get("sub") or {}; ks = sub.get("keys") or {}
             if not (push_ok(sub.get("endpoint")) and isinstance(ks.get("p256dh"), str) and isinstance(ks.get("auth"), str)):
-                return self.send(400, {"error": "Not a push service this deck knows."})
+                return self.result("Not a push service this deck knows.")
             dev = body.get("dev") if isinstance(body.get("dev"), str) and DEV_RE.fullmatch(body["dev"]) else None
             name = re.sub(r"[^\w ()./-]", "", str(body.get("name") or ""))[:60] or "A device"
             sub = {"endpoint": sub["endpoint"], "keys": {"p256dh": ks["p256dh"], "auth": ks["auth"]}, "added": time.time(), "dev": dev, "name": name}
@@ -4419,28 +4385,28 @@ class H(BaseHTTPRequestHandler):
                 if code not in (404, 410): subs.append({**next((x for x in old if x["endpoint"] == sub["endpoint"]), {}), **sub})
                 save_subs(subs)  # one entry per device: a new subscription from the same device replaces the old one
             return self.send(200, {"ok": True, "test": code})
-        if self.path == "/api/push/test":  # every device with notifications on, each with what its push service said
+        if path == "/api/push/test":  # every device with notifications on, each with what its push service said
             res = push_all({"title": "Session Deck", "body": "Test notification.", "pane": ""})
             return self.send(200, {"devices": [{"name": x.get("name") or "A device", "dev": x.get("dev"), "code": c} for x, c in res]})
-        if self.path == "/api/push/unsubscribe":  # this device (endpoint), or another one by its device id
+        if path == "/api/push/unsubscribe":  # this device (endpoint), or another one by its device id
             with _push_lock: save_subs([s for s in push_subs() if s["endpoint"] != body.get("endpoint") and not (body.get("dev") and s.get("dev") == body.get("dev"))])
             return self.send(200, {"ok": True})
-        if self.path == "/api/prefs":
+        if path == "/api/prefs":
             d, err = prefs_change(body)
-            return self.send(400, {"error": err}) if err else self.send(200, d)
-        if self.path == "/api/ssh/hosts":
+            return self.result(err, d)
+        if path == "/api/ssh/hosts":
             if isinstance(body.get("delete"), str): return ssh_host_delete(body["delete"]) or self.send(200, {"ok": True})
             h, err = ssh_host_save(body["save"]) if isinstance(body.get("save"), dict) else (None, "Nothing to save.")
-            return self.send(400, {"error": err}) if err else self.send(200, {"host": h})
-        if self.path == "/api/ssh/rnew":
+            return self.result(err, {"host": h}, 400)
+        if path == "/api/ssh/rnew":
             b = body
             p, err = rstart(b.get("host"), b.get("cwd"), b.get("engine"), b.get("resume"), bool(b.get("fork")), b.get("perm"), b.get("model"), b.get("effort"), b.get("name"))
-            return self.send(400, {"error": err}) if err else self.send(200, {"pane": p})
-        if self.path in ("/api/ssh/connect", "/api/ssh/close", "/api/ssh/reconnect"):  # SSH terminals: valid_term, never valid_pane
+            return self.result(err, {"pane": p}, 400)
+        if path in ("/api/ssh/connect", "/api/ssh/close", "/api/ssh/reconnect"):  # SSH terminals: valid_term, never valid_pane
             pw = body.get("password") or None
             if pw is not None and not (isinstance(pw, str) and len(pw) <= 1024 and pw.isprintable()): return self.send(400, {"error": "That password isn't valid."})
             try:
-                if self.path == "/api/ssh/connect":
+                if path == "/api/ssh/connect":
                     t = body.get("temp")
                     with _term_lock:  # a throwaway host is only kept while it has a terminal: ssh_state mustn't drop it before this one starts
                         if isinstance(t, dict):
@@ -4455,9 +4421,9 @@ class H(BaseHTTPRequestHandler):
                             if isinstance(t, dict) and not p: SSH_TEMP.pop(hid, None)
                     return self.send(200, {"pane": p}) if p else self.send(400, {"error": "That host wasn't found."})
                 pane = body.get("pane")
-                term = next((x for x in ssh_terms() if x["pane"] == pane), None)
+                term = term_of(pane)
                 if not term: return self.send(400, {"error": "pane"})
-                if self.path == "/api/ssh/close": tm(pane, "kill-session", "-t", "{P}"); return self.send(200, {"ok": True})
+                if path == "/api/ssh/close": tm(pane, "kill-session", "-t", "{P}"); return self.send(200, {"ok": True})
                 h = ssh_host(term["host"])
                 if not h: return self.send(400, {"error": "That host isn't saved any more."})
                 cmd = term["rkind"] in ("tmux", "plain") and rresume(term)  # a remote chat: its session again, never a plain shell
@@ -4473,49 +4439,46 @@ class H(BaseHTTPRequestHandler):
                 return self.send(200, {"ok": True})
             except ValueError: return self.send(400, {"error": "That host's address isn't valid."})
             except OSError as e: return self.send(500, {"error": f"Couldn't start ssh: {e}"})
-        if self.path in ("/api/ssh/type", "/api/ssh/get", "/api/ssh/installkey", "/api/ssh/installtmux", "/api/ssh/forgetkey"):  # SSH remote commands: a terminal (valid_term) or a host
-            term = next((x for x in ssh_terms() if x["pane"] == body.get("pane")), None)
-            h = ssh_host(term["host"]) if term and self.path in ("/api/ssh/type", "/api/ssh/get") else None if self.path == "/api/ssh/type" else ssh_host(body.get("host"))  # get: a terminal's, or a reply's file chip's host
+        if path in ("/api/ssh/type", "/api/ssh/get", "/api/ssh/installkey", "/api/ssh/installtmux", "/api/ssh/forgetkey"):  # SSH remote commands: a terminal (valid_term) or a host
+            term = term_of(body.get("pane"))
+            h = ssh_host(term["host"]) if term and path in ("/api/ssh/type", "/api/ssh/get") else None if path == "/api/ssh/type" else ssh_host(body.get("host"))  # get: a terminal's, or a reply's file chip's host
             if not h: return self.send(400, {"error": "That terminal or host has gone."})
             try:
-                if self.path == "/api/ssh/type":
+                if path == "/api/ssh/type":
                     t = body.get("text")
                     if not (isinstance(t, str) and 0 < len(t) <= 4096): return self.send(400, {"error": "Nothing to type."})
                     ok = type_in(term["pane"], t)
                     return self.send(200, {"ok": True}) if ok else self.send(400, {"error": "Couldn't type into that terminal."})
-                if self.path == "/api/ssh/get": return self.send(200, out_files([str(ssh_get(h, body.get("path")))])[0])
-                if self.path == "/api/ssh/installkey":
-                    err = ssh_install_key(h); return self.send(400, {"error": err}) if err else self.send(200, {"ok": True})
-                if self.path == "/api/ssh/installtmux": return self.send(200, ssh_install_tmux(h))
+                if path == "/api/ssh/get": return self.send(200, out_files([str(ssh_get(h, body.get("path")))])[0])
+                if path == "/api/ssh/installkey": return self.result(ssh_install_key(h), code=400)
+                if path == "/api/ssh/installtmux": return self.send(200, ssh_install_tmux(h))
                 return self.send(200, {"removed": ssh_forget_key(h)})
-            except RuntimeError as e: return self.send(400, {"error": str(e)})
-            except ValueError: return self.send(400, {"error": "That path or address isn't valid."})
-            except subprocess.TimeoutExpired: return self.send(400, {"error": "The server took too long to answer."})
+            except (RuntimeError, ValueError, subprocess.TimeoutExpired) as e: return self.send(400, {"error": ssh_fail(e, "That path or address isn't valid.")})
         pane = body.get("pane", "")
         if not re.fullmatch(PANE_RE, pane): return self.send(400, {"error": "pane"})
         if not valid_pane(pane): return self.send(409, {"error": "This chat has ended: its terminal is closed. Resume it from the list to carry on."})  # the page says why and keeps the text
-        if self.path in ("/api/send", "/api/choose", "/api/key", "/api/login", "/api/btw", "/api/btw/close", "/api/btw/act") and any(x["pane"] == pane and x["dropped"] for x in remote_chats()):  # typing would reach ssh, or a password prompt
+        if path in ("/api/send", "/api/choose", "/api/key", "/api/login", "/api/btw", "/api/btw/close", "/api/btw/act") and any(x["pane"] == pane and x["dropped"] for x in remote_chats()):  # typing would reach ssh, or a password prompt
             return self.send(409, {"error": "This chat isn't connected. Reconnect it first."})
-        if self.path == "/api/procs/kill":
+        if path == "/api/procs/kill":
             pid = body.get("pid")
             r = stop_proc(pane, pid) if isinstance(pid, int) and not isinstance(pid, bool) and pid > 1 else {"error": "pid"}
             return self.send(409 if "error" in r else 200, r)  # 409 carries the reason to the page
-        if self.path == "/api/send":
+        if path == "/api/send":
             with SEND_LOCKS.setdefault(pane, threading.Lock()): return self.send_msg(pane, body)  # a retried request waits for the first, then gets its answer
-        if self.path in ("/api/btw", "/api/btw/close", "/api/btw/act"):  # a side question (/btw), closing them all, or sending or forking one, in the chat's terminal
+        if path in ("/api/btw", "/api/btw/close", "/api/btw/act"):  # a side question (/btw), closing them all, or sending or forking one, in the chat's terminal
             t, a, i, n = body.get("text"), body.get("action"), body.get("idx"), body.get("n")
-            if self.path == "/api/btw" and not (isinstance(t, str) and 0 < len(t.strip()) and len(t) <= 8000): return self.send(400, {"error": "Nothing to ask."})
-            if self.path == "/api/btw/act" and not (a in ("send", "fork") and all(type(x) is int for x in (i, n)) and 0 <= i < n <= 50): return self.send(400, {"error": "bad"})
+            if path == "/api/btw" and not (isinstance(t, str) and 0 < len(t.strip()) and len(t) <= 8000): return self.send(400, {"error": "Nothing to ask."})
+            if path == "/api/btw/act" and not (a in ("send", "fork") and all(type(x) is int for x in (i, n)) and 0 <= i < n <= 50): return self.send(400, {"error": "bad"})
             with SEND_LOCKS.setdefault(pane, threading.Lock()):
-                err = btw_ask(pane, t, bool(body.get("new"))) if self.path == "/api/btw" else btw_act(pane, a, i, n) if self.path == "/api/btw/act" else btw_close(pane, bool(body.get("hidden")))
-            return self.send(409, {"error": err}) if err else self.send(200, {"ok": True})
-        if self.path == "/api/login":  # the code from Claude's sign-in page, typed into its sign-in screen
+                err = btw_ask(pane, t, bool(body.get("new"))) if path == "/api/btw" else btw_act(pane, a, i, n) if path == "/api/btw/act" else btw_close(pane, bool(body.get("hidden")))
+            return self.result(err)
+        if path == "/api/login":  # the code from Claude's sign-in page, typed into its sign-in screen
             code = body.get("code").strip() if isinstance(body.get("code"), str) else ""
             if not re.fullmatch(r"[\x21-\x7e]{1,500}", code): return self.send(400, {"error": "That code doesn't look right. Copy it again."})
             if (pane_screen(pane)["login"] or {}).get("step") != "code": return self.send(409, {"error": "Claude isn't asking for a code now."})
-            ok = submit(pane, code); _live[0] = _rch[0] = 0
+            ok = submit(pane, code); fresh()
             return self.send(200, {"ok": True}) if ok else self.send(409, {"error": NOT_TAKEN})
-        if self.path == "/api/choose":
+        if path == "/api/choose":
             m = screen(pane)["menu"]  # same parse as /api/status, so it compares equal to what the page drew
             if not m: return self.send(409, {"error": "That question has gone."})
             unbox = lambda ls: [re.sub(r"^\[.\]\s+", "", str(l)) for l in ls]  # ticking a box doesn't make it another question
@@ -4525,7 +4488,7 @@ class H(BaseHTTPRequestHandler):
                 T = m.get("tabs") or []; c = next((i for i, t in enumerate(T) if t["current"]), None); to = body["tab"]
                 if c is None or not isinstance(to, int) or not 0 <= to < len(T): return self.send(409, {"error": "Couldn't switch question. Try again."})
                 for _ in range(abs(to - c)): keys(pane, "Right" if to > c else "Left"); time.sleep(0.05)
-                _live[0] = _rch[0] = 0; return self.send(200, {"ok": True})
+                fresh(); return self.send(200, {"ok": True})
             idx, text = body.get("index"), body.get("text")
             amend = None
             if text is not None:
@@ -4537,7 +4500,7 @@ class H(BaseHTTPRequestHandler):
                 if idx is None or m["mode"] == "keys": return self.send(409, {"error": "This question has no place for a typed answer. Pick an option."})
             elif not isinstance(idx, int) or not 0 <= idx < len(m["options"]): return self.send(400, {"error": "index"})
             if m["mode"] == "keys":
-                keys(pane, m["options"][idx]["key"]); _live[0] = _rch[0] = 0; return self.send(200, {"ok": True})
+                keys(pane, m["options"][idx]["key"]); fresh(); return self.send(200, {"ok": True})
             if idx is not None:
                 d = int(idx) - m["selected"]
                 fw, bk = ("Right", "Left") if m["mode"] == "slider" else ("Down", "Up")
@@ -4546,12 +4509,12 @@ class H(BaseHTTPRequestHandler):
                 time.sleep(0.15); keys(pane, "Tab"); time.sleep(0.3)
                 a = pane_screen(pane)["menu"]
                 if not a or a["options"][idx:idx + 1] == m["options"][idx:idx + 1]:  # Tab didn't open the note: send nothing
-                    _live[0] = _rch[0] = 0; return self.send(409, {"error": "Couldn't add a note to that option. Check the question and try again."})
+                    fresh(); return self.send(409, {"error": "Couldn't add a note to that option. Check the question and try again."})
             time.sleep(0.15)
-            ok = submit(pane, text) if text is not None else keys(pane, "Enter") or True; _live[0] = _rch[0] = 0
+            ok = submit(pane, text) if text is not None else keys(pane, "Enter") or True; fresh()
             return self.send(200, {"ok": True}) if ok else self.send(409, {"error": NOT_TAKEN})
         k = body.get("key")
-        if self.path != "/api/key" or not (k in KEYS or k == "SendNow"): return self.send(400, {"error": "bad"})
+        if path != "/api/key" or not (k in KEYS or k == "SendNow"): return self.send(400, {"error": "bad"})
         if k == "C-c" and time.time() - CTRL_C.get(pane, 0) < 3: return self.send(409, {"error": "Ctrl-C was just sent. Wait a moment: a quick second one exits Claude."})
         focus_chat(pane)  # meant for the chat, not an open side question
         chord(pane, "C-s") if k == "SendNow" else ctrl_c(pane) if k == "C-c" else keys(pane, k)  # SendNow: Claude Code's chat:sendNow (ctrl+x ctrl+s)
@@ -4561,11 +4524,8 @@ SEC = load_secrets()
 TOK, KEY = SEC["token"], SEC["cookie_key"].encode()
 if __name__ == "__main__" and "--setup-code" in sys.argv:  # prints a one-time Face ID setup code, valid for 10 minutes
     c = "".join(secrets.choice("ABCDEFGHJKLMNPQRSTUVWXYZ23456789") for _ in range(10))
-    CODES.parent.mkdir(parents=True, exist_ok=True); CODES.write_text(json.dumps({hashlib.sha256(c.encode()).hexdigest(): time.time() + int(os.environ.get("DECK_CODE_TTL", 600))}))
-    os.chmod(CODES, 0o600); print(c[:5] + "-" + c[5:]); sys.exit()
+    put(CODES, json.dumps({hashlib.sha256(c.encode()).hexdigest(): time.time() + int(os.environ.get("DECK_CODE_TTL", 600))})); print(c[:5] + "-" + c[5:]); sys.exit()
 if __name__ == "__main__":
-    import threading
-    import socketserver
     for f in (STORE, PUSH_FILE, JOB_INFO, RUNS_FILE):  # older versions left these 0644
         try: os.chmod(f, 0o600)
         except OSError: pass
@@ -4579,8 +4539,8 @@ if __name__ == "__main__":
         os.chmod(SOCK, 0o660)  # the folder's group (the router's) may connect; the folder itself keeps everyone else out
         srvs.append(u)
     print(f"Session Deck on {', '.join(str(x.server_address) for x in srvs)}  (token: {SECRET_FILE})", flush=True)
-    threading.Thread(target=watcher, daemon=True).start()
-    threading.Thread(target=tidy_loop, daemon=True).start()
-    threading.Thread(target=view_tidy, daemon=True).start(); threading.Thread(target=term_reaper, daemon=True).start(); threading.Thread(target=idler, daemon=True).start(); threading.Thread(target=run_watch, daemon=True).start()
+    loop(2, watch_once, proc_summary)  # the summary also remembers each chat's processes, for when launchd adopts them
+    loop(10, roomy, reattach); loop(600, idle_sweep); loop(3600, tidy_uploads, first=True); loop(60, note_runs, first=True)
+    threading.Thread(target=view_tidy, daemon=True).start()
     for x in srvs[1:]: threading.Thread(target=x.serve_forever, daemon=True).start()
     srvs[0].serve_forever()

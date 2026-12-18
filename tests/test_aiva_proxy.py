@@ -52,7 +52,7 @@ class Stub:
     def __init__(self, path, ts=False, se=None): self.path, self.headers, self.ts, self.se, self.out = path, {}, ts, se, None
     def via_ts(self): return self.ts
     def session(self): return self.se
-    def send(self, code, body, ctype="application/json", csp=None): self.out = (code, json.loads(body) if isinstance(body, bytes) else body)
+    def send(self, code, body, ctype="application/json", csp=None, hdrs=()): self.out = (code, json.loads(body) if isinstance(body, bytes) else body); return True
 
 class AivaProxy(unittest.TestCase):
     @classmethod

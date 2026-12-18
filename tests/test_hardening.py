@@ -140,6 +140,42 @@ class Hardening(unittest.TestCase):
         self.assertEqual(body[16:21], b"\0\0\x10\0\x41"); self.assertTrue(server.vapid_header("https://web.push.apple.com/x").startswith("vapid t="))
         self.assertEqual(json.loads(self.req("/api/push/key", hdrs=self.tok())[2])["key"], server.b64u(server.vapid()[1]))
 
+    def test_hand_edited_state_files_read_as_empty(self):  # a list or a number in a state file used to raise in prefs() and the setup-code check
+        h = self.tok() + ("Sec-Fetch-Site: same-origin", "Content-Type: application/json")
+        old = server.PREFS.read_bytes() if server.PREFS.exists() else None
+        def back(): server.PREFS.write_bytes(old) if old is not None else server.PREFS.unlink(missing_ok=True)
+        self.addCleanup(back); server.PREFS.parent.mkdir(parents=True, exist_ok=True); server.PREFS.write_text("[1, 2]")
+        self.assertEqual(self.req("/api/prefs", hdrs=h), self.req("/api/prefs", hdrs=h)); self.assertEqual(self.req("/api/prefs", hdrs=h)[0], 200)
+        c = server.CODES; c.parent.mkdir(parents=True, exist_ok=True); c.write_text("[]"); self.addCleanup(c.unlink, missing_ok=True)
+        self.assertFalse(server.setup_code_ok("ABCDE-FGHJK")); self.assertEqual(server.jget(c, list), []); self.assertEqual(server.jget(Path(tp.TMP, "none.json")), {})
+
+    def test_reasons_the_page_shows(self):  # 409 is the status the page shows the reason for: the Siri name's used to vanish as a 400
+        h = self.tok() + ("Sec-Fetch-Site: same-origin", "Content-Type: application/json")
+        code, _, out = self.req("/api/siri/name", method="POST", body=b'{"name": "<b>"}', hdrs=h)
+        self.assertEqual((code, json.loads(out)), (409, {"error": "Use up to 30 letters, numbers or spaces."}))
+
+    def test_bad_numbers_in_the_address(self):  # ?n=x was an uncaught ValueError
+        class R: path = "/api/x?n=x&n=5&cols=120&q=%20a"
+        self.assertEqual((server.narg(R, "n", 60), server.narg(R, "cols", 80), server.narg(R, "rows", 24), server.arg(R, "q"), server.arg(R, "z", None)), (60, 120, 24, " a", None))
+
+    def test_loops_log_and_go_on(self):  # roomy's and tidy_uploads' errors were swallowed, and one failing stopped the others
+        import contextlib, io
+        n, stop = [], []
+        def boom():
+            if stop: raise SystemExit  # ends the loop's thread (it catches Exception only)
+            raise OSError("disk")
+        def ok(): n.append(1)
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf): server.loop(0.02, boom, ok, first=True); time.sleep(0.15); stop.append(1); time.sleep(0.05)
+        self.assertGreater(len(n), 2); self.assertIn("boom: OSError: disk", buf.getvalue())
+
+    def test_subprocess_failures_are_none(self):
+        self.assertIsNone(server.cp(["sleep", "5"], timeout=0.2)); self.assertIsNone(server.cp(["/nonexistent/x"]))
+        self.assertEqual(server.cp(["sh", "-c", "read x; echo $x-"], "hi\n").stdout, "hi-\n")
+        d = {}
+        for i in range(60): server.keep(d, i, i)
+        self.assertEqual(list(d), list(range(10, 60)))
+
     def test_state_files_private(self):
         server.save_subs([]); server.save(); server.put(Path(tp.TMP, "runs.json"), "{}")
         for f in (server.PUSH_FILE, server.STORE, Path(tp.TMP, "runs.json")): self.assertEqual(stat.S_IMODE(os.stat(f).st_mode), 0o600, f)
