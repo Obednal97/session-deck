@@ -42,8 +42,9 @@ main{flex:1;overflow-y:auto;min-height:0;-webkit-mask-image:linear-gradient(#000
 .tgb .t{background:var(--s);border-radius:8px}
 .t>button{width:100%;text-align:left;border:0;background:none;padding:11px 14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block}
 .t pre{margin:0;padding:8px 10px;border-top:1px solid var(--l);overflow-x:auto;color:var(--m);max-height:260px}
-footer{flex:none;align-self:center;width:calc(min(var(--col,100%),100%) - 24px);padding:8px;margin-bottom:calc(10px + env(safe-area-inset-bottom));background:var(--s);border:1px solid color-mix(in srgb,var(--l) 80%,var(--m));border-radius:21px;box-shadow:0 3px 12px var(--shadow);transition:border-color .18s,box-shadow .18s}
-footer:focus-within{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 12%,transparent),0 4px 14px var(--shadow)}
+footer{flex:none;align-self:center;width:calc(min(var(--col,100%),100%) - 24px);margin-bottom:calc(10px + env(safe-area-inset-bottom))}
+.cbox{padding:8px;background:var(--s);border:1px solid color-mix(in srgb,var(--l) 80%,var(--m));border-radius:21px;box-shadow:0 3px 12px var(--shadow);transition:border-color .18s,box-shadow .18s}/* a message box: the chat's and the side questions' */
+.cbox:focus-within{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 12%,transparent),0 4px 14px var(--shadow)}
 /* with the keyboard up, the home-indicator inset is dead space under the box: drop it */
 @media(pointer:coarse){body.kb footer{margin-bottom:6px}}
 .sug{display:block;width:100%;text-align:left;border:0;color:var(--fg);background:var(--r);border-radius:13px;padding:8px 12px;margin-bottom:6px;font-size:14px}
@@ -199,7 +200,7 @@ header .ic{color:var(--m)}header .ic svg{width:20px;height:20px}
 #shortcut{display:none;background:none;border:1px solid var(--l);border-radius:5px;padding:0 5px;font:500 11px/18px system-ui,sans-serif}
 @media(pointer:fine){#shortcut{display:block}.dh #q{font-size:14px!important}}
 .dh .qs{flex:none;background:color-mix(in srgb,var(--fg) 4%,var(--rail));border-radius:10px;border:1px solid var(--l);padding:0 11px;height:38px}
-.dh input::placeholder,#ta::placeholder{color:var(--m);opacity:1}
+.dh input::placeholder,.in textarea::placeholder{color:var(--m);opacity:1}
 #dl .card{background:none;border-radius:0;padding:0}
 #dl .card>button+button::before{display:none}
 #dl .sec{padding:16px 10px 5px;font-size:12px;font-weight:600;letter-spacing:.01em}
@@ -287,7 +288,7 @@ pre a,.cmdout a{color:var(--c)}
 .art{display:flex!important;align-items:center;gap:12px;margin:6px 0;padding:10px 12px;border:1px solid var(--l);border-radius:14px;background:var(--s);color:var(--fg)!important;text-decoration:none;max-width:420px}.art span{flex:1;min-width:0}.art b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.art small{display:block;color:var(--m);font-size:12.5px}.art em{font-style:normal;font-size:13px;font-weight:600;color:var(--c);padding:5px 12px;border-radius:99px;background:var(--r)}.arti{flex:none;width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--c)}.arti svg{width:20px;height:20px}
 .kbar{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px;scrollbar-width:none}.kbar::-webkit-scrollbar{display:none}
 .kbar button{flex:none;border:1px solid var(--l);background:var(--r);border-radius:8px;padding:5px 11px;font:600 12px ui-monospace,monospace}.kbar button.arm{background:#e5484d;border-color:#e5484d;color:#fff}
-.in #ta{order:-2;flex:1 0 100%;width:100%;background:transparent;padding:6px 9px 10px;line-height:1.45;border-radius:0;outline:none}
+.in textarea{order:-2;flex:1 0 100%;width:100%;background:transparent;padding:6px 9px 10px;line-height:1.45;border-radius:0;outline:none}
 .in :is(.kbt,.clip,#commands){border:0;background:none;color:var(--m);padding:0;width:36px;height:36px;display:grid;place-items:center;border-radius:10px}
 .in .clip{order:-1}
 @media(pointer:coarse){.in :is(.kbt,.clip,#commands){width:40px;height:42px}.in .send{width:42px;height:42px}}
@@ -305,10 +306,10 @@ pre a,.cmdout a{color:var(--c)}
 @media(max-width:360px){.in :is(.kbt,.clip,#commands){width:32px}#nextWait{font-size:12px;padding-inline:6px}#nextWait::after{display:none}}
 @media(max-width:320px){.in #commands{display:none}}
 @media(max-height:560px){
- .in #ta{order:0;flex:1 1 0;padding:6px;max-height:72px}
+ .in textarea{order:0;flex:1 1 0;padding:6px;max-height:72px}
  .in #commands,.in #nextWait{display:none}
  .in .clip{order:0}
- footer{margin-bottom:6px;padding:6px}
+ footer.cbox{margin-bottom:6px;padding:6px}
  .status{min-height:30px;padding-block:3px}
 }
 #at span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#at code{min-width:0;font-weight:500}
@@ -328,9 +329,9 @@ pre a,.cmdout a{color:var(--c)}
 .drawer.rp{left:auto;right:0;border-right:0;border-left:1px solid var(--l);transform:translateX(102%)}.drawer.rp.on{transform:none;box-shadow:-8px 0 30px rgba(0,0,0,.3)}
 .rph{display:flex;align-items:baseline;gap:8px;padding:14px 14px 4px}.rph h3{margin:0;font-size:18px}.rph small{flex:1;color:var(--m);font-size:12.5px}.rph .ic{align-self:center;font-size:15px;color:var(--m)}
 .bp .dl{flex:1;overflow:auto;padding:6px 14px 12px;display:flex;flex-direction:column;gap:10px}.bp .u{max-width:92%}.bp .a{font-size:15px}.bpw{color:var(--m);font-style:italic}
-.bpx{display:flex;gap:6px;margin-top:-4px}.bpx .chip{font-size:12.5px;padding:4px 10px}.bpx .chip:disabled{opacity:.5}
+.bpx{display:flex;gap:6px;margin-top:-4px}.bpx .chip{font:12.5px system-ui,sans-serif;padding:4px 10px}.bpx .chip:disabled{opacity:.5}
 .bpt{display:flex;gap:6px;overflow-x:auto;padding:4px 14px 6px}.bpt:empty{display:none}.bpt .chip{flex:none;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;padding:4px 10px}.bpt .chip.on{background:var(--l);color:var(--fg)}
-.bpf{display:flex;gap:8px;align-items:flex-end;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--l)}.bpf textarea{flex:1;min-width:0;resize:none;max-height:30vh;background:var(--r);color:var(--fg);border:1px solid var(--l);border-radius:14px;padding:9px 12px;font:inherit;font-size:16px}.bpf button{flex:none}
+.bpf{margin:6px 12px calc(12px + env(safe-area-inset-bottom))}
 @media(min-width:1000px){body.bpo{padding-right:380px}.drawer.bp{width:380px;box-shadow:none!important}}
 .agc2{padding:4px 8px}.agc2 .agr{border-bottom:0}
 .sab{position:relative;margin-right:2px}.sbn{position:absolute;top:-3px;right:-7px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--g);color:#0e1118;font:700 10.5px/16px system-ui,sans-serif;text-align:center}
@@ -483,7 +484,7 @@ button{-webkit-touch-callout:none;transition:opacity .25s,transform .25s var(--e
 :root{--col:792px;--gut:max(16px,calc((100% - var(--col))/2 + 16px))}
 .status,.stats,.menu{padding-left:var(--gut);padding-right:var(--gut)}
 .chat{max-width:var(--col);margin:0 auto}.u{max-width:76%}.chat>img.user{max-width:60%}.jump{right:var(--gut)}
-footer{width:calc(min(var(--col),100%) - 32px);margin-bottom:calc(20px + env(safe-area-inset-bottom));padding:10px}
+footer.cbox{width:calc(min(var(--col),100%) - 32px);margin-bottom:calc(20px + env(safe-area-inset-bottom));padding:10px}
 .chat{font-size:16px;padding-top:32px;gap:20px}
 .toast{left:calc(var(--side) + 16px);margin:auto;width:fit-content;max-width:440px;bottom:110px}
 .sheet{align-items:center;justify-content:center;padding:32px 24px}
@@ -598,7 +599,7 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 <div class=jw><button class=jump id=jump hidden></button></div>
 <div class=scrim id=scrim></div>
 <div class=lbx id=lbx hidden><img id=lbi alt=""><small id=lbn></small></div>
-<nav class="drawer rp bp" id=bp aria-label="Side questions"><div class=rph><h3>Side questions</h3><small></small><button class=ic id=bpn title="Start a new side chat" aria-label="New side chat">+</button><button class=ic id=bpx title="Close: also closes them in the terminal" aria-label="Close side questions">✕</button></div><div class=bpt id=bpt></div><div class=dl id=bpl></div><form class=bpf id=bpf><textarea id=bpa rows=1 placeholder="Ask a side question" aria-label="Side question"></textarea><button class=go id=bpg>Ask</button></form></nav>
+<nav class="drawer rp bp" id=bp aria-label="Side questions"><div class=rph><h3>Side questions</h3><small></small><button class=ic id=bpn title="Start a new side chat" aria-label="New side chat">+</button><button class=ic id=bpx title="Close: also closes them in the terminal" aria-label="Close side questions">✕</button></div><div class=bpt id=bpt></div><div class=dl id=bpl></div><form class="cbox in bpf" id=bpf><textarea id=bpa rows=1 placeholder="Ask a side question" aria-label="Side question" enterkeyhint=send></textarea><button class=send id=bpg aria-label=Ask title=Ask disabled></button></form></nav>
 <nav class="drawer rp" id=rp><div class=rph><h3>Subagents</h3><small id=rps></small><button class=ic id=rpx aria-label=Close>✕</button></div><div class=dl id=rpl></div></nav>
 <nav class=drawer id=drawer aria-label="Chats">
  <div class=brand><button id=overview title="Session overview"><svg class="deck-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M2 20.5 16 27l14-6.5v3.4L16 30.5 2 23.9z" opacity=".46"/><path d="M2 14.5 16 21l14-6.5v3.6L16 24.7 2 18.1z" opacity=".75"/><path d="M1.7 9.7 16 2.9l14.3 6.8v2L16 18.5 1.7 11.7z"/></svg>Session Deck</button></div>
@@ -617,7 +618,7 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 <div class=lock id=lock hidden><div class=empty><svg class="deck-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M2 20.5 16 27l14-6.5v3.4L16 30.5 2 23.9z" opacity=".46"/><path d="M2 14.5 16 21l14-6.5v3.6L16 24.7 2 18.1z" opacity=".75"/><path d="M1.7 9.7 16 2.9l14.3 6.8v2L16 18.5 1.7 11.7z"/></svg><h2>Session Deck</h2><p id=lkm></p><button class=go id=lku>Unlock with Face ID</button>
  <div class=enr id=lke><input id=lkt type=password placeholder="Setup code or deck token" autocomplete=off><input id=lkn type=text placeholder="Name for this passkey" autocomplete=off><button class=go id=lkr>Set up Face ID</button></div>
  <button class=pick id=lks style="text-align:center">Set up Face ID on this device</button></div></div>
-<footer id=foot hidden>
+<footer class=cbox id=foot hidden>
   <button class=sug id=savedDrafts aria-haspopup=dialog hidden></button>
   <button class=sug id=sug hidden></button>
   <div class=slash id=slash hidden></div>
@@ -725,16 +726,17 @@ function bpDraw(){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1],las
  const L=v&&v.items[v.items.length-1],act=L&&L.a&&!BT.pend.some(p=>p.id?p.id==v.id:last)?`<div class=bpx><button type=button class=chip data-x=copy title="Copy this answer to this device">Copy</button><button type=button class=chip data-x=send title="Send this question and answer to the chat">Send to chat</button><button type=button class=chip data-x=fork title="A background agent follows this up, with full tools">Fork</button></div>`:'';
  const l=$('bpl'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;l.innerHTML=h?h+act:'<div class=none>Ask about this chat. Claude carries on with its work, and the question shows in the terminal\'s side panel too.</div>';if(end)l.scrollTop=l.scrollHeight}
 async function bpLoad(){if(!bOpen||!btOk())return;const me=cur;BT.t=Date.now();let d;try{d=await api('/api/btw/'+me.session+'?pane='+encodeURIComponent(me.pane)+hq('&'))}catch(e){return}if(cur!==me||!bOpen)return;BT.chats=d.chats||[];BT.panel=d.panel;bpDraw()}
-function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');if(!matchMedia('(min-width:1000px)').matches)$('scrim').classList.add('on');bpLoad();setTimeout(()=>$('bpa').focus(),50)}
+function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');if(!matchMedia('(min-width:1000px)').matches)$('scrim').classList.add('on');bpLoad();if(!$('bpg').firstChild)$('bpg').innerHTML=SVG(UP);bpIn();setTimeout(()=>$('bpa').focus(),50)}
+const bpIn=()=>{fit($('bpa'));$('bpg').disabled=!sq($('bpa').value)||!!BT.busy};
 function bpHide(){bOpen=false;$('bp').classList.remove('on');document.body.classList.remove('bpo');if(!rOpen&&!dOpen)$('scrim').classList.remove('on')}
-async function bpAsk(nw){const t=$('bpa').value;if(!sq(t)||BT.busy||!btOk())return;BT.busy=1;$('bpg').disabled=true;
+async function bpAsk(nw){const t=$('bpa').value;if(!sq(t)||BT.busy||!btOk())return;BT.busy=1;bpIn();
  try{await api('/api/btw',{pane:cur.pane,text:t,new:!!nw},3e4);BT.pend.push({q:sq(t),at:Date.now()});BT.view=null;$('bpa').value='';bpDraw();setTimeout(bpLoad,1500)}
- catch(e){toast(e.reason||'The side question wasn\'t sent.')}finally{BT.busy=0;$('bpg').disabled=false}}
+ catch(e){toast(e.reason||'The side question wasn\'t sent.')}finally{BT.busy=0;bpIn()}}
 async function bpClose(){if(!btOk())return bpHide();if(!BT.chats.length&&!BT.panel&&!BT.pend.length)return bpHide();$('bpx').disabled=true;
  try{await api('/api/btw/close',{pane:cur.pane,hidden:BT.chats.length>0&&!BT.panel},3e4);Object.assign(BT,{chats:[],pend:[],view:null});bpHide()}
  catch(e){toast(e.reason||'Couldn\'t close the side questions.')}finally{$('bpx').disabled=false}}
 $('btb').onclick=()=>bOpen?bpHide():bpShow();$('bpx').onclick=bpClose;$('bpn').onclick=()=>sq($('bpa').value)?bpAsk(1):($('bpa').focus(),toast('Type the question, then tap + to start a new side chat.'));
-$('bpf').onsubmit=e=>{e.preventDefault();bpAsk()};$('bpa').onkeydown=e=>{if(e.key=='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();bpAsk()}};
+$('bpf').onsubmit=e=>{e.preventDefault();bpAsk()};$('bpa').oninput=bpIn;$('bpa').onkeydown=e=>{if(e.key=='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();bpAsk()}};
 async function bpAct(x,b){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1];if(v&&x=='copy')return copyText(v.items[v.items.length-1].a||'');if(!v||!btOk()||BT.busy)return;BT.busy=1;b.disabled=true;
  try{await api('/api/btw/act',{pane:cur.pane,action:x,idx:C.indexOf(v),n:C.length},3e4);
   if(x=='fork')BT.pend.push({q:'Fork: '+sq(v.items[v.items.length-1].q),at:Date.now(),id:v.id});toast(x=='fork'?'Forked into a background agent':'Sent to the chat');bpDraw()}
@@ -1579,7 +1581,7 @@ async function send(t){
  }else if(!show&&t)try{if(localStorage.getItem(key)===t)localStorage.removeItem(key)}catch(e){}
 }
 $('send').onclick=async()=>{if($('send').classList.contains('stop')){await api('/api/key',{pane:cur.pane,key:'Escape'});return setTimeout(poll,300)}send($('ta').value)};
-const grow=()=>{const t=$('ta');if(!t.value.trim()&&editKey===dk())editKey='';t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px';$('commands').hidden=!!t.value;keepDraft();sendBtn()};$('ta').addEventListener('input',grow);
+const grow=()=>{const t=$('ta');if(!t.value.trim()&&editKey===dk())editKey='';fit(t);$('commands').hidden=!!t.value;keepDraft();sendBtn()};$('ta').addEventListener('input',grow);
 $('ta').onkeydown=e=>{
  if(e.isComposing)return;
  const list=!$('at').hidden?$('at'):!$('slash').hidden&&!cur?.aiva&&!cur?.menu&&!cur?.login?$('slash'):null;
@@ -1610,12 +1612,13 @@ $('commands').onclick=()=>{
  ta.value='/';ta.dispatchEvent(new Event('input'));ta.focus()
 };
 let busy=false;
+const UP='<path d="M12 19V5m-6 6 6-6 6 6"/>',fit=t=>{t.style.height='auto';t.style.height=Math.min(t.scrollHeight,140)+'px'};// the send arrow; a message box grown to its text
 function sendBtn(){
  const sending=cur?.aiva?!!AV.pend:pendingSends.has(dk());
  const btn=$('send'),empty=!$('ta').value.trim()&&(!ATT.length||cur?.menu)&&(!rv().length||cur?.menu),stop=busy&&empty&&!cur?.menu&&!cur?.login,label=sending?'Sending…':stop?'Stop':'Send';
  if(btn.title!==label){
   btn.title=label;btn.setAttribute('aria-label',label);
-  btn.innerHTML=SVG(sending?'<path d="M4 12h.1M12 12h.1M20 12h.1"/>':stop?'<rect x=6 y=6 width=12 height=12 rx=2 fill=currentColor />':'<path d="M12 19V5m-6 6 6-6 6 6"/>')
+  btn.innerHTML=SVG(sending?'<path d="M4 12h.1M12 12h.1M20 12h.1"/>':stop?'<rect x=6 y=6 width=12 height=12 rx=2 fill=currentColor />':UP)
  }
  btn.classList.toggle('stop',stop&&!sending);btn.disabled=!!sending||ATT.some(a=>!a.path)||empty&&!stop
 }
