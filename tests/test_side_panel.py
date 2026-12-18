@@ -79,6 +79,12 @@ class SidePanel(unittest.TestCase):
         t = SideTerm(stuck=True)
         self.assertIn("side question", self.send(t)); self.assertEqual((t.sent, t.side), ([], []))
 
+    def test_end_chat_types_exit_into_the_chat(self):  # with the panel holding the keyboard, /exit became a side question
+        t = SideTerm(); server.tm = t; old = server.live_sessions; server.live_sessions = lambda: []
+        try: server.end_chat("t.1")
+        finally: server.live_sessions = old
+        self.assertEqual((t.sent, t.side), (["/exit"], [])); self.assertFalse(t.focused)
+
     def test_keys_from_the_deck_reach_the_chat(self):  # Send now, Esc, menu keys: meant for the chat, not the panel
         t = SideTerm(); server.tm = t
         server.focus_chat("t.1"); self.assertFalse(t.focused)

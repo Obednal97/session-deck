@@ -109,6 +109,50 @@ class Deliver(unittest.TestCase):
         try: server.STOP_WAIT = 0.3; self.assertIn("stop", server.stop_reply("t.1").lower())
         finally: server.STOP_WAIT = wait
 
+    def test_a_retried_enter_never_answers_a_question_that_came_up(self):  # as Codex's: the box is re-read before another Enter
+        class Asks(Term):
+            reads = None
+            def screen(self):
+                if self.reads is not None:
+                    self.reads -= 1
+                    if self.reads < 0: return "  Do you want to proceed?\n❯ 1. Yes\n  2. No\n\nEnter to confirm · Esc to cancel"
+                return super().screen()
+            def __call__(self, key, *a, ok=False, inp=None):
+                if a[0] == "send-keys" and a[-1] == "Enter": self.keys.append("Enter"); self.reads = 1; return True if ok else ""  # taken late: a question follows
+                return super().__call__(key, *a, ok=ok, inp=inp)
+        t, sl = Asks(), server.time.sleep; server.time.sleep = lambda s: None
+        try: self.assertIsNone(self.run_deliver(t, "Just say hi."))
+        finally: server.time.sleep = sl
+        self.assertEqual(t.keys.count("Enter"), 1)
+
+    def test_a_message_not_taken_is_cleared_with_ctrl_c_noted(self):  # the page's own Ctrl-C right after would exit Claude
+        class Deaf(Term):
+            def __call__(self, key, *a, ok=False, inp=None):
+                if a[0] == "send-keys" and a[-1] == "Enter": self.keys.append("Enter"); return True if ok else ""
+                return super().__call__(key, *a, ok=ok, inp=inp)
+        t, sl = Deaf(), server.time.sleep; server.time.sleep = lambda s: None; server.CTRL_C.pop("t.1", None)
+        try: self.assertIn("didn't take", self.run_deliver(t, "Just say hi."))
+        finally: server.time.sleep = sl
+        self.assertEqual((t.box, t.keys[-1]), ("", "C-c")); self.assertLess(time.time() - server.CTRL_C["t.1"], 5)
+
+    def test_rename_types_only_into_an_empty_box(self):  # a local chat's /rename: a draft would be sent with it, a question answered by its Enter
+        names = ("valid_pane", "remote_chats", "chats", "find_file", "TOK")
+        old, f = {k: getattr(server, k) for k in names}, Path(TMP, "rename.jsonl"); f.write_text("")
+        server.valid_pane, server.remote_chats, server.chats, server.TOK = lambda p: True, lambda: [], lambda: [{"pane": "t.1"}], "rename-test"
+        server.find_file = lambda sid: f
+        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H); srv.daemon_threads = True
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        def post():
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=15)
+            c.request("POST", "/api/rename", json.dumps({"pane": "t.1", "session": "0" * 36, "name": "Tea", "claude": True}),
+                      {"X-Deck-Token": server.TOK, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
+            r = c.getresponse(); return r.status, json.loads(r.read())
+        try:
+            server.tm = t = Term(box="half a thought"); code, d = post()
+            self.assertEqual((code, t.sent, t.box), (409, [], "half a thought")); self.assertIn("message box", d["error"])
+            server.tm = t = Term(); self.assertEqual(post(), (200, {"done": ["claude"]})); self.assertEqual(t.sent, ["/rename Tea"])
+        finally: srv.shutdown(); srv.server_close(); [setattr(server, k, v) for k, v in old.items()]
+
 def jl(**o): return json.dumps({"timestamp": "2026-12-16T07:56:00Z", "sessionId": "s", **o})
 def prompt(u, p, text): return jl(type="user", uuid=u, parentUuid=p, promptId="x" + u, message={"role": "user", "content": text})
 def reply(u, p, text): return jl(type="assistant", uuid=u, parentUuid=p, message={"role": "assistant", "content": [{"type": "text", "text": text}]})
@@ -196,5 +240,20 @@ class LongPaste(unittest.TestCase):
         end = time.time() + 5
         while time.time() < end and (not out.exists() or out.stat().st_size < len(text)): time.sleep(0.1)
         self.assertEqual(out.read_text(), text)
+
+    def test_two_chats_typing_at_once_never_swap(self):  # tmux buffers are per server: one shared name let a message land in the other chat
+        import shutil, subprocess
+        if not shutil.which("tmux"): self.skipTest("no tmux")
+        sock, outs = "deckswaptest", [Path(TMP, f"swap{i}.txt") for i in (0, 1)]
+        subprocess.run(["tmux", "-L", sock, "new-session", "-d", f"stty raw -echo; cat > {outs[0]}", ";", "new-window", f"stty raw -echo; cat > {outs[1]}"], check=True)
+        self.addCleanup(subprocess.run, ["tmux", "-L", sock, "kill-server"], capture_output=True)
+        panes = [sock + "." + x[1:] for x in subprocess.run(["tmux", "-L", sock, "list-panes", "-a", "-F", "#{pane_id}"], capture_output=True, text=True).stdout.split()]
+        time.sleep(0.5)
+        def go(i): [server.type_in(panes[i], f"{'AB'[i]}{n};") for n in range(60)]
+        ts = [threading.Thread(target=go, args=(i,)) for i in (0, 1)]; [x.start() for x in ts]; [x.join() for x in ts]
+        end = time.time() + 5
+        while time.time() < end and any(not o.exists() or o.read_text().count(";") < 60 for o in outs): time.sleep(0.1)
+        self.assertEqual([o.read_text() for o in outs], ["".join(f"{c}{n};" for n in range(60)) for c in "AB"])
+        self.assertEqual(subprocess.run(["tmux", "-L", sock, "list-buffers"], capture_output=True, text=True).stdout, "")
 
 if __name__ == "__main__": unittest.main()

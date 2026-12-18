@@ -251,7 +251,7 @@ class Chats(unittest.TestCase):
         (self.home / ".claude/sessions").mkdir(parents=True)
         server.ssh_hosts_write([]); server._SYNC.clear(); server._RSCAN.clear(); server._RBOX.clear(); server._live[0] = server._rch[0] = 0
         self.h, _ = server.ssh_host_save({"addr": "pi@10.0.0.5", "auth": "key", "name": "Pi"}); self.hid = self.h["id"]
-        server.input_box = lambda key, wait=0: None
+        server.input_box = lambda key, wait=0, **k: None
         self.n = 0
         b = self.home / "bin"; b.mkdir(); (b / "tmux").write_text(TMUX_SHIM); (b / "tmux").chmod(0o755)  # the server's tmux: never the Mac's real servers
 
@@ -355,19 +355,19 @@ class Chats(unittest.TestCase):
         s, pane = self.term(); c = self.created(s)
         self.claude(str(uuid.uuid4()), started=c - 60)  # started before the terminal opened: never this terminal's
         self.assertEqual(self.scan(), [])  # no input box on screen
-        server.input_box = lambda key, wait=0: "" if key == pane else None
+        server.input_box = lambda key, wait=0, **k: "" if key == pane else None
         self.assertEqual(self.scan(), [])  # Claude's box shows, but the only Claude started before the terminal
         sid = str(uuid.uuid4()); p = self.claude(sid, started=c + 2)
         ch = self.scan()
         self.assertEqual([(x["pane"], x["session"], x["rkind"]) for x in ch], [(pane, sid, "hand")])
         self.assertEqual((self.opt(s, "rkind"), self.opt(s, "rpid")), ("hand", str(p.pid)))
-        p.kill(); p.wait(); server.input_box = lambda key, wait=0: None
+        p.kill(); p.wait(); server.input_box = lambda key, wait=0, **k: None
         self.assertEqual(self.scan(), [])
         self.assertEqual([self.opt(s, k) for k in ("claude", "rpid", "rkind")], ["", "", ""])
         self.assertIn(pane, {t["pane"] for t in server.ssh_state()["terms"]})
 
     def test_hand_no_swap(self):  # a terminal showing an older Claude never takes a newer Claude's session, nor a deck fork's
-        boxes = set(); server.input_box = lambda key, wait=0: "" if key in boxes else None
+        boxes = set(); server.input_box = lambda key, wait=0, **k: "" if key in boxes else None
         a, pa = self.term(); ca = self.created(a); boxes.add(pa)
         self.claude(str(uuid.uuid4()), started=ca - 60)  # A's own Claude: started before A opened (a tmux attach), so it never fits
         f, pf = self.term(rcwd="/root/f", rkind="plain"); sf = str(uuid.uuid4()); self.claude(sf, cwd="/root/f", started=time.time())  # a fork, found by folder
@@ -385,7 +385,7 @@ class Chats(unittest.TestCase):
         self.assertEqual([self.opt(x, "claude") for x in (a, p, q)], ["", "", ""])
 
     def test_hand_two_fits(self):  # with two boxes on the host, a terminal that two Claudes fit takes neither; with one fit it takes it
-        (p, pp), (q, pq) = self.term(), self.term(); server.input_box = lambda key, wait=0: "" if key in (pp, pq) else None
+        (p, pp), (q, pq) = self.term(), self.term(); server.input_box = lambda key, wait=0, **k: "" if key in (pp, pq) else None
         real = server.ssh_terms  # p opened 100 s before q
         server.ssh_terms = lambda: [{**t, "created": t["created"] - 100 * (t["session"] == p)} for t in real()]
         self.addCleanup(setattr, server, "ssh_terms", real)
@@ -830,12 +830,12 @@ class Chats(unittest.TestCase):
         T("kill-server"); s, pane = self.term(claude=sid, rcwd="/root/x", rkind="tmux"); self.scan()  # connected, but Claude's box isn't showing: no /rename typed
         self.assertFalse(next(x for x in self.rc() if x["pane"] == pane)["dropped"])
         self.assertEqual(self.post("/api/rename", {"pane": pane, "session": sid, "name": "x", "claude": True})[0], 409); self.assertEqual(typed, [])
-        server.input_box = lambda key, wait=0: ""
+        server.input_box = lambda key, wait=0, **k: ""
         self.assertEqual(self.post("/api/rename", {"pane": pane, "session": sid, "name": "x", "claude": True}), (200, {"done": ["claude"]})); self.assertIn("paste-buffer", typed)
 
     def test_kind_filtered(self):  # an SDK or -p run on the server is never a chat's, by folder, by id or by hand
         s, pane = self.term(rcwd="/root/x", rkind="plain"); sid = str(uuid.uuid4()); d, pd = self.term(claude=sid, rcwd="/root/y", rkind="plain")
-        h, ph = self.term(); server.input_box = lambda key, wait=0: "" if key == ph else None
+        h, ph = self.term(); server.input_box = lambda key, wait=0, **k: "" if key == ph else None
         for k, x in (("sdk", str(uuid.uuid4())), ("print", sid), ("sdk-cli", str(uuid.uuid4()))):
             p = subprocess.Popen(["sleep", "600"]); self.addCleanup(lambda p=p: (p.kill(), p.wait()))
             (self.home / f".claude/sessions/{p.pid}.json").write_text(json.dumps({"pid": p.pid, "sessionId": x, "cwd": "/root/x", "startedAt": int(time.time() * 1000), "status": "busy", "kind": k}))

@@ -199,9 +199,35 @@ def tm(key, *args, ok=False, inp=None):
     r = subprocess.run(["tmux", "-L", sock, *[f"%{n}" if a == "{P}" else a for a in args]], input=inp, capture_output=True, text=True, timeout=8)
     return r.returncode == 0 if ok else r.stdout
 
-def type_in(pane, t):
-    """Pastes t into the pane, as typed; whether it worked. Through stdin: tmux refuses a command over 16 KB, so t can't go as an argument."""
-    return tm(pane, "load-buffer", "-b", "deck", "-", inp=t, ok=True) and tm(pane, "paste-buffer", "-p", "-d", "-b", "deck", "-t", "{P}", ok=True)
+def keys(pane, *k): return tm(pane, "send-keys", "-t", "{P}", *k)
+def cap(pane, *f): return tm(pane, "capture-pane", *f, "-p", "-t", "{P}")  # -e keeps colours and attributes
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x1b]*\x1b\\")
+def rule(l): l = l.strip(); return len(l) >= 20 and l.count("─") > 0.8 * len(l)  # a row of ─ (a name or a hint may sit in it)
+
+def type_in(pane, t, bracket=True):
+    """Pastes t into the pane, as typed (bracketed, unless bracket is False: a password prompt isn't an editor); whether it worked.
+    Through stdin: tmux refuses a command over 16 KB, so t can't go as an argument. A buffer of its own, deleted on every path:
+    buffers are per tmux server, so two chats typing at once into one name would swap their texts."""
+    b = "deck-" + secrets.token_hex(4)
+    try: return tm(pane, "load-buffer", "-b", b, "-", inp=t, ok=True) and tm(pane, "paste-buffer", *["-p"] * bracket, "-d", "-b", b, "-t", "{P}", ok=True)
+    finally: tm(pane, "delete-buffer", "-b", b)
+
+def submit(pane, text):
+    """Pastes text and presses Enter; whether the paste worked (nothing is pressed when it didn't)."""
+    if not type_in(pane, text): return False
+    time.sleep(0.15); keys(pane, "Enter"); return True
+
+def enter(pane, box=lambda p: input_box(p, typed=True), tries=5):
+    """Enter until the box empties (Claude drops one that comes while it is still starting up), the box re-read before each retry:
+    once it has emptied, or a question has come up that another Enter would answer, nothing more is pressed. Whether it emptied."""
+    for i in range(tries):
+        time.sleep(0.15 if i == 0 else 0.8)
+        if i and not box(pane): return True
+        keys(pane, "Enter"); time.sleep(0.4)
+        if not box(pane): return True
+    return False
+
+def ctrl_c(pane): CTRL_C[pane] = time.time(); keys(pane, "C-c")  # stamped, so the page's own Ctrl-C right after is held back (a quick second one exits)
 
 PANE_RE = r"[\w-]+\.\d+"
 
@@ -381,43 +407,43 @@ def perm_detail(L, j):
         if len(found) >= 3 and i and "?" in L[i - 1]:
             return {"question": L[i - 1].strip().lstrip("\u25cf ").strip(), "options": [{"label": b, "key": a, "desc": ""} for a, b in found], "mode": "keys"}
 
-def input_box(key, wait=0, typed=False):
-    """What sits in Claude's input box (the ❯ line between the last two rules), "" when empty, None when no box shows.
-    With wait, polls up to that many seconds for the box to appear (a chat that is still starting up).
-    With typed, a dim hint or suggestion in an empty box ("Press up to edit queued messages") counts as empty."""
+def input_box(key, wait=0, typed=False, glyph="❯"):
+    """What sits in a chat's input box (the glyph's line between the last two rules: Claude's ❯, Codex's ›), "" when empty, None when no
+    box shows (a question is up, or the chat is still starting). With wait, polls up to that many seconds for the box to appear.
+    With typed, a dim hint or suggestion in an empty box ("Press up to edit queued messages", Codex's placeholder) counts as empty."""
     end = time.time() + wait
     while True:
-        raw = tm(key, "capture-pane", *["-e"] * typed, "-p", "-t", "{P}").splitlines()
-        L = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x1b]*\x1b\\", "", l) for l in raw] if typed else raw
-        # a named chat (/rename) has its name in the top rule: "──── Done city App Store v1 ─"
-        r = [i for i, l in enumerate(L) if len(l.strip()) >= 20 and (l.strip().count("─") > 0.8 * len(l.strip()) or re.fullmatch(r"─{10,} .+ ─+", l.strip()))]
-        if len(r) >= 2 and r[-1] - r[-2] >= 2 and L[r[-2] + 1].lstrip().startswith("❯"):
-            if typed and re.match("\\s*(?:\x1b\\[[0-9;]*m)*❯\u00a0?\x1b\\[2m", raw[r[-2] + 1]): return ""
-            return "\n".join(L[r[-2] + 1:r[-1]]).strip().lstrip("❯").strip()
+        raw = cap(key, "-e").splitlines(); L = [ANSI.sub("", l) for l in raw]
+        # a named Claude chat (/rename) has its name in the top rule: "──── Done city App Store v1 ─"
+        r = [i for i, l in enumerate(L) if rule(l) or glyph == "❯" and len(l.strip()) >= 20 and re.fullmatch(r"─{10,} .+ ─+", l.strip())]
+        if len(r) >= 2 and r[-1] - r[-2] >= 2 and L[r[-2] + 1].lstrip().startswith(glyph):
+            if typed and re.match(rf"\s*(?:\x1b\[[0-9;]*m)*{glyph}(?:\x1b\[[0-9;]*m)*[\u00a0 ]?\x1b\[2m", raw[r[-2] + 1]): return ""
+            return "\n".join(L[r[-2] + 1:r[-1]]).strip().lstrip(glyph).strip()
         if time.time() >= end: return None
         time.sleep(0.25)
+
+def codex_box(pane, wait=0): return input_box(pane, wait, True, "›")
 
 def close_viewer(pane):
     """Closes a viewer that covers Claude's input (feedback drafts, background shells: "Esc to close"), where typed text and /exit go nowhere."""
     for _ in range(3):
-        if input_box(pane) is not None or not re.search(r"(?i)esc to close", tm(pane, "capture-pane", "-p", "-t", "{P}")[-600:]): return
-        tm(pane, "send-keys", "-t", "{P}", "Escape"); time.sleep(0.5)
+        if input_box(pane) is not None or not re.search(r"(?i)esc to close", cap(pane)[-600:]): return
+        keys(pane, "Escape"); time.sleep(0.5)
 
 SIDE_HINT = re.compile(r"esc to (?:go back|stop) · .*ctrl\+x x to close\s*$|ctrl\+x tab to type here(?: · /btw to hide)?\s*$")
-ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x1b]*\x1b\\")
 
 def side_panel(pane):
     """The /btw side question panel beside the chat, None when it isn't showing: whether it has the keyboard, its tab titles
     (none drawn while there is one), which one is selected (drawn reverse-bold, only while it has the keyboard) and what is
     typed in its box. Found by its key hints right under its own input box (❯ between two rules), so a reply quoting them
     doesn't count."""
-    R = [l.split("│")[-1] for l in tm(pane, "capture-pane", "-e", "-p", "-t", "{P}").splitlines()]
+    R = [l.split("│")[-1] for l in cap(pane, "-e").splitlines()]
     L = [ANSI.sub("", r).rstrip() for r in R]
-    rule = lambda s: len(s.strip()) >= 20 and set(s.strip()) == {"─"}
+    bar = lambda s: len(s.strip()) >= 20 and set(s.strip()) == {"─"}  # stricter than rule(): the panel's own rules only
     titles = lambda s: [x for x in re.split(r"\s{2,}", s.strip()) if x]
     for i, l in enumerate(L):
-        if not (SIDE_HINT.search(l) and i >= 2 and rule(L[i - 1])): continue
-        top = next((k for k in range(i - 2, max(-1, i - 12), -1) if rule(L[k])), None)
+        if not (SIDE_HINT.search(l) and i >= 2 and bar(L[i - 1])): continue
+        top = next((k for k in range(i - 2, max(-1, i - 12), -1) if bar(L[k])), None)
         if top is None or not L[top + 1].lstrip().startswith("❯"): continue
         box = " ".join(x.strip() for x in L[top + 1:i - 1]).lstrip("❯").strip()
         head = next((k for k in range(top - 1, -1, -1) if L[k].endswith("✕")), None)
@@ -438,13 +464,13 @@ def focus_chat(pane):
     for _ in range(12):
         p = side_panel(pane)
         if not (p and p["focused"]): return True
-        chord(pane, "Tab") if p["answering"] or p["box"] else tm(pane, "send-keys", "-t", "{P}", "Escape")
+        chord(pane, "Tab") if p["answering"] or p["box"] else keys(pane, "Escape")
         time.sleep(0.3)
     return False
 
 def chord(pane, k):
     """ctrl+x, then k: Claude Code misses the panel's ctrl+x c/f/s when both come in one write."""
-    tm(pane, "send-keys", "-t", "{P}", "C-x"); time.sleep(0.12); tm(pane, "send-keys", "-t", "{P}", k)
+    keys(pane, "C-x"); time.sleep(0.12); keys(pane, k)
 
 def btw_tab(pane, idx=None):
     """Gives the side question panel the keyboard on tab idx (the newest with None); its state then, or None when it can't:
@@ -458,13 +484,20 @@ def btw_tab(pane, idx=None):
         if (p["sel"] or 0) == want: return p
         chord(pane, "Tab"); time.sleep(0.3); p = side_panel(pane)
 
+NO_KB = "Not sent: a side question (/btw) has the terminal's keyboard. Close it there (ctrl+x x) and try again."
+NO_BOX = "Not sent: Claude's message box isn't showing in this chat's terminal."
+BOX_FULL = "Not sent: there's text in the terminal's message box. Send or clear it there first."
+NOT_TAKEN = "Not sent: the chat's terminal didn't take it. Try again."
+
+def box_ready(pane, wait=0):
+    """Why the chat's own input box can't take text now (a side question has the keyboard, no box shows, text is in it); None when it can."""
+    if not focus_chat(pane): return NO_KB
+    if input_box(pane, wait) is None: return NO_BOX
+    if input_box(pane, typed=True): return BOX_FULL
+
 def chat_prompt(pane, text):
     """Types a slash command into the chat's own, empty input box and presses Enter; None once done, else why not."""
-    if not focus_chat(pane): return "Not sent: the side question panel has the terminal's keyboard. Close it there (ctrl+x x)."
-    if input_box(pane, 5) is None: return "Not sent: Claude's message box isn't showing in this chat's terminal."
-    if input_box(pane, typed=True): return "Not sent: there's text in the terminal's message box. Send or clear it there first."
-    if not type_in(pane, text): return "Not sent: the terminal didn't take the text."
-    time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter")
+    return box_ready(pane, 5) or (None if submit(pane, text) else NOT_TAKEN)
 
 def btw_ask(pane, text, new=False):
     """Asks a side question (/btw) in a chat. A follow-up goes to the newest side chat when the panel shows with its last tab
@@ -473,7 +506,7 @@ def btw_ask(pane, text, new=False):
     if not new and side_panel(pane):
         if p := btw_tab(pane):
             if p["box"]: focus_chat(pane); return "Not sent: there's text in the terminal's side question box. Send or clear it there first."
-            type_in(pane, text); time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter"); time.sleep(0.3)
+            submit(pane, text); time.sleep(0.3)
             p = side_panel(pane); focus_chat(pane)
             return None if p and not p["box"] else "The side question may not have gone. Check the chat's terminal."
     if err := chat_prompt(pane, "/btw " + text): return err
@@ -499,9 +532,7 @@ def btw_act(pane, what, idx, n):
     """Sends the latest question and answer of side chat idx (of n open) to the chat (ctrl+x s, which puts them in the chat's box
     as "From a side chat…", then Enter), or forks it (ctrl+x f: a background agent follows it up with full tools; its answer comes
     back to the side chat as "Fork: …"). None once done."""
-    if what == "send":
-        if not focus_chat(pane) or input_box(pane, typed=True) is None: return "Not sent: Claude's message box isn't showing in this chat's terminal."
-        if input_box(pane, typed=True): return "Not sent: there's text in the terminal's message box. Send or clear it there first."
+    if what == "send" and (err := box_ready(pane)): return err
     if not side_panel(pane): return "The terminal isn't showing the side questions. Open them there with /btw."
     p = btw_tab(pane, idx)
     if not p or max(1, len(p["tabs"])) != n: focus_chat(pane); return "The terminal's side chats don't match these. Wait for the answers to finish, then try again."
@@ -509,10 +540,7 @@ def btw_act(pane, what, idx, n):
     focus_chat(pane)
     if what == "fork": return
     if not (input_box(pane, typed=True) or "").startswith("From a side chat"): return "Claude Code didn't put the answer in the chat's message box. Check the terminal."
-    for _ in range(5):  # Enter, until the box empties
-        tm(pane, "send-keys", "-t", "{P}", "Enter"); time.sleep(0.5)
-        if not input_box(pane, typed=True): return
-    return "The answer is in the chat's message box but didn't send. Check the terminal."
+    return None if enter(pane) else "The answer is in the chat's message box but didn't send. Check the terminal."
 
 BTW = {}  # transcript -> what has been read of its side chats
 def btw_chats(f):
@@ -561,7 +589,7 @@ STOP_WAIT = 8
 def stop_reply(pane, expect=False):
     """Esc, as the terminal stops a reply; None once Claude has stopped, else why not. With expect (the prompt had no reply yet),
     waits up to 2 s more for Claude Code to put it back in the box."""
-    focus_chat(pane); tm(pane, "send-keys", "-t", "{P}", "Escape"); end = time.time() + STOP_WAIT  # Esc in a side question stops only its answer
+    focus_chat(pane); keys(pane, "Escape"); end = time.time() + STOP_WAIT  # Esc in a side question stops only its answer
     while time.time() < end:
         time.sleep(0.25)
         if pane_screen(pane)["working"]: continue
@@ -576,35 +604,31 @@ def deliver(pane, text, imgs=(), known=lambda: ()):
     The input box must be empty first; text in it that is one of known(), [(text, images)] (Claude Code puts a prompt stopped before any
     reply back), is cleared."""
     close_viewer(pane)
-    if not focus_chat(pane): return "Not sent: a side question (/btw) has the terminal's keyboard. Close it there (ctrl+x x) and try again."
-    if input_box(pane, 15) is None:  # a chat that is still starting: wait for its input box, or the paste lands nowhere
-        return "Not sent: Claude's message box isn't showing in this chat's terminal."
+    if not focus_chat(pane): return NO_KB
+    if input_box(pane, 15) is None: return NO_BOX  # a chat that is still starting: wait for its input box, or the paste lands nowhere
     t = input_box(pane, typed=True)
     if t:
-        if not any(same_prompt(t, k, n) for k, n in known()): return "Not sent: there's text in the terminal's message box. Send or clear it there first."
+        if not any(same_prompt(t, k, n) for k, n in known()): return BOX_FULL
         if pane_screen(pane)["working"]: return "Not sent: Claude is working and there's text in the terminal's message box. Try again when it stops."
-        CTRL_C[pane] = time.time(); tm(pane, "send-keys", "-t", "{P}", "C-c"); time.sleep(0.3)  # clears the box; a quick second Ctrl-C would exit
+        ctrl_c(pane); time.sleep(0.3)  # clears the box
         if input_box(pane, typed=True): return "Not sent: couldn't clear the terminal's message box. Try again."
-    paste = lambda t: type_in(pane, t)
     ok = True
     if imgs:  # pasted on their own, the paths become [Image #N]; the text must be a separate paste after them
-        ok = paste(" ".join(f'"{f}"' for f in imgs)); time.sleep(0.4)
-    if ok and (text or not imgs): ok = paste((" " if imgs else "") + text)
-    for i in range(5 if ok else 0):  # Claude drops an Enter that comes while it is still starting up: press it again until the box empties
-        time.sleep(0.15 if i == 0 else 0.8); tm(pane, "send-keys", "-t", "{P}", "Enter"); time.sleep(0.4)
-        if not input_box(pane, typed=True): return
+        ok = type_in(pane, " ".join(f'"{f}"' for f in imgs)); time.sleep(0.4)
+    if ok and (text or not imgs): ok = type_in(pane, (" " if imgs else "") + text)
+    if ok and enter(pane): return
     if input_box(pane, typed=True):  # typed but not taken: clear it, as the page puts the text back in its own box
         if pane_screen(pane)["working"]: return  # Claude is busy and will take it when it can; Ctrl-C now would interrupt the turn
-        tm(pane, "send-keys", "-t", "{P}", "C-c")
+        ctrl_c(pane)
     elif ok: return
-    return "Not sent: the chat's terminal didn't take the message. Try again."
+    return NOT_TAKEN
 
 AG_ROW = re.compile(r"^(\u276f )?\s*([\u23fa\u25ef]) (.+?)\s*$")  # the agents list under Claude's input: "❯" marks the selected row, ⏺ the agent the input goes to
 
 def agent_rows(pane):
     """The agents list Claude shows under its input while a chat has subagents, top to bottom: [{name, desc, viewed, sel}]; [] when none shows."""
     rows = []
-    for l in reversed([l for l in tm(pane, "capture-pane", "-p", "-t", "{P}").splitlines() if l.strip()]):
+    for l in reversed([l for l in cap(pane).splitlines() if l.strip()]):
         m = AG_ROW.match(l)
         if not m: break
         name, _, rest = m.group(3).partition("  ")
@@ -619,7 +643,7 @@ def view_agent(pane, ag=None):
         if ag is None: return r["name"] == "main"
         d, rd = ag.get("desc") or "", r["desc"]
         return r["name"] != "main" and r["name"] == (ag.get("type") or r["name"]) and (rd == d or rd.endswith("\u2026") and len(rd) > 6 and d.startswith(rd[:-1].rstrip()))
-    def key(k, wait=0.25): tm(pane, "send-keys", "-t", "{P}", k); time.sleep(wait); return agent_rows(pane)
+    def key(k, wait=0.25): keys(pane, k); time.sleep(wait); return agent_rows(pane)
     def fail(msg, rows):
         if any(r["sel"] for r in rows): key("Escape")
         return msg
@@ -628,7 +652,7 @@ def view_agent(pane, ag=None):
     if not any(r["sel"] for r in rows):
         if any(r["viewed"] and want(r) for r in rows): return None
         t = input_box(pane)  # Claude's greyed-out suggestion in an empty box doesn't count
-        if t and t != (pane_screen(pane)["suggestion"] or "").strip(): return "There's text in the terminal's message box. Send or clear it there first."
+        if t and t != (pane_screen(pane)["suggestion"] or "").strip(): return BOX_FULL
         for _ in range(3):  # Down from an empty input opens the list (never Up: that brings back old messages)
             rows = key("Down", 0.35)
             if any(r["sel"] for r in rows) or (input_box(pane) or "") not in ("", t or ""): break
@@ -650,21 +674,21 @@ def view_agent(pane, ag=None):
     return "Couldn't hand the keyboard back to the terminal's message box." if any(r["sel"] for r in rows) else None
 
 def pane_screen(key):
-    scr = tm(key, "capture-pane", "-e", "-p", "-t", "{P}")
+    scr = cap(key, "-e")
     sug = [x for x in re.findall("\u276f\u00a0\x1b\\[2m(.+?)\x1b\\[0m", scr)
            if "\x1b" not in x and not re.match(r"(Press |Try |Tip:|esc )", x)]
-    plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x1b]*\x1b\\", "", scr).replace("\u00a0", " ")
+    plain = ANSI.sub("", scr).replace("\u00a0", " ")
     st = re.findall(r"^\S\s+[A-Z][\w-]*(?: [\w-]+){0,3}\u2026(?:\s*\(.*)?$", plain, re.M)
     model = re.search(r"Model:\s*(.+?)\s*(\||$)", plain, re.M)
     ctx = re.search(r"Ctx:\s*([\d.]+%)\s*\(([^)]+)\)", plain)
     pm = re.search(r"^\s*(?:\u23f5\u23f5|\u23f8)\s*(.+?)(?:\s+on)?(?:\s*\(|\s+\u00b7|$)", plain, re.M)
     login = login_screen(plain)
     if login and login["step"] == "code" and not login["url"]:  # the link's start may be above the screen: look in the scrollback too
-        login = login_screen(tm(key, "capture-pane", "-p", "-S", "-60", "-t", "{P}"))
+        login = login_screen(cap(key, "-S", "-60"))
     menu = None if login else parse_menu(plain)
     if menu:  # several questions at once: a tab row "←  ☐ Topic  ☐ Topic  ✔ Submit  →", the current one on a coloured background,
         # or since 2.1.339 "Ask  Topic ✔  Topic   Submit", the current one reversed
-        rows = [l for l in scr.splitlines() if "Submit" in l]; bare = lambda l: re.sub(r"\x1b\[[0-9;]*m", "", l)
+        rows = [l for l in scr.splitlines() if "Submit" in l]; bare = lambda l: ANSI.sub("", l)
         row = next((l for l in rows if "←" in l and "→" in l), None)
         if row:
             parts = re.split("([☐☒✔])", row)
@@ -723,7 +747,7 @@ def codex_menu(plain):
 
 def codex_screen(key):
     """pane_screen's fields for a Codex chat: working while it shows "esc to interrupt", waiting while a numbered choice is up."""
-    plain = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", tm(key, "capture-pane", "-p", "-t", "{P}"))
+    plain = ANSI.sub("", cap(key))
     menu = codex_menu(plain)
     if menu: menu["plain"] = perm_plain(menu)
     tail = re.split(r"^\u2500{20,}$", plain.rstrip(), flags=re.M)[-1].splitlines()  # below its message box, if one shows
@@ -738,33 +762,15 @@ def screen(pane):
     """The pane's screen as /api/status, the answer buttons and sending read it: Codex's parse for a Codex chat, else Claude's."""
     return codex_screen(pane) if any(s["pane"] == pane and s.get("engine") == "codex" for s in live_sessions()) else pane_screen(pane)
 
-def codex_box(pane, wait=0):
-    """What sits in Codex's message box (the › line between its last two rules), "" when empty (it shows a dim placeholder), None when no
-    box shows (a choice is up, or it is still starting). With wait, polls up to that many seconds for the box."""
-    end = time.time() + wait
-    while True:
-        raw = tm(pane, "capture-pane", "-e", "-p", "-t", "{P}").splitlines()
-        L = [re.sub(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x1b]*\x1b\\", "", l) for l in raw]
-        r = [i for i, l in enumerate(L) if len(l.strip()) >= 20 and l.strip().count("─") > 0.8 * len(l.strip())]
-        if len(r) >= 2 and r[-1] - r[-2] >= 2 and L[r[-2] + 1].startswith("›"):
-            if re.match(r"(?:\x1b\[[0-9;]*m)*›(?:\x1b\[[0-9;]*m)* ?\x1b\[2m", raw[r[-2] + 1]): return ""
-            return "\n".join(L[r[-2] + 1:r[-1]]).strip().lstrip("›").strip()
-        if time.time() >= end: return None
-        time.sleep(0.25)
-
 def codex_deliver(pane, text):
     """deliver for a Codex chat: an empty box, then a paste (several lines stay one message) and Enter. A running turn takes it too."""
     t = codex_box(pane, 15)
-    if t is None: return "Not sent: Codex's message box isn't showing in this chat's terminal."
-    if t: return "Not sent: there's text in the terminal's message box. Send or clear it there first."
-    if not type_in(pane, text): return "Not sent: the chat's terminal didn't take the message. Try again."
-    for i in range(4):
-        time.sleep(0.15 if i == 0 else 0.8)
-        if i and not codex_box(pane): return  # taken meanwhile, or a question came up that this Enter would answer
-        tm(pane, "send-keys", "-t", "{P}", "Enter"); time.sleep(0.4)
-        if not codex_box(pane): return
-    CTRL_C[pane] = time.time(); tm(pane, "send-keys", "-t", "{P}", "C-c")  # typed but not taken: clear it, as the page puts the text back in its own box
-    return "Not sent: the chat's terminal didn't take the message. Try again."
+    if t is None: return NO_BOX.replace("Claude", "Codex")
+    if t: return BOX_FULL
+    if not type_in(pane, text): return NOT_TAKEN
+    if enter(pane, codex_box, 4): return
+    ctrl_c(pane)  # typed but not taken: clear it, as the page puts the text back in its own box
+    return NOT_TAKEN
 
 _dev = [0, None]
 def device():
@@ -1986,7 +1992,7 @@ def procs_view(pane):
     c = chat_pid(t, k, int(root)) if root.isdigit() else None
     sh, hl = chat_procs(t, k, c, detached(t, k, {c}).get(c, [])) if c else ([], [])
     s = next((x for x in live_sessions() if x["pane"] == pane), {}); f = s.get("session") and find_file(s["session"])
-    foot = tm(pane, "capture-pane", "-p", "-t", "{P}").split("─" * 20)[-1]  # below the input box: "· 2 shells"
+    foot = cap(pane).split("─" * 20)[-1]  # below the input box: "· 2 shells"
     n = re.search(r"(\d+) shells?\b", foot)
     return {"pid": c, "procs": sh, "helpers": hl, "shells": int(n.group(1)) if n else 0, "state": s.get("state"),
             "agents": [{"id": a["id"], "desc": a["desc"], "first": a["first"]} for a in (agents(f) if f else []) if a["running"] and not a.get("group")]}
@@ -2422,7 +2428,8 @@ def merge(pane):
     ms = merge_state(w); base = w["base"]
     if ms["state"] in ("blocked", "nothing"): return {"error": ms["why"]}
     if ms["state"] == "needs-chat":
-        if err := deliver(pane, MERGE_PROMPT.format(base=base), (), lambda: stopped_prompt(s.get("session"))): return {"error": err}
+        t = MERGE_PROMPT.format(base=base)
+        if err := codex_deliver(pane, t) if s.get("engine") == "codex" else deliver(pane, t, (), lambda: stopped_prompt(s.get("session"))): return {"error": err}
         MERGES[pane] = {"at": time.time(), "base": base}
         return {"asked": True, "why": ms["why"]}
     return ff(pane, w, ms)
@@ -2708,12 +2715,12 @@ def watch_once():
         elif s and w and not w["busy"] and attn(s) != "needs" and (wt := worktree_of(s.get("cwd") or "")) and merge_state(wt)["state"] == "ready": MERGES.pop(p, None); threading.Thread(target=finish_merge, args=(p,), daemon=True).start()  # a turn too short to see
 
 def end_chat(pane):
-    """/exit in the pane, after clearing a question or a draft. Claude may still ask something first."""
-    close_viewer(pane); s = pane_screen(pane)
-    if s["menu"] or s["working"]: tm(pane, "send-keys", "-t", "{P}", "Escape"); time.sleep(0.8)
-    tm(pane, "send-keys", "-t", "{P}", "C-c"); time.sleep(0.3)  # clears a draft (or a prompt Escape put back) so /exit is typed alone
-    type_in(pane, "/exit")
-    time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter")
+    """/exit in the pane, after taking the keyboard back from a side question (else /exit becomes one) and clearing a question or a
+    draft. Claude may still ask something first."""
+    focus_chat(pane); close_viewer(pane); s = screen(pane)
+    if s["menu"] or s["working"]: keys(pane, "Escape"); time.sleep(0.8)
+    ctrl_c(pane); time.sleep(0.3)  # clears a draft (or a prompt Escape put back) so /exit is typed alone
+    submit(pane, "/exit")
 
 SIRI, SIRI_LOCK = {}, threading.Lock()  # "pane": the Siri chat
 def siri_name():  # what the user calls it: "Hey Siri, <name>"; also the chat's name
@@ -3434,7 +3441,7 @@ SSH_BIN = os.environ.get("DECK_SSH_BIN", "ssh")
 SSH_CM = Path(os.environ.get("DECK_SSH_CM") or f"/private/tmp/deck-ssh-{os.getuid()}")  # short: Unix socket paths stop at 104 bytes
 SSH_TEMP = {}  # throwaway hosts (connect without saving) by id, until their last terminal goes; their sessions keep the address (@deck_ssh_host), never a password
 PW_PROMPT = re.compile(r"'s password:$|^\(\S+\) [Pp]assword:$")  # OpenSSH's own prompts only, not su, sudo, passwd or mysql -p
-_term_lock, _pw_lock, FEED = threading.RLock(), threading.Lock(), {}  # FEED: pane -> its newest feeder; an older one (before a reconnect) stops
+_term_lock, FEED = threading.RLock(), {}  # FEED: pane -> its newest feeder; an older one (before a reconnect) stops
 
 def ssh_argv(host, cmd=(), batch=False, tty=False):
     """ssh's argv for a host dict. The hosts file is trusted only as far as its 0600 mode: an address parse_addr wouldn't give is refused."""
@@ -3496,14 +3503,9 @@ def pw_feed(pane, pw, host, wait=60):
     try: g = ssh_g(host); uh = re.escape(f"{g['user']}@{g['hostname']}")
     except (KeyError, ValueError, OSError, subprocess.TimeoutExpired): uh = None  # unsure who asks: type nothing
     while uh and time.time() < end and FEED.get(pane) is me:
-        lines = [l for l in tm(pane, "capture-pane", "-p", "-t", "{P}").splitlines() if l.strip()]
+        lines = [l for l in cap(pane).splitlines() if l.strip()]
         if lines and PW_PROMPT.search(lines[-1].rstrip()) and re.search(rf"(?:^|\s)(?:{uh}'s password:|\({uh}\) [Pp]assword:)$", lines[-1].rstrip(), re.I):
-            with _pw_lock:  # one buffer name per tmux server: two connects at once mustn't swap passwords
-                try:
-                    if FEED.get(pane) is me and subprocess.run(["tmux", "-L", pane.rsplit(".", 1)[0], "load-buffer", "-b", "deckpw", "-"], input=pw, text=True, capture_output=True, timeout=8).returncode == 0 \
-                            and tm(pane, "paste-buffer", "-d", "-b", "deckpw", "-t", "{P}", ok=True):
-                        tm(pane, "send-keys", "-t", "{P}", "Enter")
-                finally: tm(pane, "delete-buffer", "-b", "deckpw")
+            if FEED.get(pane) is me and type_in(pane, pw, bracket=False): keys(pane, "Enter")
             break
         time.sleep(0.3)
     if FEED.get(pane) is me: del FEED[pane]
@@ -3798,7 +3800,7 @@ def _remote_chats():
         if scans[t["host"]] is None or not re.fullmatch(SID_RE, t["claude"]): continue
         L = scans[t["host"]]; x = next((x for x in L if str(x["pid"]) == t["rpid"]), None) or next((x for x in L if x["sessionId"] == t["claude"]), None)
         f = RMIR / t["host"] / f"{t['claude']}.jsonl"; f = f if f.is_file() else None
-        last = "" if t["dead"] else next((l.rstrip() for l in reversed(tm(t["pane"], "capture-pane", "-p", "-t", "{P}").splitlines()) if l.strip()), "")
+        last = "" if t["dead"] else next((l.rstrip() for l in reversed(cap(t["pane"]).splitlines()) if l.strip()), "")
         out.append({"pane": t["pane"], "where": t["session"], "name": t["title"], "cwd": (x or {}).get("cwd") or t["rcwd"], "engine": "claude", "plan": None, "pinned": False,
                     "state": x and x["status"], "session": t["claude"], "title": (f and cached(f, title_of)) or t["title"], "mtime": f.stat().st_mtime if f else 0,
                     **pane_screen(t["pane"]), "host": t["host"], "rkind": t["rkind"] or None, "dropped": t["dead"] or bool(PW_PROMPT.search(last)), "remote": True})
@@ -4386,13 +4388,12 @@ class H(BaseHTTPRequestHandler):
             live = bool(s) and not s.get("dropped")
             h = None if f and not remote_of(f) or not re.fullmatch(SID_RE, sid) else ssh_host((s or {}).get("host") or body.get("host") or (f and remote_of(f)))  # a remote chat's title goes on the server, never the mirror
             if not name: return self.send(400, {"error": "name"})
-            if body.get("claude") and live and s.get("remote") and input_box(pane) is None: return self.send(409, {"error": "Claude's message box isn't showing. Try again in a moment."})
             did = []
             if body.get("claude") and (f and not remote_of(f) or live or h):
                 line = json.dumps({"type": "custom-title", "customTitle": name, "sessionId": sid}, separators=(",", ":")) + "\n"
-                if live:
-                    type_in(pane, "/rename " + name)
-                    time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter"); did.append("claude")
+                if live:  # typed only into the chat's own, empty box: on a question Enter would answer it, on a draft send it
+                    if err := chat_prompt(pane, "/rename " + name): return self.send(409, {"error": err})
+                    did.append("claude")
                 elif h:
                     try: r = ssh_run(h, f'C="${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}"; for f in "$C"/projects/*/{shlex.quote(sid)}.jsonl; do [ -f "$f" ] && break; done; [ -f "$f" ] && cat >> "$f"', line.encode(), 30)
                     except (subprocess.TimeoutExpired, ValueError): r = None
@@ -4450,12 +4451,12 @@ class H(BaseHTTPRequestHandler):
             f = PREFS.with_name("siri.json"); f.parent.mkdir(parents=True, exist_ok=True); f.write_text(json.dumps({"name": n}))
             return self.send(200, {"name": n})
         if self.path == "/api/push/subscribe":
-            sub = body.get("sub") or {}; keys = sub.get("keys") or {}
-            if not (push_ok(sub.get("endpoint")) and isinstance(keys.get("p256dh"), str) and isinstance(keys.get("auth"), str)):
+            sub = body.get("sub") or {}; ks = sub.get("keys") or {}
+            if not (push_ok(sub.get("endpoint")) and isinstance(ks.get("p256dh"), str) and isinstance(ks.get("auth"), str)):
                 return self.send(400, {"error": "Not a push service this deck knows."})
             dev = body.get("dev") if isinstance(body.get("dev"), str) and DEV_RE.fullmatch(body["dev"]) else None
             name = re.sub(r"[^\w ()./-]", "", str(body.get("name") or ""))[:60] or "A device"
-            sub = {"endpoint": sub["endpoint"], "keys": {"p256dh": keys["p256dh"], "auth": keys["auth"]}, "added": time.time(), "dev": dev, "name": name}
+            sub = {"endpoint": sub["endpoint"], "keys": {"p256dh": ks["p256dh"], "auth": ks["auth"]}, "added": time.time(), "dev": dev, "name": name}
             with _push_lock:
                 old = push_subs(); subs = [x for x in old if x["endpoint"] != sub["endpoint"] and not (dev and x.get("dev") == dev)]
                 code = None if body.get("quiet") else push_one(sub, {"title": "Session Deck", "body": "Notifications are on.", "pane": ""})
@@ -4556,9 +4557,8 @@ class H(BaseHTTPRequestHandler):
             code = body.get("code").strip() if isinstance(body.get("code"), str) else ""
             if not re.fullmatch(r"[\x21-\x7e]{1,500}", code): return self.send(400, {"error": "That code doesn't look right. Copy it again."})
             if (pane_screen(pane)["login"] or {}).get("step") != "code": return self.send(409, {"error": "Claude isn't asking for a code now."})
-            type_in(pane, code)
-            time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter"); _live[0] = _rch[0] = 0
-            return self.send(200, {"ok": True})
+            ok = submit(pane, code); _live[0] = _rch[0] = 0
+            return self.send(200, {"ok": True}) if ok else self.send(409, {"error": NOT_TAKEN})
         if self.path == "/api/choose":
             m = screen(pane)["menu"]  # same parse as /api/status, so it compares equal to what the page drew
             if not m: return self.send(409, {"error": "That question has gone."})
@@ -4568,7 +4568,7 @@ class H(BaseHTTPRequestHandler):
             if "tab" in body:  # several questions: Left and Right move between them, as in the terminal
                 T = m.get("tabs") or []; c = next((i for i, t in enumerate(T) if t["current"]), None); to = body["tab"]
                 if c is None or not isinstance(to, int) or not 0 <= to < len(T): return self.send(409, {"error": "Couldn't switch question. Try again."})
-                for _ in range(abs(to - c)): tm(pane, "send-keys", "-t", "{P}", "Right" if to > c else "Left"); time.sleep(0.05)
+                for _ in range(abs(to - c)): keys(pane, "Right" if to > c else "Left"); time.sleep(0.05)
                 _live[0] = _rch[0] = 0; return self.send(200, {"ok": True})
             idx, text = body.get("index"), body.get("text")
             amend = None
@@ -4581,29 +4581,25 @@ class H(BaseHTTPRequestHandler):
                 if idx is None or m["mode"] == "keys": return self.send(409, {"error": "This question has no place for a typed answer. Pick an option."})
             elif not isinstance(idx, int) or not 0 <= idx < len(m["options"]): return self.send(400, {"error": "index"})
             if m["mode"] == "keys":
-                tm(pane, "send-keys", "-t", "{P}", m["options"][idx]["key"]); _live[0] = _rch[0] = 0; return self.send(200, {"ok": True})
+                keys(pane, m["options"][idx]["key"]); _live[0] = _rch[0] = 0; return self.send(200, {"ok": True})
             if idx is not None:
                 d = int(idx) - m["selected"]
                 fw, bk = ("Right", "Left") if m["mode"] == "slider" else ("Down", "Up")
-                for _ in range(abs(d)): tm(pane, "send-keys", "-t", "{P}", fw if d > 0 else bk); time.sleep(0.05)
+                for _ in range(abs(d)): keys(pane, fw if d > 0 else bk); time.sleep(0.05)
             if amend is not None:
-                time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Tab"); time.sleep(0.3)
+                time.sleep(0.15); keys(pane, "Tab"); time.sleep(0.3)
                 a = pane_screen(pane)["menu"]
                 if not a or a["options"][idx:idx + 1] == m["options"][idx:idx + 1]:  # Tab didn't open the note: send nothing
                     _live[0] = _rch[0] = 0; return self.send(409, {"error": "Couldn't add a note to that option. Check the question and try again."})
-            if text is not None:
-                time.sleep(0.15); type_in(pane, text)
-            time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter"); _live[0] = _rch[0] = 0
-            return self.send(200, {"ok": True})
-        if self.path == "/api/key": focus_chat(pane)  # meant for the chat, not an open side question
-        if self.path == "/api/key" and body.get("key") == "SendNow":  # Claude Code's chat:sendNow (ctrl+x ctrl+s)
-            tm(pane, "send-keys", "-t", "{P}", "C-x"); time.sleep(0.05); tm(pane, "send-keys", "-t", "{P}", "C-s"); return self.send(200, {"ok": True})
-        if self.path == "/api/key" and body.get("key") == "C-c":  # a second Ctrl-C soon after the first exits Claude Code
-            if time.time() - CTRL_C.get(pane, 0) < 3: return self.send(409, {"error": "Ctrl-C was just sent. Wait a moment: a quick second one exits Claude."})
-            CTRL_C[pane] = time.time()
-        if self.path == "/api/key" and body.get("key") in KEYS:
-            tm(pane, "send-keys", "-t", "{P}", body["key"]); return self.send(200, {"ok": True})
-        self.send(400, {"error": "bad"})
+            time.sleep(0.15)
+            ok = submit(pane, text) if text is not None else keys(pane, "Enter") or True; _live[0] = _rch[0] = 0
+            return self.send(200, {"ok": True}) if ok else self.send(409, {"error": NOT_TAKEN})
+        k = body.get("key")
+        if self.path != "/api/key" or not (k in KEYS or k == "SendNow"): return self.send(400, {"error": "bad"})
+        if k == "C-c" and time.time() - CTRL_C.get(pane, 0) < 3: return self.send(409, {"error": "Ctrl-C was just sent. Wait a moment: a quick second one exits Claude."})
+        focus_chat(pane)  # meant for the chat, not an open side question
+        chord(pane, "C-s") if k == "SendNow" else ctrl_c(pane) if k == "C-c" else keys(pane, k)  # SendNow: Claude Code's chat:sendNow (ctrl+x ctrl+s)
+        return self.send(200, {"ok": True})
 
 SEC = load_secrets()
 TOK, KEY = SEC["token"], SEC["cookie_key"].encode()
