@@ -1,4 +1,4 @@
-<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
+<!doctype html><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">
 <title>Session Deck</title>
 <link rel=manifest href=manifest.webmanifest><link rel=icon href=icons/192.png><link rel=apple-touch-icon href=icons/180.png><meta name=apple-mobile-web-app-title content="Session Deck">
 <meta name=theme-color content="#17181c" media="(prefers-color-scheme: dark)"><meta name=theme-color content="#ffffff" media="(prefers-color-scheme: light)">
@@ -146,7 +146,7 @@ html{overscroll-behavior:none;height:100%;overflow:hidden}header{touch-action:no
 .status .usage,.status .stmodel{color:var(--m);max-width:32%;overflow:hidden;text-overflow:ellipsis}
 .status .usage{display:flex;align-items:center;gap:6px;font-variant-numeric:tabular-nums}
 .status .stmodel+.usage::before{content:'';width:3px;height:3px;border-radius:50%;background:var(--m)}
-@media(prefers-reduced-motion:no-preference){.status.on::before{animation:pulse 1.2s infinite alternate}}
+.status.on::before{animation:pulse 1.2s infinite alternate}
 @media(max-width:460px){.status:has(.bgs) .stmodel,.status.on .stmodel{display:none}}
 .stx{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .status::after{content:'';width:6px;height:6px;border:solid var(--m);border-width:1.5px 1.5px 0 0;transform:rotate(-45deg);margin:3px 4px 0 2px;flex:none}.status.open::after{transform:rotate(135deg);margin-top:-3px}
@@ -252,7 +252,7 @@ small .tl{display:inline-grid;vertical-align:-3px;width:16px;height:16px;border-
 .sc.idle{border:1.5px solid var(--m);opacity:.8}.sc.work{border:2px solid var(--g);border-right-color:transparent}
 .sc.done{background:var(--c)}.sc.needs{background:var(--o);box-shadow:0 0 0 3px color-mix(in srgb,var(--o) 16%,transparent)}
 @keyframes spin{to{transform:rotate(360deg)}}
-@media(prefers-reduced-motion:no-preference){.sc.work{animation:spin 1.6s linear infinite}}
+.sc.work{animation:spin 1.6s linear infinite}
 :is(.ap,.pr,.lvp,.pgp){flex:none;font:600 11.5px system-ui,sans-serif;font-style:normal;padding:3px 9px;border-radius:99px;color:var(--pc);background:color-mix(in srgb,var(--pc) 18%,transparent)}/* tinted pills */.ap{--pc:var(--o)}
 .pr{border:0;--pc:var(--c);white-space:nowrap}
 .sfail,.red{color:var(--red)!important}/* .red: a destructive action's label, whatever button it is */.wlog{margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--r);font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}small>.pr{margin-right:7px;vertical-align:1px}.pr.pending{--pc:light-dark(#a35008,#f0b25e)}.pr.failing{--pc:light-dark(#d23a3f,#ff7a7f)}.pr.passing{--pc:var(--g)}.pr.merged{--pc:light-dark(#7a52d6,#b79bff)}.pr.closed,.pr.draft{--pc:var(--m)}
@@ -326,7 +326,7 @@ pre a,.cmdout a{color:var(--c)}
 .bpf{margin:6px 12px calc(12px + env(safe-area-inset-bottom))}
 @media(min-width:1000px){body.bpo{padding-right:380px}.drawer.bp{width:380px;box-shadow:none!important}}
 .agc2{padding:4px 8px}.agc2 .agr{border-bottom:0}
-.sab{position:relative;margin-right:2px}.sbn{position:absolute;top:-3px;right:-7px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--g);color:#0e1118;font:700 10.5px/16px system-ui,sans-serif;text-align:center}
+.sab{position:relative;margin-right:2px}
 .lbx{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.82);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;opacity:0;transition:opacity .18s;cursor:zoom-out;padding:24px}.lbx.on{opacity:1}.avfile{background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
 .lbx img{max-width:100%;max-height:calc(100% - 30px);object-fit:contain;border-radius:8px;box-shadow:0 10px 40px rgba(0,0,0,.5);transform:scale(.96);transition:transform .22s var(--ez,ease)}.lbx.on img{transform:none}.lbx small{color:#ddd;font-size:13px}
 #main img{cursor:zoom-in}
@@ -415,7 +415,7 @@ pre.dif{--db:var(--s)}.sheet pre.dif{--db:var(--bg)}.hk{margin-top:4px}.dx>.hk:f
 .chat>.u{scroll-margin-top:18px}
 .cb{position:relative}.cpy{position:absolute;top:5px;right:5px;border:1px solid var(--l);background:var(--r);color:var(--m);border-radius:6px;padding:2px 8px;font:11px ui-monospace,monospace}
 .acts{display:flex;gap:6px;margin-top:8px}.acts button{color:var(--fg);padding:3px 10px;font-size:12.5px}
-#mb{position:relative}.bdg{position:absolute;top:-3px;right:-7px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--c);color:var(--on);font:700 11px/17px system-ui,sans-serif;text-align:center}.bdg.w{background:var(--o)}
+#mb{position:relative}.bdg{position:absolute;top:-3px;right:-7px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--c);color:var(--on);font:700 11px/17px system-ui,sans-serif;text-align:center}.bdg.w{background:var(--o)}.bdg.g{background:var(--g)}
 .pf{border-top:1px solid var(--l);padding:10px 14px 0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--m)}.pf small{flex-basis:100%;font-size:12px}
 button:disabled{opacity:.5;cursor:default}
 .dx>span.dcm .gn{box-shadow:inset 3px 0 var(--c)}.dx>span[data-k]{cursor:pointer}
@@ -465,10 +465,9 @@ main,.dl{position:relative;isolation:isolate;background:var(--bg)}.gh{pointer-ev
 button{-webkit-touch-callout:none;transition:opacity .25s,transform .25s var(--ez)}button:active{transition:none;opacity:.55}
 :is(.prow,.crow,.pick,.agr,.tgh,.t>button,.slash button,.menu button,.status,.bgh>button,.eng button):active{opacity:1;background:var(--r)}.srow:active{opacity:1;background:var(--l)}
 :is(.go,.send,.pnew,.sw button):active{opacity:.85;transform:scale(.96)}
-@media(prefers-reduced-motion:no-preference){
 @keyframes mup{from{opacity:0;transform:translateY(10px)}}@keyframes mfade{from{opacity:0}}@keyframes mpop{from{opacity:0;transform:scale(.9)}}@keyframes mdown{from{opacity:0;transform:translateY(-100%)}}
 .toast:not([hidden]){animation:mup .34s var(--ez)}.jump:not([hidden]){animation:mpop .24s var(--ez)}.off:not([hidden]){animation:mdown .3s var(--ez)}.lock:not([hidden]){animation:mfade .3s ease-out}
-:is(.slash,.kbar,.sug,.att,.menu,.stats,.bang):not([hidden]),.acts{animation:mup .26s var(--ez)}.status:not([hidden]){animation:mfade .2s ease-out}}
+:is(.slash,.kbar,.sug,.att,.menu,.stats,.bang):not([hidden]),.acts{animation:mup .26s var(--ez)}.status:not([hidden]){animation:mfade .2s ease-out}
 /* computers and tablets: from 700px a centred reading column, a floating composer and sheets as centred dialogs; from 1000px the chat list is docked on the left. Phones are untouched */
 :root{--side:0px}
 @media(min-width:700px){
@@ -481,7 +480,7 @@ footer.cbox{width:calc(min(var(--col),100%) - 32px);margin-bottom:calc(20px + en
 .sheet{align-items:center;justify-content:center;padding:32px 24px}
 .sheet>div{width:min(560px,100%);max-height:100%;margin:0;padding:20px 22px 0;border-radius:16px;border:1px solid var(--l);box-shadow:0 20px 64px var(--shadow);transform:translateY(10px) scale(.97);opacity:0}
 .sheet.on>div{transform:none;opacity:1}.sheet>div::before{content:none}#sbody{margin:-2px -22px 0;padding:2px 22px 20px}}
-@media(min-width:700px) and (prefers-reduced-motion:no-preference){.sheet>div{transition:transform .32s var(--ez),opacity .2s ease-out}}
+@media(min-width:700px){.sheet>div{transition:transform .32s var(--ez),opacity .2s ease-out}}
 @media(min-width:1000px){
 :root{--side:320px}body{padding-left:var(--side)}
 #drawer{width:var(--side);transform:none!important;visibility:visible!important;pointer-events:auto!important;box-shadow:none!important;transition:none;z-index:2}
@@ -583,7 +582,7 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 .kill.op{color:var(--c)}.rfl{display:flex;flex-direction:column;gap:6px;max-height:min(40vh,320px);overflow:auto;margin-top:6px}.sshb button{flex:none;padding:3px 12px;color:var(--c);font-size:13px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 </style>
-<header><button class=ic id=mb aria-label=Menu><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round><path d="M4 7h16M4 12h16M4 17h10"/></svg></button><button class=back id=back hidden>&lsaquo; Back</button><h1 id=title tabindex="0" role="button">Session Deck</h1><button class=pr id=prc hidden></button><button class=ic id=turns aria-label="Jump to a message" title="Jump to a message" hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round><path d="M4 6h.01M4 12h.01M4 18h.01M9 6h11M9 12h11M9 18h8"/></svg></button><button class="ic apb" id=apb aria-label=Approvals hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round><rect x=3.5 y=3.5 width=17 height=17 rx=3.5 /><path d="M8 12.3l2.8 2.8L16.2 9.6"/></svg><span>Approvals</span><b class=bdg id=apbn></b></button><button class="ic sab" id=sab aria-label=Subagents title="Subagents" hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round><circle cx=6 cy=6 r=2.5 /><circle cx=6 cy=18 r=2.5 /><circle cx=18 cy=12 r=2.5 /><path d="M8.5 6h2a3 3 0 0 1 3 3v0a3 3 0 0 0 2 2.8M8.5 18h2a3 3 0 0 0 3-3v0a3 3 0 0 1 2-2.8"/></svg><b class=sbn id=sbn hidden></b></button><button class="ic sshx" id=sclip aria-label="Attach a file" title="Attach a file"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button><button class="ic sshx" id=sget aria-label="Get a file from the server" title="Get a file from the server"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg></button><button class=ic id=btb aria-label="Ask a side question" title="Ask a side question" hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round stroke-linejoin=round><path d="M20 15.5a2 2 0 0 1-2 2H8.5L4 21V6.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/><path d="M10 9.3a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.3M12 14.5h.01"/></svg></button><button class=chip id=tv title="Switch between chat and terminal" hidden>Terminal</button></header>
+<header><button class=ic id=mb aria-label=Menu aria-expanded=false><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round><path d="M4 7h16M4 12h16M4 17h10"/></svg></button><button class=back id=back hidden>&lsaquo; Back</button><h1 id=title tabindex="0" role="button">Session Deck</h1><button class=pr id=prc hidden></button><button class=ic id=turns aria-label="Jump to a message" title="Jump to a message" hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round><path d="M4 6h.01M4 12h.01M4 18h.01M9 6h11M9 12h11M9 18h8"/></svg></button><button class="ic apb" id=apb aria-label=Approvals hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round><rect x=3.5 y=3.5 width=17 height=17 rx=3.5 /><path d="M8 12.3l2.8 2.8L16.2 9.6"/></svg><span>Approvals</span><b class=bdg id=apbn></b></button><button class="ic sab" id=sab aria-label=Subagents title="Subagents" aria-expanded=false hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round><circle cx=6 cy=6 r=2.5 /><circle cx=6 cy=18 r=2.5 /><circle cx=18 cy=12 r=2.5 /><path d="M8.5 6h2a3 3 0 0 1 3 3v0a3 3 0 0 0 2 2.8M8.5 18h2a3 3 0 0 0 3-3v0a3 3 0 0 1 2-2.8"/></svg><b class="bdg g" id=sbn hidden></b></button><button class="ic sshx" id=sclip aria-label="Attach a file" title="Attach a file"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button><button class="ic sshx" id=sget aria-label="Get a file from the server" title="Get a file from the server"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg></button><button class=ic id=btb aria-label="Ask a side question" title="Ask a side question" aria-expanded=false hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round stroke-linejoin=round><path d="M20 15.5a2 2 0 0 1-2 2H8.5L4 21V6.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/><path d="M10 9.3a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.3M12 14.5h.01"/></svg></button><button class=chip id=tv title="Switch between chat and terminal" hidden>Terminal</button></header>
 <div class=off id=off hidden>Reconnecting…</div><div class=sshb id=sshb hidden></div>
 <main id=main></main><div id=cols></div>
 <div class="kbar tkeys" id=tkeys hidden><button>Esc</button><button>Tab</button><button data-m=c aria-pressed=false>Ctrl</button><button data-m=a aria-pressed=false>Alt</button><button aria-label=Left>&#8592;</button><button aria-label=Up>&#8593;</button><button aria-label=Down>&#8595;</button><button aria-label=Right>&#8594;</button><button>|</button><button>~</button><button>/</button><button>-</button><button data-p>Paste</button></div>
@@ -591,7 +590,7 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 <div class=scrim id=scrim></div>
 <div class=lbx id=lbx hidden><img id=lbi alt=""><small id=lbn></small></div>
 <nav class="drawer rp bp" id=bp aria-label="Side questions"><div class=rph><h3>Side questions</h3><small></small><button class=ic id=bpn title="Start a new side chat" aria-label="New side chat">+</button><button class=ic id=bpx title="Close: also closes them in the terminal" aria-label="Close side questions">✕</button></div><div class=bpt id=bpt></div><div class=dl id=bpl></div><form class="cbox in bpf" id=bpf><textarea id=bpa rows=1 placeholder="Ask a side question" aria-label="Side question" enterkeyhint=send></textarea><button class=send id=bpg aria-label=Ask title=Ask disabled><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></form></nav>
-<nav class="drawer rp" id=rp><div class=rph><h3>Subagents</h3><small id=rps></small><button class=ic id=rpx aria-label=Close>✕</button></div><div class=dl id=rpl></div></nav>
+<nav class="drawer rp" id=rp aria-label=Subagents><div class=rph><h3>Subagents</h3><small id=rps></small><button class=ic id=rpx aria-label=Close>✕</button></div><div class=dl id=rpl></div></nav>
 <nav class=drawer id=drawer aria-label="Chats">
  <div class=brand><button id=overview title="Session overview"><svg class="deck-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M2 20.5 16 27l14-6.5v3.4L16 30.5 2 23.9z" opacity=".46"/><path d="M2 14.5 16 21l14-6.5v3.6L16 24.7 2 18.1z" opacity=".75"/><path d="M1.7 9.7 16 2.9l14.3 6.8v2L16 18.5 1.7 11.7z"/></svg>Session Deck</button></div>
  <div class=dh><label class=qs><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round><circle cx=11 cy=11 r=6.5 /><path d="M20 20l-4.2-4.2"/></svg><input id=q type=search aria-label="Search chats" placeholder="Search all chats" autocomplete=off><kbd id=shortcut></kbd></label>
@@ -599,7 +598,7 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
  <div class=dl id=dl></div>
  <div class=railfoot><button id=set aria-label=Settings><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round><circle cx=12 cy=12 r=3 /><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></button></div>
 </nav>
-<div class=sheet id=sheet hidden><div id=spanel role=dialog aria-modal=true aria-label="Session Deck"><button class=ic id=dismiss aria-label="Close dialog"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round><path d="m6 6 12 12M6 18 18 6"/></svg></button><div class=shd id=shd></div><div id=sbody></div></div></div>
+<div class=sheet id=sheet hidden><div id=spanel role=dialog aria-modal=true aria-labelledby=shd aria-label="Session Deck"><button class=ic id=dismiss aria-label="Close dialog"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round><path d="m6 6 12 12M6 18 18 6"/></svg></button><div class=shd id=shd></div><div id=sbody></div></div></div>
 <button class=status id=status aria-controls=stats aria-expanded=false title="Session statistics and permissions" hidden></button>
 <div class=stats id=stats hidden></div>
 <div class=menu id=menu hidden></div>
@@ -639,7 +638,7 @@ let cur=null,term=false,live=[],sessionsReady=false,SSH={hosts:[],terms:[],chats
 const chatOf=p=>p&&(live.find(x=>x.pane==p)||(SSH.chats||[]).find(x=>x.pane==p)),RH=s=>s&&!s.ssh&&s.host||'',hq=(c='?')=>RH(cur)?c+'host='+encodeURIComponent(cur.host):'';// hq: session routes read a server's transcript
 let inSplit=false,OPEN=new Set();// the outer page: split view on, and the panes and sessions open in its columns
 // a column always takes the computer layout (floating composer, dialogs), however narrow it is
-if(COL)for(const r of document.styleSheets[0].cssRules)if(r.media&&/^\(min-width: ?700px\)$/.test(r.conditionText))r.media.appendMedium('all');
+if(COL)for(const r of document.styleSheets[0].cssRules){const t=r.media&&r.conditionText.replace(/ /g,'');if(t=='(min-width:700px)')r.media.appendMedium('all');else if(t=='(max-width:699px)')r.media.mediaText='not all'}
 const ago=t=>{const m=Math.round((Date.now()/1000-t)/60);return m<2?'now':m<90?m+'m':m<2000?Math.round(m/60)+'h':Math.round(m/1440)+'d'};
 // each device has an id and a name, so a notice skips only the device that's looking at the chat, and a test reports per device
 const DEV=(()=>{const r=()=>Math.random().toString(36).slice(2,12)+Math.random().toString(36).slice(2,12);let d=LS('dev');if(!d)LS('dev',d=r());return d})();
@@ -702,13 +701,13 @@ function drawMenu(force){const q=$('q').value.trim();if(nav.v=='root'&&q.length)
  if(h===dKey&&!force)return;dKey=h;const was=rowsAt();$('dl').innerHTML=h;reflow(was)}
 // rows that change place (a chat had activity) slide to it rather than jump: note where each was, then animate from there
 const rowsAt=()=>new Map([...$('dl').querySelectorAll('.card>.crow')].map(r=>[r.closest('section')?.querySelector('.sec')?.firstChild?.textContent+'|'+(r.dataset.pane||r.dataset.h||r.dataset.st||r.dataset.sh),r]).map(([k,r])=>[k,{r,y:r.getBoundingClientRect().top}]));
-function reflow(was){if(!was.size||matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+function reflow(was){if(!was.size||RM.matches)return;
  rowsAt().forEach(({r,y},k)=>{const o=was.get(k)?.y;if(o==null||Math.abs(o-y)<1)return;
-  r.style.zIndex=1;r.animate([{transform:`translateY(${o-y}px)`},{transform:'none'}],{duration:380,easing:'cubic-bezier(.32,.72,0,1)'}).onfinish=()=>r.style.zIndex=''})}
+  r.style.zIndex=1;anim(r,[{transform:`translateY(${o-y}px)`},{transform:'none'}],{duration:380}).onfinish=()=>r.style.zIndex=''})}
 async function list(){if(Date.now()-pfAt>3e4)prefs();loadUsage();const d=await api('/api/sessions');sessionsReady=true;live=d.live;hist=d.history;SSH=d.ssh||SSH;PN={};[...hist,...live].sort((a,b)=>a.mtime-b.mtime).forEach(x=>{const p=proj0(x.cwd);PN[pnk(p)]=p});attnUI();if(dOpen)drawMenu();sshUI();rAuto()}
 const setQ=()=>{$('q').value='';$('q').placeholder=nav.v=='root'?'Search all chats':'Filter '+nav.p+' chats';$('dl').scrollTop=0};
-function openMenu(){dOpen=true;$('drawer').classList.add('on');drawMenu(1);list()}
-function closeMenu(){dOpen=false;$('drawer').classList.remove('on');$('q').blur()}
+function openMenu(){dOpen=$('mb').ariaExpanded=true;$('drawer').classList.add('on');drawMenu(1);list()}
+function closeMenu(){dOpen=$('mb').ariaExpanded=false;$('drawer').classList.remove('on');$('q').blur()}
 $('mb').onclick=openMenu;$('scrim').onclick=()=>bOpen?bpHide():rOpen?closeRP():closeMenu();document.addEventListener('keydown',e=>{if(e.key=='Escape'){if(bOpen)bpHide();else if(rOpen)closeRP();else if(dOpen)closeMenu()}});
 /* side questions (/btw) in the open chat: a right-hand panel, docked beside the chat on a wide screen. Asked and closed in the chat's
    terminal, so the terminal's side panel shows them too; answers come from the transcript once each finishes */
@@ -724,9 +723,9 @@ function bpDraw(){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1],las
  const L=v&&v.items[v.items.length-1],act=L&&L.a&&!BT.pend.some(p=>p.id?p.id==v.id:last)?`<div class=bpx><button type=button class=chip data-x=copy title="Copy this answer to this device">Copy</button><button type=button class=chip data-x=send title="Send this question and answer to the chat">Send to chat</button><button type=button class=chip data-x=fork title="A background agent follows this up, with full tools">Fork</button></div>`:'';
  const l=$('bpl'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;if(put(l,h?h+act:'<div class=none>Ask about this chat. Claude carries on with its work, and the question shows in the terminal\'s side panel too.</div>')&&end)l.scrollTop=l.scrollHeight}
 async function bpLoad(){if(!bOpen||!btOk())return;const me=cur;BT.t=Date.now();let d;try{d=await api('/api/btw/'+me.session+'?pane='+encodeURIComponent(me.pane)+hq('&'))}catch(e){return}if(cur!==me||!bOpen)return;BT.chats=d.chats||[];BT.panel=d.panel;bpDraw()}
-function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');bpLoad();bpIn();setTimeout(()=>$('bpa').focus(),50)}
+function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=$('btb').ariaExpanded=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');bpLoad();bpIn();setTimeout(()=>$('bpa').focus(),50)}
 const bpIn=()=>{fit($('bpa'));$('bpg').disabled=!sq($('bpa').value)||!!BT.busy};
-function bpHide(){bOpen=false;$('bp').classList.remove('on');document.body.classList.remove('bpo')}
+function bpHide(){bOpen=$('btb').ariaExpanded=false;$('bp').classList.remove('on');document.body.classList.remove('bpo')}
 async function bpAsk(nw){const a=$('bpa'),t=a.value,me=cur;if(!sq(t)||BT.busy||!btOk())return;BT.busy=1;a.value='';bpIn();
  try{await api('/api/btw',{pane:cur.pane,text:t,new:!!nw},3e4);if(cur!==me)return;BT.pend.push({q:sq(t),at:Date.now()});BT.view=null;bpDraw();setTimeout(bpLoad,1500)}
  catch(e){if(!a.value.trim())a.value=t;toast(e.reason||'The side question wasn\'t sent.')}finally{BT.busy=0;bpIn()}}
@@ -750,8 +749,8 @@ function rpDraw(){const top=kidsOf(rpAll,null),R=top.filter(a=>a.running),F=top.
 async function rpLoad(){if(!cur||!cur.session)return;const me=cur;let d;try{d=await api('/api/info/'+cur.session+hq())}catch(e){return}if(cur!==me)return;rpS=me.session;rpAll=d.agents||[];rpBadge();if(rOpen)rpDraw()}
 function rpBadge(){const n=rpAll.filter(a=>a.running&&!a.group).length,b=$('sbn');$('sab').hidden=!cur||!cur.session||cur.agent||!rpAll.length;b.hidden=!n;b.textContent=n}
 const rpReset=()=>{const r=$('rp'),c=$('scrim');r.classList.remove('drag');c.classList.remove('drag');r.style.transform=c.style.opacity=''};// never leave a half-finished drag behind
-function openRP(){if(!cur||!cur.session)return;if(bOpen)bpHide();rpReset();rOpen=true;rpDraw();$('rp').classList.add('on');rpLoad()}
-function closeRP(){rpReset();rOpen=false;$('rp').classList.remove('on')}
+function openRP(){if(!cur||!cur.session)return;if(bOpen)bpHide();rpReset();rOpen=$('sab').ariaExpanded=true;rpDraw();$('rp').classList.add('on');rpLoad()}
+function closeRP(){rpReset();rOpen=$('sab').ariaExpanded=false;$('rp').classList.remove('on')}
 $('sab').onclick=openRP;$('rpx').onclick=closeRP;
 $('rpl').addEventListener('click',e=>agTap(e,rpDraw));
 setInterval(()=>{if(!cur||!cur.session){$('sab').hidden=true;return}if(cur.session!==rpS){rpS=cur.session;rpAll=[];rpT=0}if(!document.hidden&&(rOpen?Date.now()-rpT>3e3:Date.now()-rpT>15e3)){rpT=Date.now();tick(rpLoad)}rpBadge()},1e3);
@@ -1756,14 +1755,14 @@ $('lks').onclick=()=>{$('lke').hidden=false;$('lks').hidden=true;$('lkm').textCo
 $('lkr').onclick=async()=>{try{await enrol($('lkt').value.trim(),$('lkn').value.trim());unlocked()}catch(e){$('lkm').textContent=why(e)}};
 async function passkeys(dir){let d;try{d=await au('passkeys')}catch(e){return lock()}closeMenu();
  sb.innerHTML=bk('Settings',()=>settings())+'<h2>Passkeys</h2>'+d.passkeys.map(p=>`<div class=pkr><span><b>${esc(p.name)}</b><small>Added ${esc(when(p.made*1000))}${p.used?' · used '+ago(p.used):''}${p.current?' · this session':''}</small></span><button class=chip data-del="${esc(p.id)}">Remove</button></div>`).join('')+
-  `<div class=lbl>Add a passkey on this device</div><input id=pkn data-go=pka value="${esc(devName())}" autocomplete=off><button class=go id=pka>Add passkey</button><button class="pick ctr" id=pko>Sign out</button><small class=sub2 id=pkm></small>`;showSheet(dir)}
+  `<label class=lbl for=pkn>Add a passkey on this device</label><input id=pkn data-go=pka value="${esc(devName())}" autocomplete=off><button class=go id=pka>Add passkey</button><button class="pick ctr" id=pko>Sign out</button><small class=sub2 id=pkm></small>`;showSheet(dir)}
 sb.addEventListener('click',async e=>{const t=e.target;try{
  if(t.dataset.del){if(!confirm('Remove this passkey? Anything signed in with it is signed out.'))return;await au('passkeys/delete',{id:t.dataset.del});const s=await au('state');return s.signedIn?passkeys():lock(s)}
  if(t.id=='pka'){await enrol('',$('pkn').value.trim());return passkeys()}
  if(t.id=='pko'){await au('logout',{});lock(await au('state'))}}catch(x){if($('pkm'))$('pkm').textContent=why(x)}});
 let SIRI;async function siri(dir){try{SIRI=await api('/api/siri')}catch(e){return toast('Could not load the Siri settings.')}closeMenu();const n=esc(SIRI.name),ask=n;
  sb.innerHTML=`${bk('Settings',()=>settings())}<h2>Siri</h2><p class=sub2>Say "Hey Siri, ${ask}" on its own, wait for "${n}'s ready", then say what you want. It goes to a chat called ${n} on this Mac, and Siri reads out the reply. Longer jobs carry on here and notify you when they finish.</p>
- <div class=lbl>Name</div><input id=sirn value="${n}" maxlength=30 autocomplete=off autocapitalize=words>
+ <label class=lbl for=sirn>Name</label><input id=sirn value="${n}" maxlength=30 autocomplete=off autocapitalize=words>
  <div class=lbl>Set it up on your iPhone</div><button class=go data-cp=prompt>Copy AI prompt</button><small class=sub2>In Shortcuts, start a new shortcut with Apple Intelligence and paste this in. It has your address in it. Then check the shortcut matches the steps below.</small>
  <div class=lbl>Or build it by hand (2 minutes)</div><button class="pick ctr" data-cp=url>Copy your address</button>
  <ol class=sir><li>Open Shortcuts, tap <b>+</b>, and rename the shortcut <b>${ask}</b>. Not "Ask ${n}": Siri hears "Ask" or "Tell" plus a name as messaging a contact.</li><li>Add <b>Ask for Input</b>, keep it on Text, and set the prompt to <b>${n}'s ready. What do you need?</b> Siri says this, then listens.</li><li>Add <b>Get Contents of URL</b>, tap URL and paste your address.</li><li>Tap <b>›</b> on that action: set Method to <b>POST</b>, Request Body to <b>File</b>, then tap File and pick <b>Provided Input</b>.</li><li>Add <b>Show Result</b>. It picks Contents of URL by itself.</li><li>Tap Done, then say "Hey Siri, ${ask}".</li></ol>
@@ -2412,10 +2411,10 @@ async function sshRe(p){const t=[...SSH.terms,...SSH.chats||[]].find(x=>x.pane==
 async function sshClose(p){try{await api('/api/ssh/close',{pane:p})}catch(e){return toast(e.reason||'Couldn\'t close it.')}if(cur&&cur.pane==p){hideSheet();home();if(!COL)openMenu()}toast('Connection closed');list().catch(()=>{})}
 // + and Edit: a save replaces every field, so the whole form goes. Connect once makes a throwaway host: never saved, its password never kept
 async function sshAdd(h){closeMenu();let cfg=[],au=h?h.auth:'password';try{cfg=(await api('/api/ssh/hosts')).config||[]}catch(e){}
- sb.innerHTML=`<h2>${h?'Edit host':'New SSH host'}</h2><div><div class=lbl>Name</div><input id=xnm type=text maxlength=60 autocomplete=off placeholder="Optional" value="${esc(h?h.name:'')}"></div>
- <div><div class=lbl>Address</div><input id=xad type=text list=xcf autocomplete=off autocapitalize=off autocorrect=off spellcheck=false placeholder="user@host:port or a ~/.ssh/config name" value="${esc(h?sshA(h):'')}"><datalist id=xcf>${cfg.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div>
+ sb.innerHTML=`<h2>${h?'Edit host':'New SSH host'}</h2><div><label class=lbl for=xnm>Name</label><input id=xnm type=text maxlength=60 autocomplete=off placeholder="Optional" value="${esc(h?h.name:'')}"></div>
+ <div><label class=lbl for=xad>Address</label><input id=xad type=text list=xcf autocomplete=off autocapitalize=off autocorrect=off spellcheck=false placeholder="user@host:port or a ~/.ssh/config name" value="${esc(h?sshA(h):'')}"><datalist id=xcf>${cfg.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div>
  <div><div class=lbl>Sign in</div><div class=seg id=xau>${[['password','Password'],['key','Key'],['config','From ~/.ssh/config']].map(([v,t])=>`<button data-au=${v}>${t}</button>`).join('')}</div></div>
- <div id=xpb><div class=lbl>Password</div><input id=xpw type=password autocomplete=off placeholder="${h&&pwHas(h.id)?'Saved on this device. Type to change it':''}"><label class=ck style="margin-top:8px"><input type=checkbox id=xrm checked> Remember on this device</label></div>
+ <div id=xpb><label class=lbl for=xpw>Password</label><input id=xpw type=password autocomplete=off placeholder="${h&&pwHas(h.id)?'Saved on this device. Type to change it':''}"><label class=ck style="margin-top:8px"><input type=checkbox id=xrm checked> Remember on this device</label></div>
  ${sel('xpm','Claude chats here',PERMO)}<button class=go id=xsc>Save and connect</button><div class=two>${pk('xsv','Save')}${h?pk('xcn','Cancel'):pk('xso','Connect once')}</div>`;showSheet(h?1:-1);
  const A=v=>{au=v;$('xau').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.au==v));$('xpb').hidden=v!='password'};A(au);$('xpm').value=h?h.perm:'default';
  $('xau').onclick=e=>{const b=e.target.closest('[data-au]');if(b)A(b.dataset.au)};$('xad').oninput=()=>{if(cfg.includes($('xad').value.trim()))A('config')};
