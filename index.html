@@ -2,10 +2,12 @@
 <title>Session Deck</title>
 <link rel=manifest href=manifest.webmanifest><link rel=icon href=icons/192.png><link rel=apple-touch-icon href=icons/180.png><meta name=apple-mobile-web-app-title content="Session Deck">
 <meta name=theme-color content="#17181c" media="(prefers-color-scheme: dark)"><meta name=theme-color content="#ffffff" media="(prefers-color-scheme: light)">
-<script>const ACC=[['Blue','#9eb1ff','#405bd3'],['Purple','#b197fc','#7048e8'],['Pink','#f783ac','#d6336c'],['Red','#ff8787','#e03131'],['Orange','#ffa94d','#e8590c'],['Yellow','#ffd43b','#f2c200','#1a1a1a'],['Green','#69db7c','#2b8a3e'],['Teal','#63e6be','#0c8599'],['Graphite','#ced4da','#495057']];function setAcc(n){const a=ACC.find(x=>x[0]==n)||ACC[0],st=document.documentElement.style;st.setProperty('--cd',a[1]);st.setProperty('--cl',a[2]);a[3]?st.setProperty('--onl',a[3]):st.removeProperty('--onl')}
-const noTerm=()=>{try{document.documentElement.classList.toggle('noterm',localStorage.getItem('termbtn')=='0')}catch(e){}};noTerm();
-const noTools=()=>{try{document.documentElement.classList.toggle('notools',localStorage.getItem('tools')=='0')}catch(e){}};noTools();
-try{const t=localStorage.getItem('theme');if(t)document.documentElement.dataset.theme=t;setAcc(localStorage.getItem('accent'))}catch(e){}
+<script>// storage that may be blocked (private mode, settings): LS(k) reads (null if it can't), LS(k,v) writes, null removes
+const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);v==null?localStorage.removeItem(k):localStorage.setItem(k,v)}catch(e){return null}};
+const ACC=[['Blue','#9eb1ff','#405bd3'],['Purple','#b197fc','#7048e8'],['Pink','#f783ac','#d6336c'],['Red','#ff8787','#e03131'],['Orange','#ffa94d','#e8590c'],['Yellow','#ffd43b','#f2c200','#1a1a1a'],['Green','#69db7c','#2b8a3e'],['Teal','#63e6be','#0c8599'],['Graphite','#ced4da','#495057']];function setAcc(n){const a=ACC.find(x=>x[0]==n)||ACC[0],st=document.documentElement.style;st.setProperty('--cd',a[1]);st.setProperty('--cl',a[2]);a[3]?st.setProperty('--onl',a[3]):st.removeProperty('--onl')}
+const noTerm=()=>{document.documentElement.classList.toggle('noterm',LS('termbtn')=='0')};noTerm();
+const noTools=()=>{document.documentElement.classList.toggle('notools',LS('tools')=='0')};noTools();
+{const t=LS('theme');if(t)document.documentElement.dataset.theme=t;setAcc(LS('accent'))}
 // column mode: this page inside one column of the desktop split view (the outer page adds ?col=<id>)
 const COL=parent!==window&&new URLSearchParams(location.search).get('col');if(COL)document.documentElement.classList.add('col');if(COL=='agp')document.documentElement.classList.add('agpm')
 // /deck without its slash would send every relative api/ call past the deck: add it before anything loads
@@ -626,12 +628,12 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 <script src="vendor/purify.min.js"></script>
 <script>
 const clean=t=>(t||'').replace(/[\u2010-\u2015\u2212]/g,'-').replace(/[^A-Za-z0-9_-]/g,'');
-let TOK=clean(localStorage.getItem('deck')),TS=null;// TS: on the Tailscale route (passkeys); null until boot() knows
+let TOK=clean(LS('deck')),TS=null;// TS: on the Tailscale route (passkeys); null until boot() knows
 const $=id=>document.getElementById(id),esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // connection state: 2+ failed rounds show the banner; timers wait out a growing backoff (see tick)
 let fails=0,retryAt=0;const net=ok=>{if(ok){fails=0;retryAt=0}else if(Date.now()>=retryAt){fails++;retryAt=Date.now()+[1,2,5,10,15][Math.min(fails,5)-1]*1e3}$('off').hidden=fails<2};
 async function api(p,b,ms=2e4){let r;const av=p.startsWith('/api/aiva/');try{r=await fetch(p.replace(/^\//,''),{method:b?'POST':'GET',headers:{'X-Deck-Token':TOK,'Content-Type':'application/json'},body:b?JSON.stringify(b):undefined,signal:AbortSignal.timeout?AbortSignal.timeout(ms):undefined})}catch(e){net(0);throw Object.assign(e,{st:0})}
- if(r.status>=502&&r.status<=504&&!av){net(0);throw Object.assign(new Error(r.status),{st:r.status})}net(1);if(r.status==401){if(TS!==false){if(TS)lock();throw new Error('401')}localStorage.removeItem('deck');alert('Token not accepted. Paste it again.');location.reload()}if(r.status==409){const e=new Error('409');e.reason=(await r.json().catch(()=>({}))).error||'The screen changed.';throw e}if(!r.ok)throw Object.assign(new Error(r.status),{st:r.status},(av||/^\/api\/(ssh|connections)\//.test(p)||p=='/api/login')&&{reason:(await r.json().catch(()=>({}))).error});return r.json()}
+ if(r.status>=502&&r.status<=504&&!av){net(0);throw Object.assign(new Error(r.status),{st:r.status})}net(1);if(r.status==401){if(TS!==false){if(TS)lock();throw new Error('401')}LS('deck',null);alert('Token not accepted. Paste it again.');location.reload()}if(r.status==409){const e=new Error('409');e.reason=(await r.json().catch(()=>({}))).error||'The screen changed.';throw e}if(!r.ok)throw Object.assign(new Error(r.status),{st:r.status},(av||/^\/api\/(ssh|connections)\//.test(p)||p=='/api/login')&&{reason:(await r.json().catch(()=>({}))).error});return r.json()}
 let cur=null,term=false,live=[],sessionsReady=false,SSH={hosts:[],terms:[],chats:[]};// SSH: saved and throwaway hosts, open SSH terminals and remote Claude chats, from /api/sessions
 // a live chat by pane: the Mac's own (live), or one on a server (SSH.chats, listed only in the SSH section); RH: a chat's server, '' for the Mac's and for SSH terminals
 const chatOf=p=>p&&(live.find(x=>x.pane==p)||(SSH.chats||[]).find(x=>x.pane==p)),RH=s=>s&&!s.ssh&&s.host||'',hq=(c='?')=>RH(cur)?c+'host='+encodeURIComponent(cur.host):'';// hq: session routes read a server's transcript
@@ -640,7 +642,7 @@ let inSplit=false,OPEN=new Set();// the outer page: split view on, and the panes
 if(COL)for(const r of document.styleSheets[0].cssRules)if(r.media&&/^\(min-width: ?700px\)$/.test(r.conditionText))r.media.appendMedium('all');
 const ago=t=>{const m=Math.round((Date.now()/1000-t)/60);return m<2?'now':m<90?m+'m':m<2000?Math.round(m/60)+'h':Math.round(m/1440)+'d'};
 // each device has an id and a name, so a notice skips only the device that's looking at the chat, and a test reports per device
-const DEV=(()=>{const r=()=>Math.random().toString(36).slice(2,12)+Math.random().toString(36).slice(2,12);try{let d=localStorage.getItem('dev');if(!d)localStorage.setItem('dev',d=r());return d}catch(e){return r()}})();
+const DEV=(()=>{const r=()=>Math.random().toString(36).slice(2,12)+Math.random().toString(36).slice(2,12);let d=LS('dev');if(!d)LS('dev',d=r());return d})();
 const DNAME=(()=>{const u=navigator.userAgent,os=/iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows':'Linux',
  b=/Edg\//.test(u)?'Edge':/Firefox\//.test(u)?'Firefox':/Chrome\//.test(u)?'Chrome':'Safari',app=matchMedia('(display-mode: standalone)').matches||navigator.standalone;return os+' ('+b+(app?' app':'')+')'})();
 let CFG={home:'~',root:'~',engines:[]};// replaced by /api/config, which is asked again every 5 s until it answers
@@ -659,7 +661,14 @@ const tile=(p,big)=>`<i class="tl${big?' big':''}" style="--h:${hue(p)}">${esc(i
 function groups(a){const g={};a.forEach(x=>{const p=proj(x.cwd),o=g[p]??={p,n:0,t:0,w:0};o.n++;o.t=Math.max(o.t,x.mtime);if(x.working)o.w++});return Object.values(g).sort((a,b)=>(a.p=='Other')-(b.p=='Other')||b.t-a.t)}
 const prow=g=>{const lv=live.filter(x=>proj(x.cwd)==g.p).length;return`<button class=prow data-p="${esc(g.p)}">${tile(g.p)}<span><b>${esc(g.p)}</b><small>${g.n} chat${g.n>1?'s':''} · ${ago(g.t)}</small></span>${lv?`<em class=lvp>${lv} live</em>`:''}${MORE}</button>`};
 const stc=s=>['','done','needs'][rank(s)]||(s.working?'work':'idle');
-const SPL='<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round><rect x=3 y=4 width=18 height=16 rx=2.5 /><path d="M12 4v16"/></svg>';
+// icons: one stroke style (SVG), drawn once (IC)
+const SVG=d=>`<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round>${d}</svg>`;
+const IC={projects:SVG('<path d="M3 7.5a2 2 0 0 1 2-2h4l2 2.2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),scheduled:SVG('<circle cx=12 cy=12 r=8.5 /><path d="M12 7.5V12l3 2"/>'),
+ artifacts:SVG('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>'),chat:SVG('<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-8l-5 4v-4H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z"/>'),
+ pin:SVG('<path d="M9 3.5h6l-1 6.5 3.5 3.5h-11L10 10z"/><path d="M12 13.5V21"/>'),archive:SVG('<rect x=3 y=4 width=18 height=5 rx=1.5 /><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>'),
+ split:SVG('<rect x=3 y=4 width=18 height=16 rx=2.5 /><path d="M12 4v16"/>'),side:SVG('<rect x=3 y=4 width=18 height=16 rx=2.5 /><path d="M9 4v16"/>'),
+ file:SVG('<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>'),table:SVG('<rect x=4 y=5 width=16 height=14 rx=2 /><path d="M4 10h16M10 10v9"/>')};
+const FILE=IC.file;
 const sessionOrder=(a,b)=>rank(b)-rank(a)||Number(!!b.working)-Number(!!a.working)||b.mtime-a.mtime;
 const stateName=s=>rank(s)==2?'Needs you':rank(s)==1?'New reply':s.working?'Working':'Idle';
 const PRT={pending:'checks running',failing:'checks failing',passing:'checks passing',none:'no checks'};
@@ -672,7 +681,7 @@ const crowL=(s,r)=>{
  const mv=s.move&&!s.working;
  return `<button class="crow lv${cur&&cur.pane==s.pane||OPEN.has(s.pane)?' cur':''}" data-pane="${esc(s.pane)}" title="${mv?title+' · '+meta.replace(/<[^>]*>/g,''):title}">
   <i class="sc ${stc(s)}" aria-hidden=true></i><span><b>${title}</b><small>${k||s.working||mv?`<span class=state><strong class="${stc(s)}">${stateName(s)}</strong> · </span>`:''}${mv?`<span class=move>${esc(s.move)}</span>`:bgMark(s)+meta}</small></span>
-  ${prChip(s)}${inSplit&&!OPEN.has(s.pane)?`<i class=ncol title="Open in a new column">${SPL}</i>`:''}${MORE}</button>`
+  ${prChip(s)}${inSplit&&!OPEN.has(s.pane)?`<i class=ncol title="Open in a new column">${IC.split}</i>`:''}${MORE}</button>`
 };
 function activeSection(chats,waiting){
  if(!chats.length)return '';
@@ -708,12 +717,12 @@ const btOk=()=>!!(cur&&cur.session&&cur.pane&&!cur.agent&&!cur.aiva&&!cur.ro&&!c
 const sq=t=>t.replace(/\s+/g,' ').trim();
 function bpDraw(){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1],last=v===C[C.length-1];
  BT.pend=BT.pend.filter(p=>Date.now()-p.at<18e5&&!C.some(c=>c.items.some(i=>sq(i.q)==p.q)));// shown until its answer is in the transcript
- $('bpt').innerHTML=C.length>1?C.map(c=>`<button type=button class="chip${c===v?' on':''}" data-b="${esc(c.id)}">${esc(c.items[0]?.q||'Side chat')}</button>`).join(''):'';
+ put($('bpt'),C.length>1?C.map(c=>`<button type=button class="chip${c===v?' on':''}" data-b="${esc(c.id)}">${esc(c.items[0]?.q||'Side chat')}</button>`).join(''):'');
  const qa=(q,a)=>`<div class=u>${esc(q)}</div>`+a;
  const h=(v?v.items.map(i=>qa(i.q,`<div class=a>${i.a?md(i.a,1):'<span class=bpw>No answer. Ask again, or look in the terminal.</span>'}</div>`)).join(''):'')+
   BT.pend.filter(p=>p.id?p.id==v?.id:last).map(p=>qa(p.q,`<div class="a bpw">${Date.now()-p.at>(p.id?9e5:18e4)?'No answer yet. Check the terminal.':p.id?'Working in the background… Subagents shows its progress.':'Answering…'}</div>`)).join('');
  const L=v&&v.items[v.items.length-1],act=L&&L.a&&!BT.pend.some(p=>p.id?p.id==v.id:last)?`<div class=bpx><button type=button class=chip data-x=copy title="Copy this answer to this device">Copy</button><button type=button class=chip data-x=send title="Send this question and answer to the chat">Send to chat</button><button type=button class=chip data-x=fork title="A background agent follows this up, with full tools">Fork</button></div>`:'';
- const l=$('bpl'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;l.innerHTML=h?h+act:'<div class=none>Ask about this chat. Claude carries on with its work, and the question shows in the terminal\'s side panel too.</div>';if(end)l.scrollTop=l.scrollHeight}
+ const l=$('bpl'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;if(put(l,h?h+act:'<div class=none>Ask about this chat. Claude carries on with its work, and the question shows in the terminal\'s side panel too.</div>')&&end)l.scrollTop=l.scrollHeight}
 async function bpLoad(){if(!bOpen||!btOk())return;const me=cur;BT.t=Date.now();let d;try{d=await api('/api/btw/'+me.session+'?pane='+encodeURIComponent(me.pane)+hq('&'))}catch(e){return}if(cur!==me||!bOpen)return;BT.chats=d.chats||[];BT.panel=d.panel;bpDraw()}
 function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');if(!matchMedia('(min-width:1000px)').matches)$('scrim').classList.add('on');bpLoad();bpIn();setTimeout(()=>$('bpa').focus(),50)}
 const bpIn=()=>{fit($('bpa'));$('bpg').disabled=!sq($('bpa').value)||!!BT.busy};
@@ -732,12 +741,12 @@ async function bpAct(x,b){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.lengt
  catch(e){toast(e.reason||'That didn\'t work.');b.disabled=false}finally{BT.busy=0}}
 $('bpl').onclick=e=>{const b=e.target.closest('[data-x]');if(b)bpAct(b.dataset.x,b)};
 $('bpt').onclick=e=>{const b=e.target.closest('[data-b]');if(b){BT.view=b.dataset.b;bpDraw()}};
-setInterval(()=>{const ok=btOk();$('btb').hidden=!ok;if(bOpen&&(!ok||cur.session!==BT.s))return bpHide();if(bOpen&&!document.hidden&&Date.now()-BT.t>2500)bpLoad()},1e3);
+setInterval(()=>{const ok=btOk();$('btb').hidden=!ok;if(bOpen&&(!ok||cur.session!==BT.s))return bpHide();if(bOpen&&Date.now()-BT.t>2500)tick(bpLoad)},1e3);
 /* subagents of the open chat: a right-hand panel (swipe in from the right edge, or the header button), running first */
 let rOpen=false,rpAll=[],rpT=0,rpS=null;
 function rpDraw(){const top=kidsOf(rpAll,null),R=top.filter(a=>a.running),F=top.filter(a=>!a.running);const A=rpAll.filter(a=>!a.group);$('rps').textContent=A.length?`${A.filter(a=>a.running).length} running of ${A.length}`:'';
- $('rpl').innerHTML=rpAll.length?`<section><div class=sec>Running<span>${R.length||''}</span></div><div class="card agc2">${agentRows(R,rpAll)||'<div class=none>Nothing running now.</div>'}</div></section>`+
-  (F.length?`<section><div class=sec>Finished<span>${F.length}</span></div><div class="card agc2">${agentRows(F,rpAll)}</div></section>`:''):'<div class=none>No subagents in this chat yet.</div>'}
+ put($('rpl'),rpAll.length?`<section><div class=sec>Running<span>${R.length||''}</span></div><div class="card agc2">${agentRows(R,rpAll)||'<div class=none>Nothing running now.</div>'}</div></section>`+
+  (F.length?`<section><div class=sec>Finished<span>${F.length}</span></div><div class="card agc2">${agentRows(F,rpAll)}</div></section>`:''):'<div class=none>No subagents in this chat yet.</div>')}
 async function rpLoad(){if(!cur||!cur.session)return;const me=cur;let d;try{d=await api('/api/info/'+cur.session+hq())}catch(e){return}if(cur!==me)return;rpS=me.session;rpAll=d.agents||[];rpBadge();if(rOpen)rpDraw()}
 function rpBadge(){const n=rpAll.filter(a=>a.running&&!a.group).length,b=$('sbn');$('sab').hidden=!cur||!cur.session||cur.agent||!rpAll.length;b.hidden=!n;b.textContent=n}
 const rpReset=()=>{const r=$('rp'),c=$('scrim');r.classList.remove('drag');c.classList.remove('drag');r.style.transform=c.style.opacity=''};// never leave a half-finished drag behind
@@ -745,7 +754,7 @@ function openRP(){if(!cur||!cur.session)return;if(bOpen)bpHide();rpReset();rOpen
 function closeRP(){rpReset();rOpen=false;$('rp').classList.remove('on');$('scrim').classList.remove('on')}
 $('sab').onclick=openRP;$('rpx').onclick=closeRP;
 $('rpl').addEventListener('click',e=>agTap(e,rpDraw));
-setInterval(()=>{if(!cur||!cur.session){$('sab').hidden=true;return}if(cur.session!==rpS){rpS=cur.session;rpAll=[];rpT=0}if(!document.hidden&&(rOpen?Date.now()-rpT>3e3:Date.now()-rpT>15e3)){rpT=Date.now();rpLoad()}rpBadge()},1e3);
+setInterval(()=>{if(!cur||!cur.session){$('sab').hidden=true;return}if(cur.session!==rpS){rpS=cur.session;rpAll=[];rpT=0}if(!document.hidden&&(rOpen?Date.now()-rpT>3e3:Date.now()-rpT>15e3)){rpT=Date.now();tick(rpLoad)}rpBadge()},1e3);
 $('dl').onclick=e=>{const b=e.target.closest('button');if(!b)return;
  if(e.target.closest('.rmn'))return rowMenu(b);
  if(b.dataset.aiva)return openAiva();
@@ -760,7 +769,7 @@ $('dl').onclick=e=>{const b=e.target.closest('button');if(!b)return;
  if(b.classList.contains('pnew')){closeMenu();return newChat(b.dataset.c)}
  stack=[];if(b.dataset.pane){const s=chatOf(b.dataset.pane);closeMenu();if(s)open_(s);return}
  if(b.dataset.h){closeMenu();pickup(b.dataset.h,b.dataset.c,b.querySelector('b').textContent)}};
-function settings(){closeMenu();let a='Blue';try{a=localStorage.getItem('accent')||'Blue'}catch(e){}const lt=document.documentElement.dataset.theme=='light'||(!document.documentElement.dataset.theme&&matchMedia('(prefers-color-scheme: light)').matches);
+function settings(){closeMenu();let a='Blue';a=LS('accent')||'Blue';const lt=document.documentElement.dataset.theme=='light'||(!document.documentElement.dataset.theme&&matchMedia('(prefers-color-scheme: light)').matches);
  sb.innerHTML=`<h2>Settings</h2><div class=sg><div class=lbl>Appearance</div><div class=srow><span>Theme</span><div class=seg id=seg><button data-t="">System</button><button data-t=light>Light</button><button data-t=dark>Dark</button></div></div>
  <div class="srow col"><span>Accent colour</span><div class=sw id=sw>${ACC.map(x=>`<button data-a="${x[0]}" aria-label="${x[0]}" title="${x[0]}" aria-pressed=${x[0]==a} style="background:${lt?x[2]:x[1]}"></button>`).join('')}</div></div>
  <div class=srow><span style="white-space:nowrap">Tool calls</span><div class=seg id=stl>${['Show','Hide'].map((x,i)=>`<button data-v=${1-i} aria-pressed=${!document.documentElement.classList.contains('notools')==!i}>${x}</button>`).join('')}</div></div>
@@ -805,7 +814,7 @@ async function cxUI(){const el=$('ccxb');if(!el)return;let d;try{d=await api('/a
   :`<button class=srow id=cxi><span>Sign in to ChatGPT</span><i>›</i></button><small class=orn>Run Codex chats on your ChatGPT plan.</small><div id=cxf></div>`;if(FL&&FL.kind=='codex')flowDraw(1)}
 async function flowGo(kind,body){try{await api(`/api/connections/${kind}/signin`,body||{})}catch(x){if(x.message!='409')return toast(x.reason||'Couldn’t start the sign-in. Try again.')}// 409: one is running already, so show it
  FL={kind,key:''};await flowPoll();$('sbody').querySelector('.flw')?.scrollIntoView({block:'nearest',behavior:'smooth'})}
-async function flowPoll(){const f=FL;if(!f)return;clearTimeout(f.t);let d;try{d=await api(`/api/connections/${f.kind}/signin`)}catch(x){d=x.st==404?{step:'gone'}:null}if(FL!==f)return;
+async function flowPoll(){const f=FL;if(!f)return;clearTimeout(f.t);if(document.hidden)return f.t=setTimeout(flowPoll,1500);let d;try{d=await api(`/api/connections/${f.kind}/signin`)}catch(x){d=x.st==404?{step:'gone'}:null}if(FL!==f)return;
  if(d){f.d=d;flowDraw()}if(d&&/^(done|gone)$/.test(d.step)){FL=null;if(d.step=='done')toast(f.kind=='codex'?'Signed in to ChatGPT.':f.kind=='claude-token'?'Account added.':'Signed in again.');return f.kind=='codex'?cxUI():ccUI()}
  if(!d||d.step!='error')f.t=setTimeout(flowPoll,1500)}
 function flowDraw(force){const f=FL,el=f&&$(f.kind=='codex'?'cxf':'ccf');if(!el)return;const d=f.d||{step:'working'},k=JSON.stringify(d);if(k===f.key&&!force&&el.firstChild)return;f.key=k;
@@ -836,9 +845,9 @@ const codeRow=b=>`<div class=lr><input placeholder="Paste the code" autocomplete
 $('sbody').addEventListener('click',e=>{const t=e.target,th=t.closest('#seg [data-t]');if(th){theme(th.dataset.t);const de=document.documentElement,lt=de.dataset.theme=='light'||(!de.dataset.theme&&matchMedia('(prefers-color-scheme: light)').matches);return $('sw')&&$('sw').querySelectorAll('button').forEach(b=>{const x=ACC.find(a=>a[0]==b.dataset.a);b.style.background=lt?x[2]:x[1]})}
  const tm=t.closest('#stm [data-m]');if(tm)return avTmSet(tm.dataset.m);
  const lc=t.closest('#sloc [data-v]');if(lc){locSet(lc.dataset.v=='1');if(lc.dataset.v=='1')locSend(1);return $('sloc').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===lc))}
- const tt=t.closest('#stl [data-v]');if(tt){try{tt.dataset.v=='1'?localStorage.removeItem('tools'):localStorage.setItem('tools','0')}catch(x){}noTools();if(cur)cur.key='';draw();return $('stl').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===tt))}
- const tb=t.closest('#stv [data-v]');if(tb){try{tb.dataset.v=='1'?localStorage.removeItem('termbtn'):localStorage.setItem('termbtn','0')}catch(x){}noTerm();if(term&&tb.dataset.v=='0')$('tv').click();return $('stv').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===tb))}
- const ac=t.closest('#sw [data-a]');if(ac){try{ac.dataset.a=='Blue'?localStorage.removeItem('accent'):localStorage.setItem('accent',ac.dataset.a)}catch(x){}setAcc(ac.dataset.a);return $('sw').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===ac))}
+ const tt=t.closest('#stl [data-v]');if(tt){LS('tools',tt.dataset.v=='1'?null:'0');noTools();if(cur)cur.key='';draw();return $('stl').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===tt))}
+ const tb=t.closest('#stv [data-v]');if(tb){LS('termbtn',tb.dataset.v=='1'?null:'0');noTerm();if(term&&tb.dataset.v=='0')$('tv').click();return $('stv').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===tb))}
+ const ac=t.closest('#sw [data-a]');if(ac){LS('accent',ac.dataset.a=='Blue'?null:ac.dataset.a);setAcc(ac.dataset.a);return $('sw').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===ac))}
  if(t.closest('#orc'))return api('/api/openrouter/start',{}).then(d=>{(window.top||window).location.href=d.url},()=>toast('Couldn’t start connecting to OpenRouter. Try again.'));
  if(t.closest('#ord')){if(!confirm('Disconnect OpenRouter? Chats on it stop working until you connect again.'))return;return api('/api/openrouter/disconnect',{}).then(()=>{orUI();toast('Disconnected. Delete the key at openrouter.ai/keys too.')},()=>toast('Couldn’t disconnect. Try again.'))}
  if(t.closest('#pf'))return pfClick(e);if(t.closest('#spk'))return passkeys(1);if(t.closest('#ssiri'))return siri(1);if(t.closest('#sso'))au('logout',{}).then(()=>au('state')).then(lock)});
@@ -894,14 +903,10 @@ function chooseRow(e,rows,first=false){
  const b=rows[e.key=='ArrowDown'?(at+1)%rows.length:at<1?rows.length-1:at-1];
  b.classList.add('keypick');b.scrollIntoView({block:'nearest'});return true
 }
-const theme=t=>{try{t?localStorage.setItem('theme',t):localStorage.removeItem('theme')}catch(e){}t?document.documentElement.dataset.theme=t:delete document.documentElement.dataset.theme;$('seg')&&$('seg').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t==t))};
+const theme=t=>{LS('theme',t||null);t?document.documentElement.dataset.theme=t:delete document.documentElement.dataset.theme;$('seg')&&$('seg').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.t==t))};
 theme(document.documentElement.dataset.theme||'');
 /* sidebar: nav rows, pins and archive. Pins and archive live on the Mac (/api/prefs), so phone and desktop agree; a split-view column uses
    the outer page's. Other pages plug in through window.NAV, navDot, pinToggle, isPinned and openPin (a NAV row shows once window.open<Id> exists) */
-const SVG=d=>`<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round>${d}</svg>`;
-const IC={projects:SVG('<path d="M3 7.5a2 2 0 0 1 2-2h4l2 2.2h8a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>'),scheduled:SVG('<circle cx=12 cy=12 r=8.5 /><path d="M12 7.5V12l3 2"/>'),
- artifacts:SVG('<path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/>'),chat:SVG('<path d="M5 5h14a1.5 1.5 0 0 1 1.5 1.5v9A1.5 1.5 0 0 1 19 17h-8l-5 4v-4H5a1.5 1.5 0 0 1-1.5-1.5v-9A1.5 1.5 0 0 1 5 5z"/>'),
- pin:SVG('<path d="M9 3.5h6l-1 6.5 3.5 3.5h-11L10 10z"/><path d="M12 13.5V21"/>'),archive:SVG('<rect x=3 y=4 width=18 height=5 rx=1.5 /><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/>')};
 const MORE='<i class=rmn title="Pin or archive">⋯</i>';
 window.openSessions=()=>$('overview').click();
 window.NAV=[{id:'sessions',label:'Sessions',icon:SVG('<path d="M3 7l9-4 9 4-9 4zm0 5 9 4 9-4M3 17l9 4 9-4"/>'),open:openSessions},{id:'projects',label:'Projects',icon:IC.projects,open:()=>openProjects()},{id:'scheduled',label:'Schedule',icon:IC.scheduled,open:()=>openScheduled()},
@@ -909,7 +914,7 @@ window.NAV=[{id:'sessions',label:'Sessions',icon:SVG('<path d="M3 7l9-4 9 4-9 4z
 const DOTS={};window.navDot=(id,on)=>{DOTS[id]=!!on;if(dOpen)drawMenu()};
 const navHTML=()=>`<div class=nav>${NAV.map(x=>`<button class=nrow ${x.id=='sessions'&&!(inSplit?COLS[FOC]?.x:cur)?'aria-current=page':''} data-nav="${esc(x.id)}">${x.icon}<span>${esc(x.label)}</span>${DOTS[x.id]?'<i class=ndot></i>':''}</button>`).join('')}</div>`;
 let PREFS={pins:[],archived:[],archivedProjects:[]},ARC=new Set(),pfAt=0;
-async function prefs(b){try{const d=await api('/api/prefs',b);PREFS=d;ARC=new Set(d.archived);pfAt=Date.now();if(dOpen)drawMenu(1);if(!cur)drawHub();return true}catch(e){if(b)toast('Couldn\'t save that. Try again.');return false}}
+async function prefs(b){try{const d=await api('/api/prefs',b);PREFS=d;ARC=new Set(d.archived);pfAt=Date.now();if(dOpen)drawMenu();if(!cur)drawHub();return true}catch(e){if(b)toast('Couldn\'t save that. Try again.');return false}}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)pfAt=0});// back on this device: catch up with changes made on another
 function isArc(id){return ARC.has(id)}function arcP(p){return PREFS.archivedProjects.includes(p)}
 window.isPinned=(t,id)=>PREFS.pins.some(p=>p.type==t&&p.id==id);
@@ -1040,7 +1045,7 @@ $('main').addEventListener('click',e=>{
 $('overview').onclick=()=>{
  closeMenu();stack=[];nav={v:'root'};setQ();drawMenu(1);
  // Remember an explicit visit to Sessions. Startup also calls home() before restoring a chat.
- try{localStorage.removeItem('last')}catch(e){}
+ LS('last',null)
  if(inSplit){const c=COLS[FOC];c.x=null;colShow(c);colSave();colUI()}
  else {home();if(dOpen)drawMenu()}
 };
@@ -1080,7 +1085,7 @@ function effOpts(){const e=$('oe');if(!e)return;const v=e.value,no=eng=='openrou
  const l=no?[]:['low','medium','high','xhigh','max'];
  e.innerHTML=[['','Default'],...l.map(i=>[i,EFF[i]||i])].map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('');e.value=l.includes(v)?v:''}
 function modelOpts(){const m=$('om'),a=$('oac');if(!m)return;m.onchange=effOpts;m.parentNode.style.gridColumn=eng=='openrouter'?'1/-1':'';// room for the price
- if(eng=='openrouter'){m.innerHTML='<option value="">Loading models…</option>';m.closest('details').open=true;orModels().then(d=>{if(eng!='openrouter'||$('om')!==m)return;let v='';try{v=localStorage.getItem('ormodel')||''}catch(e){}// the last one this device used
+ if(eng=='openrouter'){m.innerHTML='<option value="">Loading models…</option>';m.closest('details').open=true;orModels().then(d=>{if(eng!='openrouter'||$('om')!==m)return;let v='';v=LS('ormodel')||''// the last one this device used
   m.innerHTML=d.models.map(x=>`<option value="${esc(x.id)}">${esc(x.name)} · $${ppm(x.in)}/$${ppm(x.out)}</option>`).join('')||'<option value="">OpenRouter didn’t list any models</option>';m.value=d.models.some(x=>x.id==v)?v:d.default},()=>{if($('om')===m)m.innerHTML='<option value="">Couldn’t load OpenRouter’s models</option>'});return effOpts()}
  if(eng=='codex'){const v=m.value,C=CFG.codex||[];m.innerHTML=[['','Default'],...C.map(x=>[x.id,x.name])].map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('');m.value=C.some(x=>x.id==v)?v:'';return effOpts()}const ls=eng=='rotate'&&$('acw')?(a&&a.value?[MODS[a.value]]:Object.values(MODS)).filter(Boolean):[];// a server's rclaude: not the Mac's accounts
  let o=[['opus','Opus'],['sonnet','Sonnet'],['haiku','Haiku']];// no account lists: Claude Code's own names
@@ -1088,13 +1093,13 @@ function modelOpts(){const m=$('om'),a=$('oac');if(!m)return;m.onchange=effOpts;
   const top={};ok.filter(i=>!/\d{8}$/.test(i)).forEach(i=>{const f=i.split('-')[1];top[f]=top[f]||i});
   o=Object.keys(top).sort((x,y)=>(MFAM.indexOf(x)+1||99)-(MFAM.indexOf(y)+1||99)).map(f=>[top[f],mName(top[f])])}
  const v=m.value;m.innerHTML=[['','Default'],...o].map(([v,t])=>`<option value="${esc(v)}">${esc(t)}</option>`).join('');m.value=o.some(x=>x[0]==v)?v:'';effOpts()}
-async function loadAccounts(){let a=[],k='';try{const d=await api('/api/accounts');a=d.accounts||[];MODS=d.models||{}}catch(e){}const s=$('oac');if(!s)return;try{k=localStorage.getItem('acct')||''}catch(e){}// rclaude --account: limited plans can't start pinned
+async function loadAccounts(){let a=[],k='';try{const d=await api('/api/accounts');a=d.accounts||[];MODS=d.models||{}}catch(e){}const s=$('oac');if(!s)return;k=LS('acct')||''// rclaude --account: limited plans can't start pinned
  s.innerHTML='<option value="">Automatic</option>'+a.map(x=>{const ok=x.status=='available';return`<option value="${esc(x.name)}"${ok?'':' disabled'}>${esc(x.name)} · ${ok?'available':'limited'+(x.until?' until '+esc(x.until):'')}${x.models?' · limited for '+esc(x.models):''} · 5h ${esc(x.h5)} · wk ${esc(x.week)}</option>`}).join('');
- if(a.some(x=>x.name==k&&x.status=='available'))s.value=k;s.onchange=()=>{modelOpts();try{s.value?localStorage.setItem('acct',s.value):localStorage.removeItem('acct')}catch(e){}};modelOpts()}
+ if(a.some(x=>x.name==k&&x.status=='available'))s.value=k;s.onchange=()=>{modelOpts();LS('acct',s.value||null)};modelOpts()}
 let eng='';sb.onclick=e=>{const b=e.target.closest('[data-e]');if(b){eng=b.dataset.e;sb.querySelectorAll('[data-e]').forEach(x=>x.setAttribute('aria-pressed',x===b));if($('acw'))$('acw').hidden=eng!='rotate';modelOpts()}};
 async function launch(cwd,resume,o={}){const R=o.host,a=!R&&eng=='rotate'&&$('oac')?$('oac').value:'',B=[...sb.querySelectorAll('button')].filter(b=>!b.disabled);let d;// o.host: on that server (/api/ssh/rnew)
  if(launch.on)return;if(resume&&eng=='codex')return toast('Codex can\'t resume a Claude chat. Choose a Claude engine to resume it.');
- if(!R&&eng=='openrouter'){if(CFG.engines.some(e=>e.id=='openrouter'&&e.ready===false))return toast('OpenRouter isn\'t connected. Connect it in Settings.');try{o.model&&localStorage.setItem('ormodel',o.model)}catch(e){}}launch.on=1;
+ if(!R&&eng=='openrouter'){if(CFG.engines.some(e=>e.id=='openrouter'&&e.ready===false))return toast('OpenRouter isn\'t connected. Connect it in Settings.');o.model&&LS('ormodel',o.model)}launch.on=1;
  const action=$(o.fork?'gofk':resume?'gor':'gof'),label=action?.firstChild;
  const original=label?.textContent;
  if(label)label.textContent=o.fork?'Forking…':resume?'Resuming…':'Starting…';
@@ -1131,12 +1136,11 @@ function chatOpts(r){return sel('op','Permissions',PERMO.map(([v,t])=>[v,v=='byp
  sel('oe','Effort',[['','Default'],['low','Low'],['medium','Medium'],['high','High'],['xhigh','Extra high'],['max','Max']])+
  `<div><label class=lbl for=on>Name</label><input id=on type=text maxlength=60 autocomplete=off placeholder="Optional"></div></div>${r?'':'<label class=ck style="margin-top:8px"><input type=checkbox id=ow disabled> New git worktree (fresh chats only)</label>'}</details>`}
 const optVals=()=>({perm:$('op').value,model:$('om').value,effort:$('oe').value,name:$('on').value.trim(),worktree:!!$('ow')&&$('ow').checked});
-function open_(s){const was=rank(s);termSet(false);s.login=null;if(!s.aiva)AV.cf=null;cur=s;prUI();$('title').tabIndex=0;$('title').setAttribute('role','button');$('title').title='Chat details';waitingUI();$('back').hidden=!stack.length&&!s.aiva;$('mb').hidden=!!stack.length||!!s.aiva;document.body.classList.toggle('aiva',!!s.aiva);document.body.classList.toggle('sshv',!!s.ssh);sshUI();agT=0;if(s.pane)try{localStorage.setItem('last',s.pane)}catch(e){};$('title').textContent=s.title||s.name;$('foot').hidden=!!s.ro;$('tv').hidden=!!s.ro||!!s.agent;busy=!!s.working;$('sug').hidden=true;if(s.aiva)$('ta').placeholder='Message Aiva';$('main').dataset.s='';cur.key='';menuKey=loginKey='';$('menu').hidden=$('login').hidden=true;const ro=!!s.ro&&!s.agent;$('stats').hidden=ro||!statsOpen;$('status').hidden=ro;loadDraft();poll();$('main').innerHTML='<div class=h>Loading…</div>';catchUp(s,was);if(s.ssh)return termSet(true);if(!s.aiva)return draw();requestAnimationFrame(()=>requestAnimationFrame(()=>cur===s&&draw()));tick(avLoad)}// Aiva's is painted after the layout settles, or the resize keeping the bottom line in place scrolls it back up
+function open_(s){const was=rank(s);termSet(false);s.login=null;if(!s.aiva)AV.cf=null;cur=s;prUI();$('title').tabIndex=0;$('title').setAttribute('role','button');$('title').title='Chat details';waitingUI();$('back').hidden=!stack.length&&!s.aiva;$('mb').hidden=!!stack.length||!!s.aiva;document.body.classList.toggle('aiva',!!s.aiva);document.body.classList.toggle('sshv',!!s.ssh);sshUI();agT=0;if(s.pane)LS('last',s.pane);$('title').textContent=s.title||s.name;$('foot').hidden=!!s.ro;$('tv').hidden=!!s.ro||!!s.agent;busy=!!s.working;$('sug').hidden=true;if(s.aiva)$('ta').placeholder='Message Aiva';$('main').dataset.s='';cur.key='';menuKey=loginKey='';$('menu').hidden=$('login').hidden=true;const ro=!!s.ro&&!s.agent;$('stats').hidden=ro||!statsOpen;$('status').hidden=ro;loadDraft();poll();$('main').innerHTML='<div class=h>Loading…</div>';catchUp(s,was);if(s.ssh)return termSet(true);if(!s.aiva)return draw();requestAnimationFrame(()=>requestAnimationFrame(()=>cur===s&&draw()));tick(avLoad)}// Aiva's is painted after the layout settles, or the resize keeping the bottom line in place scrolls it back up
 let stack=[];$('back').onclick=()=>{if(cur&&cur.aiva&&!stack.length){home();return COL||openMenu()}$('menu').hidden=$('login').hidden=true;menuKey=loginKey='';const p=stack.pop();if(p)open_(p)};
 const tok=n=>(n=n||0)>=1e6?(n/1e6).toFixed(1)+'M':n>=1e4?Math.round(n/1e3)+'k':n>=1e3?(n/1e3).toFixed(1)+'k':String(n);
 const dur=(a,b)=>{const s=Math.max(0,Math.round(((b?new Date(b):Date.now())-new Date(a))/1000));return s<60?s+'s':s<3600?Math.floor(s/60)+'m '+s%60+'s':s<172800?Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m':Math.round(s/86400)+' days'};
 const when=t=>t?new Date(t).toLocaleString([],{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'unknown';
-const mb=b=>b>1048576?(b/1048576).toFixed(1)+' MB':Math.round(b/1024)+' KB';
 const pk=(id,t,c)=>`<button class="pick ctr${c?' '+c:''}" id=${id}>${t}</button>`;// a sheet's action button (c: red)
 const drow=(k,v)=>v==null||v===''?'':`<dt>${k}</dt><dd>${v}</dd>`;
 /* a Workflow run's row (group) isn't an agent, so counts leave it out */
@@ -1160,7 +1164,7 @@ async function showInfo(){if(cur&&cur.ssh)return sshMenu();if(!cur||(!cur.sessio
  sb.innerHTML=`<h2>${esc(cur.title||'Chat')}</h2><small class=sub2>${esc(rel(d.cwd||cur.cwd||''))}${d.branch?' · '+esc(d.branch):''}</small><dl class=info>`+
   drow('Model',esc(cur.model||d.model||''))+drow('Plan',esc(cur.plan||'')+(cur.plan&&cur.pinned?' (pinned)':''))+drow('Context',esc(cur.ctx||''))+drow(d.running?'Running for':'Age',esc(d.running||(d.first&&d.last?dur(d.first,d.last):'')))+
   drow('Messages',d.prompts!=null?`${d.prompts} from you · ${d.replies} replies · ${d.tools} tool calls`:'')+setupRows(d.setup)+`</dl><div id=agl>${agentsBlock(d.agents||[])}</div>`+setupLog(d.setup)+`
- <details class=more2><summary>More details</summary><dl class=info>`+drow('Started',when(d.first))+drow('Last activity',when(d.last))+drow('Size',d.bytes?mb(d.bytes):'')+
+ <details class=more2><summary>More details</summary><dl class=info>`+drow('Started',when(d.first))+drow('Last activity',when(d.last))+drow('Size',d.bytes?avSize(d.bytes):'')+
   drow('Engine',esc(cur.engine||''))+drow(cur.engine=='codex'?'Codex':'Claude Code',esc(d.version||''))+drow('Window',esc(d.pane||''))+drow('Session ID',`<code>${esc(d.session)}</code>`)+drow('Transcript',d.file&&`<code>${esc(d.file)}</code>`)+`</dl></details>
  <button class="pick ctr" id=chg>Changes</button><button class="pick ctr" id=rnb>Rename…</button>`+(cur.session&&!RH(cur)?'<div class=two><button class="pick ctr" id=ipin></button><button class="pick ctr" id=iarc></button></div>':'');showSheet(-1);
  $('rnb').onclick=renameStep;$('chg').onclick=changesSheet;lifeButtons(d);procsUI();if(!cur.session||RH(cur))return;
@@ -1203,18 +1207,19 @@ $('title').onclick=()=>cur&&showInfo();
 addEventListener('click',e=>{const c=e.target.closest&&e.target.closest('[data-pr]');if(!c||!/^https:\/\/github\.com\//.test(c.dataset.pr))return;e.preventDefault();e.stopImmediatePropagation();window.open(c.dataset.pr,'_blank','noopener')},true);
 $('title').onkeydown=e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();$('title').click()}};
 sb.addEventListener('click',e=>{if(e.target.closest('#agopen')){hideSheet();rpAll=(info&&info.agents)||rpAll;openRP()}});
-setInterval(async()=>{if(sh.hidden||!$('agl')||!cur||!cur.session||cur.agent)return;const me=cur;let d;try{d=await api('/api/info/'+cur.session+hq())}catch(e){return}if(cur!==me||!$('agl'))return;info.agents=d.agents;$('agl').innerHTML=agentsBlock(d.agents||[])},3000);
+const agLoad=async()=>{const me=cur;let d;try{d=await api('/api/info/'+cur.session+hq())}catch(e){return}if(cur!==me||!$('agl'))return;info.agents=d.agents;put($('agl'),agentsBlock(d.agents||[]))};
+setInterval(()=>{if(!sh.hidden&&$('agl')&&cur&&cur.session&&!cur.agent)tick(agLoad)},3000);
 let agT=0;async function agentPoll(){if(Date.now()-agT<2500)return;agT=Date.now();const me=cur;let d;try{d=await api('/api/info/'+cur.session+hq())}catch(e){return}if(cur!==me)return;
  const all=d.agents||[],a=all.find(x=>x.id==cur.agent);if(!a)return;const st=$('status'),kids=kidsOf(all,a.id);st.hidden=false;st.classList.toggle('on',a.running);
- st.innerHTML='<span class=stx>'+(a.running?'Running':'Finished')+' · '+esc(dur(a.first,a.running?null:a.last))+' · '+tok(a.total)+' tokens</span>';
- $('stats').innerHTML='<h4>This subagent</h4>'+drow('Task',esc(a.desc||''))+drow('Type',esc(a.type||''))+drow('Model',esc(a.model||''))+drow('Started',when(a.first))+drow(a.running?'Running for':'Took',dur(a.first,a.running?null:a.last))+
-  drow('Tokens',`${tok(a.ctx)} context · ${tok(a.out)} output`)+drow('Tool calls',a.tools)+(kids.length?`<h4>Subagents it started · ${kids.filter(k=>k.running).length} running</h4><div class=agw>${agentRows(kids,all)}</div>`:'')}
+ put(st,'<span class=stx>'+(a.running?'Running':'Finished')+' · '+esc(dur(a.first,a.running?null:a.last))+' · '+tok(a.total)+' tokens</span>');
+ put($('stats'),'<h4>This subagent</h4>'+drow('Task',esc(a.desc||''))+drow('Type',esc(a.type||''))+drow('Model',esc(a.model||''))+drow('Started',when(a.first))+drow(a.running?'Running for':'Took',dur(a.first,a.running?null:a.last))+
+  drow('Tokens',`${tok(a.ctx)} context · ${tok(a.out)} output`)+drow('Tool calls',a.tools)+(kids.length?`<h4>Subagents it started · ${kids.filter(k=>k.running).length} running</h4><div class=agw>${agentRows(kids,all)}</div>`:''))}
 /* live terminal: xterm.js on /api/term/<pane>, a WebSocket to a real tmux client; the vendor files load on first use */
 let xtP;const xtLoad=()=>xtP=xtP||Promise.all(['xterm.css','xterm.js','addon-fit.js'].map(f=>new Promise((ok,no)=>{const c=f.endsWith('css'),e=document.createElement(c?'link':'script');if(c){e.rel='stylesheet';e.href='vendor/'+f}else e.src='vendor/'+f;e.onload=ok;e.onerror=()=>{xtP=null;e.remove();no()};document.head.append(e)})));
 const MOD={c:0,a:0},tkUI=()=>$('tkeys').querySelectorAll('[data-m]').forEach(b=>b.setAttribute('aria-pressed',!!MOD[b.dataset.m]));// sticky Ctrl and Alt for the next key
 const modk=s=>{if(!MOD.c&&!MOD.a)return s;if(MOD.c&&s.length==1){const k=s.toUpperCase().charCodeAt(0);s=k>63&&k<96?String.fromCharCode(k-64):s==' '?'\0':s}if(MOD.a)s='\x1b'+s;MOD.c=MOD.a=0;tkUI();return s};
 // gone(): called once the pane has closed (the deck answers 404 for it), after which it stops reconnecting
-function liveTerm(el,pane,gone){let t,fit,ws,ro,tm,n=0,off=0,fo=0,fs=0,p0;try{fs=+localStorage.getItem('termfs')}catch(e){}fs=fs||(innerWidth<700?13:14);
+function liveTerm(el,pane,gone){let t,fit,ws,ro,tm,n=0,off=0,fo=0,fs=0,p0;fs=+LS('termfs');fs=fs||(innerWidth<700?13:14);
  const send=s=>{if(ws&&ws.readyState==1)ws.send(typeof s=='string'?new TextEncoder().encode(s):s)};
  const go=()=>{if(off)return;const u=new URL(`api/term/${pane}?cols=${t.cols}&rows=${t.rows}`+(TS?'':'&tok='+TOK),location.href);u.protocol=u.protocol=='https:'?'wss:':'ws:';
   const w=ws=new WebSocket(u);w.binaryType='arraybuffer';w.onopen=()=>{n=0;w.ok=1};w.onmessage=e=>{if(typeof e.data!='string')t.write(new Uint8Array(e.data))};
@@ -1223,7 +1228,7 @@ function liveTerm(el,pane,gone){let t,fit,ws,ro,tm,n=0,off=0,fo=0,fs=0,p0;try{fs
    tm=setTimeout(go,[1,2,5][Math.min(n++,2)]*1e3)}};
  const dist=e=>Math.hypot(e.touches[0].clientX-e.touches[1].clientX,e.touches[0].clientY-e.touches[1].clientY);// pinch: font size 10..22, kept per device
  el.addEventListener('touchstart',e=>{if(e.touches.length==2)p0=[dist(e),fs]},{capture:true,passive:true});el.addEventListener('touchend',e=>{if(e.touches.length<2)p0=null},{capture:true,passive:true});
- el.addEventListener('touchmove',e=>{if(e.touches.length!=2||!p0||!t)return;e.preventDefault();e.stopPropagation();const f=Math.max(10,Math.min(22,Math.round(p0[1]*dist(e)/p0[0])));if(f!=fs){fs=t.options.fontSize=f;fit.fit();try{localStorage.setItem('termfs',f)}catch(x){}}},{capture:true,passive:false});
+ el.addEventListener('touchmove',e=>{if(e.touches.length!=2||!p0||!t)return;e.preventDefault();e.stopPropagation();const f=Math.max(10,Math.min(22,Math.round(p0[1]*dist(e)/p0[0])));if(f!=fs){fs=t.options.fontSize=f;fit.fit();LS('termfs',f)}},{capture:true,passive:false});
  xtLoad().then(()=>{if(off)return;const v=getComputedStyle(document.documentElement),c=k=>v.getPropertyValue(k).trim();
   t=new Terminal({scrollback:5000,fontSize:fs,fontFamily:'ui-monospace,SFMono-Regular,Menlo,monospace',theme:{background:c('--bg'),foreground:c('--fg'),cursor:c('--c'),cursorAccent:c('--bg'),selectionBackground:c('--l')}});
   fit=new FitAddon.FitAddon();t.loadAddon(fit);t.open(el);fit.fit();if(fo)t.focus();
@@ -1240,7 +1245,7 @@ $('tkeys').onclick=async e=>{const b=e.target.closest('button');if(!b||!LT)retur
 const imgSrc=x=>cur.session+(cur.agent?'/'+cur.agent:'');
 const md=(t,br)=>window.marked?DOMPurify.sanitize(marked.parse(t,{breaks:!!br})):lk(t);// every message's markdown goes through here (br: a newline is a line break)
 const ART=/https:\/\/claude\.ai\/(?:code\/)?artifact\/[A-Za-z0-9_-]+/;
-const artCard=(u,t)=>`<a class=art href="${u}" target=_blank rel="noopener noreferrer"><i class=arti><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linejoin=round><path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9z"/></svg></i><span><b>${esc(t||'Artifact')}</b><small>Artifact · open in Claude</small></span><em>Open</em></a>`;
+const artCard=(u,t)=>`<a class=art href="${u}" target=_blank rel="noopener noreferrer"><i class=arti>${IC.artifacts}</i><span><b>${esc(t||'Artifact')}</b><small>Artifact · open in Claude</small></span><em>Open</em></a>`;
 const artItem=x=>{if(x.kind!='tool'||x.name!='Artifact')return'';const u=((x.result||'')+' '+(x.detail||'')).match(ART);let t='';try{const i=JSON.parse(x.detail||'{}');t=i.title||(i.file_path||'').split('/').pop().replace(/\.html?$/,'')}catch(e){}return u?artCard(u[0],t||x.summary):''};
 const lk=t=>esc(t).replace(/https?:\/\/[^\s<>"'`]+/g,u=>{const v=u.replace(/[.,;:!?)\]]+$/,'');return`<a href="${v}" target=_blank rel="noopener noreferrer">${v}</a>${u.slice(v.length)}`});
 /* chat HTML (a quoted email, a snippet a web page got Claude to repeat) can't restyle or hide the deck's own buttons, and can't pass for them:
@@ -1249,7 +1254,6 @@ const lk=t=>esc(t).replace(/https?:\/\/[^\s<>"'`]+/g,u=>{const v=u.replace(/[.,;
 if(window.DOMPurify){DOMPurify.setConfig({FORBID_TAGS:['style','form','textarea','select','button'],FORBID_ATTR:['style','id','name'],ALLOW_DATA_ATTR:false});
  DOMPurify.addHook('uponSanitizeAttribute',(n,a)=>{if(a.attrName=='class'&&!/^arti?$/.test(a.attrValue))a.keepAttr=false});
  DOMPurify.addHook('afterSanitizeAttributes',n=>{if(n.tagName=='A'&&ART.test(n.getAttribute('href')||'')&&!n.classList.contains('art')){const t=n.textContent.trim();n.className='art';n.innerHTML=artCard(n.getAttribute('href').match(ART)[0],ART.test(t)?'':t).replace(/^<a[^>]*>|<\/a>$/g,'')}if(n.tagName=='A'&&n.getAttribute('href')){n.setAttribute('target','_blank');n.setAttribute('rel','noopener noreferrer')}})}
-const FILE='<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linejoin=round><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
 // a user message: "Attached: <path> (<name>, <size>)" lines from /api/send become file chips
 const ub=t=>{const fs=[];t=avAtt(t||'',fs).replace(/^Attached: (\/\S+) \((.*), ([\d.]+ [KM]B)\)$/gm,(m,p,n,s)=>{fs.push(`<span class=fch title="${esc(p)}">${FILE}<b>${esc(n)}</b><small>${esc(s)}</small></span>`);return''}).trim();return(t?md(t,1):'')+fs.join('')};
 // files Claude made (a pdf, csv, image…) named in a reply: images show, and each file gets a chip to open or save it on this device
@@ -1349,9 +1353,9 @@ $('main').addEventListener('click',e=>{const c=e.target.closest('.cpy');if(c)ret
 const dk=()=>cur&&(cur.aiva?'draft:aiva':cur.agent?'draft:agent:'+cur.session+':'+cur.agent:cur.pane?'draft:'+cur.pane:'');
 // The list refreshes session objects, so pending sends follow the same stable keys as drafts.
 const pendingSends=new Map(),memoryDrafts=new Map();let editKey='';// the chat whose box holds an Edit and resend: sending it stops the reply first
-function keepDraft(){const k=dk(),v=$('ta').value;if(k)try{v.trim()?localStorage.setItem(k,v):localStorage.removeItem(k)}catch(e){}}
+function keepDraft(){const k=dk(),v=$('ta').value;if(k)LS(k,v.trim()?v:null)}
 function loadDraft(){
- const key=dk();let v='';try{v=key&&localStorage.getItem(key)||''}catch(e){}
+ const key=dk();let v='';v=key&&LS(key)||''
  if(pendingSends.has(key))cur.pend=pendingSends.get(key);
  savedDraftUI();
  ATT=fileDrafts.get(key)||[];$('ta').value=v;grow();taUI();slashUI();attUI();revUI()
@@ -1399,7 +1403,7 @@ function recoverDraft(key,text,chat,reason){
  const notice=msg=>toast((active?'':'“'+title+'” · ')+reason+' '+msg,true);
  if(!text.trim())return notice(reviewDrafts.get(key)?.length?'Your comments are still pending.':'Your files are still attached.');
  let draft=active?box.value:'';
- if(!active)try{draft=localStorage.getItem(key)||''}catch(e){}
+ if(!active)draft=LS(key)||''
  if(!draft.trim()||draft===text){
   if(active){
    if(draft!==text){box.value=text;box.dispatchEvent(new Event('input'))}
@@ -1411,7 +1415,9 @@ function recoverDraft(key,text,chat,reason){
  notice('Your earlier message is in saved drafts.')
 }
 // timers: skip while hidden, during backoff, or while the same call is still in flight
-const inF=new Set();function tick(f){if(document.hidden||Date.now()<retryAt||inF.has(f))return;inF.add(f);Promise.resolve().then(f).catch(()=>{}).finally(()=>inF.delete(f))}
+const put=(el,h)=>el._h!==h&&(el._h=h,el.innerHTML=h,1);// a polled panel is rewritten only when it changes, so a selection or focus in it survives
+// the pollers' gate: not while the tab is hidden, the Mac is unreachable (backoff), the deck is locked, or the same call is still out
+const inF=new Set();function tick(f){if(document.hidden||Date.now()<retryAt||!$('lock').hidden||inF.has(f))return;inF.add(f);Promise.resolve().then(f).catch(()=>{}).finally(()=>inF.delete(f))}
 const wake=()=>{if(document.hidden)return;retryAt=0;if(cur){tick(poll);tick(draw)}if(!cur||cur.ro)tick(list)};
 document.addEventListener('visibilitychange',wake);addEventListener('online',wake);
 addEventListener('unhandledrejection',e=>{const x=e.reason;if(x&&(x.reason||x.st!=null))toast(x.reason||(x.st&&x.st<502?'That didn\'t work (error '+x.st+').':'Can\'t reach the Mac right now. Try again in a moment.'))});// a 409's reason too
@@ -1487,13 +1493,13 @@ sb.addEventListener('click',e=>{const b=e.target.closest('.chf');if(b)changeFile
 let statsOpen=false;$('stats').addEventListener('click',async e=>{if(agTap(e,()=>{agT=0;agentPoll()}))return;if(e.target.id=='cyc'){await api('/api/key',{pane:cur.pane,key:'BTab'});setTimeout(poll,400)}});
 $('status').onclick=()=>{statsOpen=!statsOpen;$('status').setAttribute('aria-expanded',statsOpen);$('stats').hidden=!statsOpen;$('status').classList.toggle('open',statsOpen)};
 async function poll(){if(!cur||document.hidden)return;if(cur.agent)return agentPoll();if(cur.ro||cur.aiva||cur.ssh)return;const me=cur;let s;try{s=await api('/api/status/'+cur.pane+'?d='+DEV+'&f='+(!document.hidden&&(window.top||window).document.hasFocus()?1:0))}catch(e){return}if(cur!==me||term)return;
- busy=s.working;cur.ctx=s.ctx;cur.model=s.model;cur.plan=s.plan;cur.pinned=s.pinned;const st=$('status');st.hidden=!!s.menu||!!s.login;st.classList.toggle('on',s.working);st.innerHTML='<span class=stx>'+esc(s.working?(s.status||'Working…'):'Idle')+'</span>'+
+ busy=s.working;cur.ctx=s.ctx;cur.model=s.model;cur.plan=s.plan;cur.pinned=s.pinned;const st=$('status');st.hidden=!!s.menu||!!s.login;st.classList.toggle('on',s.working);put(st,'<span class=stx>'+esc(s.working?(s.status||'Working…'):'Idle')+'</span>'+
   (s.model?'<span class=stmodel>'+esc(s.model)+'</span>':'')+
-  (s.ctx?`<span class=usage title="${esc(s.ctx)}">Context ${esc(s.ctx.split(' ')[0])}</span>`:'');
+  (s.ctx?`<span class=usage title="${esc(s.ctx)}">Context ${esc(s.ctx.split(' ')[0])}</span>`:''));
  renderMenu(s.menu);renderLogin(s.login);sendBtn();const b=$('sug');b.hidden=!s.suggestion||!!$('ta').value||s.working;if(s.suggestion)b.innerHTML='<i>Suggested</i>'+esc(s.suggestion);b.dataset.t=s.suggestion||'';
- const d=s.device||{};$('stats').innerHTML=`<h4>This chat</h4><dt>Model</dt><dd>${esc(s.model||'unknown')}</dd>${s.plan?`<dt>Plan</dt><dd>${esc(s.plan)}${s.pinned?'<span class=ttag>pinned</span>':''}</dd>`:''}<dt>Context</dt><dd>${s.ctx?bar(s.ctx.split(' ')[0])+' '+esc(s.ctx.split(' ').slice(1).join(' ')):'unknown'}</dd>${s.perm?`<dt>Permissions</dt><dd>${esc(s.perm)} <button class=cyc id=cyc>Change</button></dd>`:''}`+
+ const d=s.device||{};put($('stats'),`<h4>This chat</h4><dt>Model</dt><dd>${esc(s.model||'unknown')}</dd>${s.plan?`<dt>Plan</dt><dd>${esc(s.plan)}${s.pinned?'<span class=ttag>pinned</span>':''}</dd>`:''}<dt>Context</dt><dd>${s.ctx?bar(s.ctx.split(' ')[0])+' '+esc(s.ctx.split(' ').slice(1).join(' ')):'unknown'}</dd>${s.perm?`<dt>Permissions</dt><dd>${esc(s.perm)} <button class=cyc id=cyc>Change</button></dd>`:''}`+
   ((s.accounts||[]).length?'<h4>Plans (rclaude)</h4>'+s.accounts.map(a=>`<dt${a.name==s.plan?' class=cur':''}>${esc(a.name)}</dt><dd>5h ${bar(a.h5)} · week ${bar(a.week)}${a.status!='available'?' · '+esc(a.status)+(a.until?' until '+esc(a.until):''):''}${a.name==s.plan?'<span class=ttag>this chat</span>':''}</dd>`).join(''):'')+
-  `<h4>Mac Mini</h4><dt>CPU</dt><dd>${bar(d.cpu+'%')} · load ${esc(d.load)} (${d.cores} cores)</dd><dt>Memory</dt><dd>${bar(d.mem+'%')}</dd><dt>Disk</dt><dd>${bar(d.disk+'%')}</dd>`}
+  `<h4>Mac Mini</h4><dt>CPU</dt><dd>${bar(d.cpu+'%')} · load ${esc(d.load)} (${d.cores} cores)</dd><dt>Memory</dt><dd>${bar(d.mem+'%')}</dd><dt>Disk</dt><dd>${bar(d.disk+'%')}</dd>`)}
 setInterval(()=>tick(poll),1000);
 /* background processes and running subagents of a live chat: info sheet section, status line count, chat list marker */
 const secs=s=>s<60?s+'s':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m':Math.floor(s/86400)+'d '+Math.floor(s%86400/3600)+'h';
@@ -1505,11 +1511,11 @@ let bgD=null,bgArm='',bgAT;const bgOpen=new Set();
 async function procsUI(){if(!cur||!cur.pane||cur.ro||RH(cur))return;/* a server's processes aren't the Mac's to list */let el=$('bgp');if(!el){el=document.createElement('div');el.id='bgp';el.className='bgp';const a=$('agl')||$('chg');a?a[a.id=='agl'?'after':'before'](el):sb.append(el)}
  const me=cur;let d;try{d=await api('/api/procs/'+cur.pane)}catch(e){return}if(cur!==me||!el.isConnected)return;bgD=d;bgDraw()}
 function bgDraw(){const d=bgD,el=$('bgp');if(!d||!el)return;const n=d.procs.length,hc=d.helpers.reduce((s,h)=>s+h.cpu,0),hm=d.helpers.reduce((s,h)=>s+h.mem,0);
- el.innerHTML=`<div class=lbl>Background · ${n?n+' process'+(n==1?'':'es'):'nothing running'}</div>`+(d.shells&&d.shells!=d.procs.filter(p=>!p.detached).length?`<small class=sub2>Claude Code counts ${d.shells} background shell${d.shells>1?'s':''}.</small>`:'')+
+ put(el,`<div class=lbl>Background · ${n?n+' process'+(n==1?'':'es'):'nothing running'}</div>`+(d.shells&&d.shells!=d.procs.filter(p=>!p.detached).length?`<small class=sub2>Claude Code counts ${d.shells} background shell${d.shells>1?'s':''}.</small>`:'')+
   d.procs.map(p=>{const k=String(p.pid),c=p.kids.length;return`<div class=bgr><div class=bgh><button data-x=${k}><code>${esc(p.cmd.split('\n')[0])}</code><small>${p.detached?'<span class=dtg>detached</span> ':''}<span class=${p.secs>=3600?'lng':''}>${secs(p.secs)}</span> · ${p.cpu}% CPU · ${rss(p.mem)}${c?' · '+c+(c>1?' processes':' process')+' under it':''}</small></button><button class="kill${bgArm==k?' arm':''}" data-k=${k}>${bgArm==k?'Tap to stop':'Stop'}</button></div>`+
    (bgOpen.has(k)?`<div class=bgx><pre>${esc(p.cmd)}</pre>${p.kids.map(x=>`<div>${x.pid} · ${secs(x.secs)} · ${x.cpu}% · ${esc(x.cmd)}</div>`).join('')}<button data-ask=${k}>Ask Claude to stop it</button></div>`:'')+'</div>'}).join('')+
   (d.helpers.length?`<div class=bgr><div class=bgh><button data-x=h><small>${d.helpers.length} helper${d.helpers.length>1?'s':''} Claude runs itself (MCP servers, tools) · ${Math.round(hc*10)/10}% CPU · ${rss(hm)}</small></button></div>`+
-   (bgOpen.has('h')?`<div class=bgx>${d.helpers.map(h=>`<div>${h.pid} · ${secs(h.secs)} · ${h.cpu}% · ${rss(h.mem)} · ${esc(h.cmd)}</div>`).join('')}</div>`:'')+'</div>':'')}
+   (bgOpen.has('h')?`<div class=bgx>${d.helpers.map(h=>`<div>${h.pid} · ${secs(h.secs)} · ${h.cpu}% · ${rss(h.mem)} · ${esc(h.cmd)}</div>`).join('')}</div>`:'')+'</div>':''))}
 sb.addEventListener('click',async e=>{const b=e.target.closest('#bgp button');if(!b)return;const D=b.dataset;
  if(D.x){bgOpen.has(D.x)?bgOpen.delete(D.x):bgOpen.add(D.x);return bgDraw()}
  if(D.ask){const p=bgD.procs.find(x=>x.pid==D.ask),c=p?p.cmd.split('\n')[0]:'';hideSheet();const t=$('ta');t.value=(t.value.trim()?t.value.trimEnd()+'\n':'')+`Please stop the background task running \`${c.length>200?c.slice(0,200)+'…':c}\` (pid ${D.ask}).`;t.dispatchEvent(new Event('input'));return t.focus()}
@@ -1578,7 +1584,7 @@ async function send(t){
   cur.pend=me.pend;
   if(!show&&$('ta').value===b.text)$('ta').value='';
   grow();slashUI();taUI();cur.key='';draw();setTimeout(()=>{if(key===dk())draw()},600)
- }else if(!show&&t)try{if(localStorage.getItem(key)===t)localStorage.removeItem(key)}catch(e){}
+ }else if(!show&&t)if(LS(key)===t)LS(key,null)
 }
 $('send').onclick=async()=>{if($('send').classList.contains('stop')){await api('/api/key',{pane:cur.pane,key:'Escape'});return setTimeout(poll,300)}send($('ta').value)};
 const grow=()=>{const t=$('ta');if(!t.value.trim()&&editKey===dk())editKey='';fit(t);$('commands').hidden=!!t.value;keepDraft();sendBtn()};$('ta').addEventListener('input',grow);
@@ -1594,8 +1600,8 @@ function slashUI(){const v=$('ta').value,el=$('slash');if(!/^\/\S*$/.test(v)){el
 $('ta').addEventListener('input',slashUI);
 $('slash').onclick=e=>{const b=e.target.closest('[data-c]');if(!b)return;$('slash').hidden=true;if(b.dataset.c=='/resume'){$('ta').value='';grow();return newChat(cur.cwd,RH(cur))}$('ta').value=b.dataset.c;grow();$('ta').focus()};
 /* terminal key bar, @ file suggestions, ! shell mode */
-const kbShow=on=>{$('kbar').hidden=!on;$('kbt').setAttribute('aria-pressed',on);try{localStorage.setItem('kbar',on?1:0)}catch(e){}};
-try{kbShow(localStorage.getItem('kbar')=='1')}catch(e){kbShow(false)}$('kbt').onclick=()=>kbShow($('kbar').hidden);
+const kbShow=on=>{$('kbar').hidden=!on;$('kbt').setAttribute('aria-pressed',on);LS('kbar',on?1:0)};
+kbShow(LS('kbar')=='1');$('kbt').onclick=()=>kbShow($('kbar').hidden);
 ['kbar','slash','at','send','kbt','bpg'].forEach(i=>$(i).addEventListener('mousedown',e=>e.preventDefault()));// keep the phone keyboard up
 let ccT;$('kbar').onclick=async e=>{const b=e.target.closest('[data-k]');if(!b||!cur||!cur.pane)return;const k=b.dataset.k;
  if(k=='C-c'){const arm=!b.classList.contains('arm');clearTimeout(ccT);b.classList.toggle('arm',arm);b.textContent=arm?'Tap again':'Ctrl-C';if(arm)return ccT=setTimeout(()=>{b.classList.remove('arm');b.textContent='Ctrl-C'},2500)}// it can interrupt, clear or exit
@@ -1651,23 +1657,21 @@ function attach(files){
  if(!cur||!(cur.pane||cur.via||cur.aiva))return;
  (COL?parent:window).uploadDraftFiles(files,dk(),cur.pane||cur.via,!!cur.aiva)
 }
+// one file to the Mac (api/upload, q: where it's for): pct(n) as it goes, ok({path,size}) when it's in, no(message) if it isn't
+function upload(f,q,name,pct,ok,no){const x=new XMLHttpRequest();x.open('POST','api/upload?'+q+'&name='+encodeURIComponent(name));x.setRequestHeader('X-Deck-Token',TOK);
+ x.upload.onprogress=e=>{if(e.lengthComputable&&e.total)pct(Math.round(e.loaded*100/e.total))};x.onerror=()=>no(name+': upload failed. Check the connection.');
+ x.onload=()=>{let r={};try{r=JSON.parse(x.responseText)}catch(e){}x.status==200&&r.path?ok(r):no(r.error||name+': upload failed ('+x.status+').')};x.send(f);return x}
+const big=(f,name)=>f.size>1<<30&&(toast(name+' is over 1 GB. Move very large files with Syncthing instead.'),1);
 function uploadDraftFiles(files,key,pane,av){
  const draft=fileDrafts.get(key)||[];
  for(const f of files){
   const name=f.name||'pasted image';
-  if(f.size>1<<30){toast(name+' is over 1 GB. Move very large files with Syncthing instead.');continue}
+  if(big(f,name))continue;
   if(av&&f.size>AVA.max){toast(name+' is over 10 MB, the most Aiva takes.');continue}
   if(av&&draft.length>=AVA.n){toast('Aiva takes up to '+AVA.n+' files at a time.');break}
-  const a={id:++attN,key,name,pct:0,av,thumb:/^image\//.test(f.type)?URL.createObjectURL(f):''},x=a.xhr=new XMLHttpRequest();
+  const a={id:++attN,key,name,pct:0,av,thumb:/^image\//.test(f.type)?URL.createObjectURL(f):''};
   draft.push(a);fileDrafts.set(key,draft);
-  x.open('POST','api/upload?'+(av?'aiva=1':'pane='+encodeURIComponent(pane))+'&name='+encodeURIComponent(name));x.setRequestHeader('X-Deck-Token',TOK);
-  x.upload.onprogress=e=>{if(e.lengthComputable&&e.total){a.pct=Math.round(e.loaded*100/e.total);updateDraftFiles(key,a)}};
-  x.onload=()=>{
-   let r={};try{r=JSON.parse(x.responseText)}catch(e){}
-   if(x.status==200&&r.path){a.path=r.path;a.size=r.size;updateDraftFiles(key)}
-   else unattach(a,r.error||name+': upload failed ('+x.status+').')
-  };
-  x.onerror=()=>unattach(a,name+': upload failed. Check the connection.');x.send(f)
+  a.xhr=upload(f,av?'aiva=1':'pane='+encodeURIComponent(pane),name,n=>{a.pct=n;updateDraftFiles(key,a)},r=>{a.path=r.path;a.size=r.size;updateDraftFiles(key)},m=>unattach(a,m))
  }
  updateDraftFiles(key)
 }
@@ -1706,7 +1710,6 @@ let badgeN=-1;function attnUI(){if(!cur)drawHub();prUI();waitingUI();live.sort((
  if(n!==badgeN&&navigator.setAppBadge&&!COL){badgeN=n;(n?navigator.setAppBadge(n):navigator.clearAppBadge()).catch(()=>{})}}
 // the service worker is only registered once notifications are switched on (an existing one is reused): nothing else needs it
 let SWR=navigator.serviceWorker?navigator.serviceWorker.getRegistration().then(r=>r||null).catch(()=>null):Promise.resolve(null);let pkey;
-const keyBytes=k=>Uint8Array.from(atob(k.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
 async function pushUI(msg){const el=$('pf')||document.createElement('div'),r=navigator.serviceWorker&&await SWR,inst=matchMedia('(display-mode: standalone)').matches||navigator.standalone;
  if(!navigator.serviceWorker||!window.PushManager||!window.Notification){el.innerHTML='<small>'+(/iPhone|iPad/.test(navigator.userAgent)&&!inst?'To get notifications, add Session Deck to your Home Screen (Share, then Add to Home Screen) and open it from there.':'This browser can\'t show notifications.')+'</small>';return}
  if(pkey===undefined)try{pkey=(await api('/api/push/key')).key}catch(e){}
@@ -1719,7 +1722,7 @@ const pushAll=async()=>{const d=await api('/api/push/test',{});if(!d.devices.len
  return'Test sent. '+d.devices.map(x=>(x.dev==DEV?'This device':x.name)+(x.code>=200&&x.code<300?': sent':': failed ('+x.code+')')).join(', ')+'. Nothing showing on a Mac? Allow notifications for the browser in System Settings, Notifications, and check Focus is off.'};
 const pfClick=async e=>{const b=e.target.closest('[data-n]');if(!b)return;
  if(b.dataset.n=='1'){if(await Notification.requestPermission()!='granted')return pushUI('');if(!pkey)return pushUI('The server has no push key yet.');
-  try{const r=await(SWR=navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready)),s=await r.pushManager.getSubscription()||await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:keyBytes(pkey)});
+  try{const r=await(SWR=navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready)),s=await r.pushManager.getSubscription()||await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:ub64(pkey)});
    pushUI(await pushTest(s))}catch(x){pushUI('Could not turn on notifications: '+x.message)}return}
  if(b.dataset.n=='t')return pushUI(await pushAll().catch(x=>'Could not send: '+x.message));
  const R=await SWR,s=R&&await R.pushManager.getSubscription();if(s){await api('/api/push/unsubscribe',{endpoint:s.endpoint}).catch(()=>{});await s.unsubscribe()}pushUI('')};
@@ -1729,7 +1732,7 @@ async function navPending(){try{const k=await caches.open('deck-nav'),r=await k.
 const goPane=p=>list().then(()=>{const s=chatOf(p);if(s){closeMenu();hideSheet();stack=[];open_(s)}});
 if(navigator.serviceWorker&&!COL){navigator.serviceWorker.addEventListener('message',e=>{const p=e.data&&e.data.pane;if(p){navPending();goPane(p)}});
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)[0,1500].forEach(t=>setTimeout(()=>navPending().then(p=>p&&goPane(p)),t))})}
-const qp=new URLSearchParams(location.search).get('pane');if(qp){try{localStorage.setItem('last',qp)}catch(e){}history.replaceState(null,'',location.pathname)}
+const qp=new URLSearchParams(location.search).get('pane');if(qp){LS('last',qp);history.replaceState(null,'',location.pathname)}
 setInterval(()=>{if(cur)tick(draw);if(!cur||cur.ro||cur.ssh)tick(list)},2500);
 /* passkeys: Face ID sign-in on the Tailscale route; direct local use keeps the token */
 const b64u=b=>btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''),ub64=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
@@ -1772,12 +1775,12 @@ const siriPrompt=()=>`Create a shortcut named exactly "${SIRI.name}" (not "Ask $
 sb.addEventListener('click',async e=>{const c=e.target.closest('[data-cp]');if(c&&SIRI)return copyText(c.dataset.cp=='prompt'?siriPrompt():SIRI[c.dataset.cp]);
  if(e.target.id=='sirinew'&&confirm('Make a new key? The shortcut stops working until you paste the new address into it.')){const d=await tell('/api/siri/key',{});if(d&&d.url){SIRI.url=d.url;copyText(d.url)}}});
 sb.addEventListener('change',async e=>{if(e.target.id!='sirn')return;const d=await tell('/api/siri/name',{name:e.target.value});if(d&&d.name){SIRI.name=d.name;siri(0)}});
-async function start(){await loadCfg();home();list().then(async()=>{if(avHash())return;const l=(!COL&&await navPending())||localStorage.getItem('last'),s=chatOf(l);if(!COL)setTimeout(()=>navPending().then(p=>p&&goPane(p)),1500);if(s)open_(s);else if(SSH.terms.some(t=>t.pane==l))sshOpen(l);else drawHub()},()=>avHash())}
+async function start(){await loadCfg();home();list().then(async()=>{if(avHash())return;const l=(!COL&&await navPending())||LS('last'),s=chatOf(l);if(!COL)setTimeout(()=>navPending().then(p=>p&&goPane(p)),1500);if(s)open_(s);else if(SSH.terms.some(t=>t.pane==l))sshOpen(l);else drawHub()},()=>avHash())}
 async function boot(){let r,s;try{r=await fetch('api/auth/state');s=r.status<500&&await r.json().catch(()=>({}))}catch(e){}
  if(!s){net(0);return setTimeout(boot,3e3)}// no network yet, or the deck restarting: only a real answer says token or passkeys
  TS=!!s.ts||r.status==403;
- if(!TS){if(!TOK){TOK=clean(prompt('Token'));localStorage.setItem('deck',TOK)}started=true;return start()}
- try{localStorage.removeItem('deck')}catch(e){}TOK='';
+ if(!TS){if(!TOK){TOK=clean(prompt('Token'));LS('deck',TOK)}started=true;return start()}
+ LS('deck',null);TOK='';
  if(r.status==403){lock(s);$('lkm').textContent=s.error;return['lku','lke','lks'].forEach(i=>$(i).hidden=true)}
  s.signedIn?unlocked():lock(s)}
 boot();
@@ -1964,7 +1967,7 @@ const peek=on=>{clearTimeout(pkT);const B=document.body;if(on)pkT=setTimeout(()=
  else pkT=setTimeout(()=>{if($('drawer').matches(':hover')||(document.activeElement===$('q')&&$('q').value))return;B.classList.remove('peek')},320)};
 PZ.addEventListener('mouseenter',()=>peek(1));
 // the list button lives at the window's top-left (the list belongs to the window, not to a chat): hover peeks, click pins it back
-document.body.insertAdjacentHTML('beforeend','<button class="ic sopen" id=sopen aria-label="Show the chat list" title="Show the chat list (⌘B)"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linejoin=round><rect x=3 y=4 width=18 height=16 rx=2.5 /><path d="M9 4v16"/></svg></button>');
+document.body.insertAdjacentHTML('beforeend','<button class="ic sopen" id=sopen aria-label="Show the chat list" title="Show the chat list (⌘B)">'+IC.side+'</button>');
 $('sopen').addEventListener('mouseenter',()=>peek(1));$('sopen').onclick=side;PZ.addEventListener('mouseleave',()=>{if(!document.body.classList.contains('peek'))clearTimeout(pkT)});
 $('drawer').addEventListener('mouseenter',()=>clearTimeout(pkT));$('drawer').addEventListener('mouseleave',()=>{if(document.body.classList.contains('peek'))peek(0)});
 $('drawer').addEventListener('click',e=>{if(document.body.classList.contains('peek')&&e.target.closest('[data-pane],[data-h]'))setTimeout(()=>document.body.classList.remove('peek'),120)});
@@ -1979,7 +1982,7 @@ if(!COL){
  const list0=list,open2=open_,start2=start;list=()=>{lsAt=Date.now();return lsP=list0()};open_=s=>inSplit?colOpen(s):open2(s);
  start=async()=>{if(!SPLIT.matches)return start2();await loadCfg();dock();home();await list().catch(()=>{});mode();avHash()};
  SPLIT.addEventListener('change',mode);let rz=0;addEventListener('resize',()=>{if(inSplit&&!rz)rz=requestAnimationFrame(()=>{rz=0;layout()})});
- $('overview').insertAdjacentHTML('afterend','<button class=ic id=sct aria-label="Hide the chat list" title="Hide the chat list"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linejoin=round><rect x=3 y=4 width=18 height=16 rx=2.5 /><path d="M9 4v16"/></svg></button>');$('sct').onclick=side}
+ $('overview').insertAdjacentHTML('afterend','<button class=ic id=sct aria-label="Hide the chat list" title="Hide the chat list">'+IC.side+'</button>');$('sct').onclick=side}
 /* desktop split view: a subagent opens in a panel over the right side of the window (the right-hand chat), not in place of the chat */
 const agpOn=()=>!!(window.AGP&&AGP.classList.contains('on'));
 function agpOpen(sess,id,desc,via,host){if(!window.AGP){document.body.insertAdjacentHTML('beforeend','<aside class=agp id=agp><iframe title=Subagent></iframe></aside>');window.AGP=$('agp')}
@@ -1998,18 +2001,17 @@ if(COL){const P=parent.deck,me=COL,o=open_,h=home,l2=list2,p1=poll;let pAt=0;
  poll=async()=>{if(!P.isFoc(me)&&Date.now()-pAt<2900)return;pAt=Date.now();return p1()};// a column without focus checks its status every 3 s
  window.colGo=async x=>{x=x&&{...x};hideSheet();if(rOpen)closeRP();stack=[];if(x&&x.ssh){await list();return SSH.terms.some(t=>t.pane==x.pane)?sshOpen(x.pane):home()}if(x&&x.pane){await list();const s=chatOf(x.pane);return s?open_(s):home()}x?open_(x):home()};
  $('title').insertAdjacentHTML('beforebegin','<i class="sc idle" id=cdot hidden></i>');$('title').insertAdjacentHTML('beforebegin','<small class=ptag id=ptag></small>');
- $('tv').insertAdjacentHTML('afterend',`<button class="ic csp" id=csp title="Open a new column" aria-label="Open a new column">${SPL}</button><button class="ic cx" id=cx title="Close column" aria-label="Close column">✕</button>`);
+ $('tv').insertAdjacentHTML('afterend',`<button class="ic csp" id=csp title="Open a new column" aria-label="Open a new column">${IC.split}</button><button class="ic cx" id=cx title="Close column" aria-label="Close column">✕</button>`);
  $('csp').onclick=()=>P.split(me);$('cx').onclick=()=>P.close(me);
  addEventListener('pointerdown',()=>P.foc(me),true);addEventListener('focusin',()=>P.foc(me));
  addEventListener('keydown',e=>{let f=P.key(e);if(f&&e.code=='KeyW'&&sh.classList.contains('on'))f=hideSheet;if(f){e.preventDefault();e.stopImmediatePropagation();f()}},true);
  addEventListener('storage',e=>{const r=document.documentElement;if(e.key=='theme')e.newValue?r.dataset.theme=e.newValue:delete r.dataset.theme;if(e.key=='termbtn')noTerm();if(e.key=='tools'){noTools();if(cur)cur.key='';draw()}if(e.key=='accent')setAcc(e.newValue)})}
 /* Scheduled and Artifacts pages, shown in the sheet like Settings. The nav (window.NAV) calls openScheduled(id) and openArtifacts(id), id being
    an item to open straight away; window.navDot marks unseen runs and new artifacts; window.pinToggle and isPinned pin cards. A column hands them up */
-const ls=(k,v)=>{try{return v===undefined?+localStorage.getItem(k)||0:localStorage.setItem(k,v)}catch(e){return 0}};
-const PINI='<svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M9 4h6l-1 6 3 3H7l3-3zM12 13v7"/></svg>';
-const ARTI=artCard('#','').match(/<i class=arti>.*?<\/i>/)[0],ARTD='<i class=arti><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linejoin=round><rect x=4 y=5 width=16 height=14 rx=2 /><path d="M4 10h16M10 10v9"/></svg></i>';
+const ls=(k,v)=>{return v===undefined?+LS(k)||0:LS(k,v)};
+const ARTI=`<i class=arti>${IC.artifacts}</i>`,ARTD=`<i class=arti>${IC.table}</i>`;
 let PG=null;// the open page: {k:'sched'|'art', tab, det (a job's label), q, hi (an artifact to show), d (data), key (last HTML drawn)}
-const pinI=(type,id,t)=>`<i class=pin data-pin="${type}" data-id="${esc(id)}" data-t="${esc(t)}" aria-pressed=${isPinned(type,id)} title=Pin>${PINI}</i>`;
+const pinI=(type,id,t)=>`<i class=pin data-pin="${type}" data-id="${esc(id)}" data-t="${esc(t)}" aria-pressed=${isPinned(type,id)} title=Pin>${IC.pin}</i>`;
 const until=t=>{const m=Math.round((t-Date.now()/1e3)/60);return m<1?'now':m<90?'in '+m+'m':m<2160?'in '+Math.round(m/60)+'h':'in '+Math.round(m/1440)+'d'};
 const pgSet=h=>{if(h!==PG.key){PG.key=h;sb.innerHTML=h}};
 function pgOpen(k,o,head){if(COL&&parent.deck)return false;closeMenu();PG={k,...o};sb.innerHTML=`<div class=pg data-k=${k}>${head}</div>`;showSheet(-1);pgLoad();return true}
@@ -2067,7 +2069,7 @@ sb.addEventListener('click',async e=>{const x=e.target.closest('.pg [data-pin],.
  if(x.dataset.job)return pgDet(x.dataset.job);
  if(x.dataset.act&&x.dataset.act!='pause')schAct(x.dataset.act)});
 // while a page is open its list refreshes every 10 s; every minute the nav dots check for runs and artifacts since the pages were last seen
-setInterval(()=>{if(PG&&!PG.det&&!document.hidden&&sh.classList.contains('on'))pgLoad()},1e4);
+setInterval(()=>{if(PG&&!PG.det&&sh.classList.contains('on'))tick(pgLoad)},1e4);
 async function navDots(){if(COL||!started||!$('lock').hidden||document.hidden)return;const now=Date.now()/1e3;['schSeen','artSeen'].forEach(k=>ls(k)||ls(k,now));// first run: nothing is new yet
  try{const d=await api('/api/scheduled'),t=ls('schSeen');navDot('scheduled',d.jobs.some(j=>!j.system&&j.last>t&&!j.running&&(j.cal||j.exit)))}catch(e){}
  try{const d=await api('/api/artifacts'),t=ls('artSeen');navDot('artifacts',d.artifacts.some(a=>a.t>t))}catch(e){}}
@@ -2306,7 +2308,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&RC.el&&!R
 // qbo-signin:end
 const avDevice=()=>/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(innerWidth<700&&(navigator.maxTouchPoints||0)>0)?'phone':'laptop';
 // Optional: while the deck is open and visible and the setting is on, Aiva gets a position at most every 5 minutes.
-const locSet=on=>{try{on?localStorage.setItem('avloc','1'):localStorage.removeItem('avloc')}catch(e){}};const locOn=()=>{try{return localStorage.getItem('avloc')=='1'}catch(e){return false}};let locAt=0,locWarned=0;
+const locSet=on=>{try{on?localStorage.setItem('avloc','1'):localStorage.removeItem('avloc')}catch(e){}};const locOn=()=>{try{return localStorage.getItem('avloc')=='1'}catch(e){return false}};// raw storage: tests/test_aiva_proxy.py runs these two alonelet locAt=0,locWarned=0;
 function locSend(force){if(COL||!locOn()||!navigator.geolocation||document.hidden||Date.now()-locAt<3e5&&!force)return;locAt=Date.now();
  navigator.geolocation.getCurrentPosition(p=>{api('/api/aiva/location',{lat:p.coords.latitude,lon:p.coords.longitude,acc:Math.round(p.coords.accuracy),ts:Math.floor(p.timestamp/1e3),device:avDevice()}).catch(()=>{})},
   e=>{if(e&&e.code==1&&!locWarned){locWarned=1;toast('Location is blocked for this page, so Aiva can\'t see where you are.')}},{maximumAge:6e4,timeout:2e4})}
@@ -2331,7 +2333,7 @@ $('main').addEventListener('click',e=>{const f=e.target.closest('.pgo[data-of] b
  if(f.dataset.y||f.dataset.a=='yes'||f.dataset.a=='no')return avAnswer(p,f.dataset.a);AV.cf={id:p.dataset.of,a:f.dataset.a};return avPaint()}
  const b=e.target.closest('.pga[data-ap] [data-d]');if(b&&cur&&cur.aiva)avDecide(b.parentNode,b.dataset.d);
  const y=e.target.closest('.avsay');if(y&&cur&&cur.aiva&&!AV.pend&&y._say)avSend(y._say,1)});// a card's button: sent as if typed
-setInterval(()=>{const o=cur&&cur.aiva;if(started&&$('lock').hidden&&(!COL||o)&&Date.now()-AV.at>=(o?3e3:3e4)-500)tick(avLoad)},1e3);
+setInterval(()=>{const o=cur&&cur.aiva;if(started&&(!COL||o)&&Date.now()-AV.at>=(o?3e3:3e4)-500)tick(avLoad)},1e3);
 // aiva-intake:start
 // The owner's messages in Aiva's chat: each "Attached: name (2.1 MB)" line is drawn as the file chip session chats use (ub calls this; everything escaped)
 function avAtt(t,fs){return!(cur&&cur.aiva)?t:t.replace(/^Attached: ([^\n]+?) \(([\d.]+ [KM]B)\)$/gm,(m,n,z)=>{fs.push(`<span class=fch title="${esc(n)}">${FILE}<b>${esc(n)}</b><small>${esc(z)}</small></span>`);return''})}
@@ -2357,7 +2359,7 @@ async function avTmLoad(){TM.at=Date.now();const v=TM.v;let m=TM.mode;try{const 
 async function avTmSet(m){if(m==TM.mode||TM.busy)return;TM.busy=1;TM.v++;avTmUI();let n=TM.mode;
  try{const d=await api('/api/aiva/thread-mode',{mode:m});n=d&&TMS.some(x=>x[0]==d.mode)?d.mode:m;toast(n=='all'?'Everyone on the team talks to you again.':'Only the chief of staff talks to you now.')}
  catch(e){toast(e.reason||'That didn\'t work.')}TM.busy=0;TM.v++;TM.at=Date.now();avTmNew(n);tick(avLoad)}
-setInterval(()=>{if(cur&&cur.aiva&&started&&$('lock').hidden&&(TM.of!==cur||Date.now()-TM.at>=3e4)){TM.of=cur;tick(avTmLoad)}},1e3);
+setInterval(()=>{if(cur&&cur.aiva&&started&&(TM.of!==cur||Date.now()-TM.at>=3e4)){TM.of=cur;tick(avTmLoad)}},1e3);
 // chief of staff mode folds each run of the team's own posts (via "team") into one line in the tool-call group style, the last one's first line under it;
 // a tap opens it in place and it stays open across polls (data-g from the first message's id). An older Aiva sends no via, so nothing folds
 const avWho=x=>{const t=x.text||'',w=t.match(/^Aiva(?: · ([^:\n]{1,60}))?:\s*/),p=x.persona||'';return[w&&w[1]||p.charAt(0).toUpperCase()+p.slice(1)||'the team',t.slice(w?w[0].length:0).split('\n')[0]||((x.parts||[])[0]||{}).title||'']};
@@ -2372,10 +2374,10 @@ function avFold(B){if(TM.mode!='chief-of-staff')return B;const out=[];let R=[];
    terminals in /api/sessions' ssh, never in Active or History. A saved password stays on this device (localStorage sshpw:<host id>), AES-GCM
    encrypted with a key the Mac gives only to a signed-in session (/api/ssh/vault); it goes to the Mac only inside a connect, and only for a password host */
 let VK=null;const vault=()=>VK=VK||api('/api/ssh/vault').then(d=>crypto.subtle.importKey('raw',ub64(d.key),'AES-GCM',false,['encrypt','decrypt'])).catch(e=>{VK=null;throw e});
-const pwHas=h=>{try{return!!localStorage.getItem('sshpw:'+h)}catch(e){return false}},pwForget=h=>{try{localStorage.removeItem('sshpw:'+h)}catch(e){}};
+const pwHas=h=>{return!!LS('sshpw:'+h)},pwForget=h=>{LS('sshpw:'+h,null)};
 async function pwGet(h){try{const s=localStorage.getItem('sshpw:'+h);if(!s)return null;const b=ub64(s);return new TextDecoder().decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:b.slice(0,12)},await vault(),b.slice(12)))}catch(e){return null}}// can't decrypt: not saved
 async function pwSet(h,pw){try{const iv=crypto.getRandomValues(new Uint8Array(12)),c=new Uint8Array(await crypto.subtle.encrypt({name:'AES-GCM',iv},await vault(),new TextEncoder().encode(pw))),b=new Uint8Array(12+c.length);b.set(iv);b.set(c,12);localStorage.setItem('sshpw:'+h,b64u(b))}catch(e){toast('Couldn\'t save the password on this device.')}}
-const sshc=v=>{try{if(v===undefined)return localStorage.getItem('sshc')=='1';v?localStorage.setItem('sshc','1'):localStorage.removeItem('sshc')}catch(e){}return false};// the section folded, per device
+const sshc=v=>{if(v===undefined)return LS('sshc')=='1';LS('sshc',v?'1':null);return false};// the section folded, per device
 const sshH=id=>SSH.hosts.find(h=>h.id==id),sshN=t=>+t.session.split('-').pop()||1,sshT=h=>SSH.terms.filter(t=>t.host==h).sort((a,b)=>sshN(a)-sshN(b));
 const sshA=h=>(h.user?h.user+'@':'')+(h.host.includes(':')?'['+h.host+']':h.host)+(h.port?':'+h.port:''),sshAddr=h=>sshA(h)+(h.auth=='config'?' (~/.ssh/config)':'');
 const tRow=(t,x)=>`<button class="crow${x?'':' lv sht'}${cur&&cur.pane==t.pane||OPEN.has(t.pane)?' cur':''}" data-st="${esc(t.pane)}"><i class=tmi>&gt;_</i><span><b>Terminal ${sshN(t)}</b><small>${t.dead?'<span class=nd>Disconnected</span>':'Open'} · ${ago(t.created)}</small></span></button>`;
@@ -2473,11 +2475,8 @@ function sshHost(hid,re){const h=sshH(hid);if(!h){if(re)hideSheet();return toast
  twice($('xdl'),cl?`Tap again to delete it and close ${cl}`:'Tap again to delete it',async()=>{for(const t of [...C,...T])await api('/api/ssh/close',{pane:t.pane}).catch(()=>{});
   try{await api('/api/ssh/hosts',{delete:hid})}catch(e){return toast(e.reason||'Couldn\'t delete it.')}pwForget(hid);hideSheet();toast('Host deleted');if(cur&&cur.host==hid)home();list().catch(()=>{})})}
 // the terminal view's paperclip: each file goes through the Mac to the server's ~/.cache/session-deck/uploads and its path is typed at the prompt, not run
-function sshAttach(files){const p=cur.pane;for(const f of files){const name=f.name||'pasted image';if(f.size>1<<30){toast(name+' is over 1 GB. Move very large files with Syncthing instead.');continue}
- const x=new XMLHttpRequest();x.open('POST','api/upload?pane='+encodeURIComponent(p)+'&name='+encodeURIComponent(name));x.setRequestHeader('X-Deck-Token',TOK);
- x.upload.onprogress=e=>{if(e.lengthComputable)toast(name+': '+Math.round(e.loaded*100/e.total)+'%')};x.onerror=()=>toast(name+': upload failed. Check the connection.');
- x.onload=async()=>{let r={};try{r=JSON.parse(x.responseText)}catch(e){}if(x.status!=200||!r.path)return toast(r.error||name+': upload failed ('+x.status+').');
-  try{await api('/api/ssh/type',{pane:p,text:r.path+' '});toast(name+' is on the server');if(LT&&cur&&cur.pane==p)LT.focus()}catch(e){toast(e.reason||'Couldn\'t type its path.')}};x.send(f)}}
+function sshAttach(files){const p=cur.pane;for(const f of files){const name=f.name||'pasted image';if(big(f,name))continue;
+ upload(f,'pane='+encodeURIComponent(p),name,n=>toast(name+': '+n+'%'),async r=>{try{await api('/api/ssh/type',{pane:p,text:r.path+' '});toast(name+' is on the server');if(LT&&cur&&cur.pane==p)LT.focus()}catch(e){toast(e.reason||'Couldn\'t type its path.')}},toast)}}
 $('sclip').onclick=()=>{$('fi').accept='';$('fi').click()};$('sget').onclick=()=>cur&&cur.ssh&&sshGet();
 // Get file: a path on the server comes back as a file to open or save on this device (the deck's 1 GB limit)
 function sshGet(){const p=cur.pane,h=sshH(cur.host);sb.innerHTML=`<h2>Get a file</h2><small class=sub2>From ${esc(h?h.name:'the server')}, up to 1 GB, to open or save here.</small>
