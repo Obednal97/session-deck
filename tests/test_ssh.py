@@ -17,6 +17,33 @@ def guard():  # a real check, not assert (python -O drops those): never run agai
     if server.TMUX_SOCKS != ["decktest"] or not server.SSH_BIN.endswith(("/fake_ssh.sh", "/fake_ssh_run.sh")): raise RuntimeError("tests would reach the real tmux or ssh")
 
 
+class Procs(unittest.TestCase):  # one process table for chat discovery and the background-process view
+    def test_ps_rows_cut_by_a_line_break_are_skipped(self):  # a command holding a line break used to kill the watcher with int() errors
+        out = (" 12     1   501       01:02  0.0   100 Thu Dec 18 10:00:00 2026 /bin/zsh -c echo one\n2 two three four five six seven eight nine ten eleven twelve\n"
+               " 13    12   501 1-02:03:04  1.5  2000 Thu Dec 18 10:00:00 2026 claude\n")
+        old = server.run; server.run = lambda *a, **k: out
+        try: t = server.ps_table(0)
+        finally: server.run = old; server._pst[0] = 0
+        self.assertEqual(sorted(t), [12, 13]); self.assertEqual((t[13][0], t[13][2], t[13][5]), (12, 93784, "claude"))
+
+    def test_the_chat_is_the_outermost_claude(self):
+        t = {10: [1, 0, 9, 0, 0, "-zsh", ""], 11: [10, 0, 9, 0, 0, "claude --resume x", ""], 12: [11, 0, 9, 0, 0, "zsh -c x", ""], 13: [12, 0, 9, 0, 0, "claude -p hi", ""]}
+        self.assertEqual(server.chat_pid(t, server.kids_of(t), 10), 11)
+        t[10][5] = "claude"; self.assertEqual(server.chat_pid(t, server.kids_of(t), 10), 10)  # a pane started straight into claude
+
+    def test_one_refresh_at_a_time(self):
+        n, old = [], server._live_sessions; server._live_sessions = lambda: n.append(1) or time.sleep(0.3) or []
+        try:
+            server._live[0] = 0; ts = [threading.Thread(target=server.live_sessions) for _ in range(4)]; [x.start() for x in ts]; [x.join() for x in ts]
+        finally: server._live_sessions = old; server._live[0] = 0
+        self.assertEqual(n, [1])
+
+    def test_cached_keeps_one_entry_per_file(self):
+        f, calls = Path(TMP, "c.txt"), []; f.write_text("a")
+        def fn(x): calls.append(1); return x.read_text()
+        self.assertEqual([server.cached(f, fn), server.cached(f, fn)], ["a", "a"]); os.utime(f, (1, 1)); f.write_text("b"); os.utime(f, (5, 5))
+        self.assertEqual(server.cached(f, fn), "b"); self.assertEqual((len(calls), sum(k[1] == str(f) for k in server._cache)), (2, 1))
+
 class Hosts(unittest.TestCase):
     def setUp(self): Path(server.SSH_HOSTS).unlink(missing_ok=True)
 

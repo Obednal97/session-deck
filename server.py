@@ -230,23 +230,6 @@ PANE_RE = r"[\w-]+\.\d+"
 def run(*a, inp=None):
     return subprocess.run(a, capture_output=True, text=True, input=inp, timeout=8).stdout
 
-def proc_table():
-    t = {}
-    for l in run("ps", "-axo", "pid=,ppid=,command=").splitlines():
-        p = l.split(None, 2)
-        if len(p) == 3:
-            t[int(p[0])] = (int(p[1]), p[2])
-    return t
-
-def descendants(table, root):
-    out, stack = [], [root]
-    while stack:
-        cur = stack.pop()
-        for pid, (pp, cmd) in table.items():
-            if pp == cur:
-                out.append((pid, cmd)); stack.append(pid)
-    return out
-
 def cwd_of(pid):
     for l in run("lsof", "-a", "-p", str(pid), "-d", "cwd", "-Fn").splitlines():
         if l.startswith("n"):
@@ -255,18 +238,14 @@ def cwd_of(pid):
 def project_dir(cwd):
     return PROJ / re.sub(r"[/.]", "-", cwd)
 
-def age(pid):
-    """Seconds since a process started (ps etime is [[dd-]hh:]mm:ss)."""
-    t = run("ps", "-o", "etime=", "-p", str(pid)).strip().replace("-", ":").split(":")
-    return sum(int(x) * m for x, m in zip(reversed(t), (1, 60, 3600, 86400))) if all(x.isdigit() for x in t) else 1e9
-
 def newest(d, exclude=()):
     fs = [f for f in d.glob("*.jsonl") if f.stem not in exclude]
     return max(fs, key=lambda f: f.stat().st_mtime, default=None)
 
 def custom_title(f):
-    r = subprocess.run(["rg", "-N", "-o", '"customTitle":"((?:[^"\\\\]|\\\\.)*)"', "-r", "$1", str(f)], capture_output=True, text=True).stdout.strip().splitlines()
-    return json.loads('"' + r[-1] + '"') if r else None
+    try: r = subprocess.run(["rg", "-N", "-o", '"customTitle":"((?:[^"\\\\]|\\\\.)*)"', "-r", "$1", str(f)], capture_output=True, text=True, timeout=10).stdout.strip().split("\n")
+    except (OSError, subprocess.SubprocessError): return None
+    return json.loads('"' + r[-1] + '"') if r[-1] else None
 
 def title_of(f):
     c = custom_title(f)
@@ -275,7 +254,7 @@ def title_of(f):
     try:
         with open(f, "rb") as fh:
             fh.seek(0, 2); n = fh.tell(); fh.seek(max(0, n - 200000))
-            for l in fh.read().decode("utf8", "ignore").splitlines():
+            for l in fh.read().decode("utf8", "ignore").split("\n"):
                 if '"ai-title"' in l:
                     try: t = json.loads(l).get("aiTitle") or t
                     except Exception: pass
@@ -286,7 +265,7 @@ def title_of(f):
 def first_prompt(f):
     try:
         with open(f, "rb") as fh:
-            for l in fh.read(1500000).decode("utf8", "ignore").splitlines():
+            for l in fh.read(1500000).decode("utf8", "ignore").split("\n"):
                 if '"type":"user"' in l and not '"isMeta":true' in l:
                     try: o = json.loads(l)
                     except Exception: continue
@@ -300,10 +279,12 @@ def title_of(f, _t=title_of):
     t = _t(f)
     return t if t and not t.startswith("/") else (first_prompt(f) or t)
 
-_live = [0, None]
+_live, _live_lock = [0, None], threading.RLock()
 def live_sessions():
-    if time.time() - _live[0] < 2 and _live[1] is not None: return _live[1]
-    _live[1] = _live_sessions(); _live[0] = time.time(); return _live[1]
+    """The Mac's chats, kept 2 s. One refresh at a time: the watcher, /api/status and /api/sessions all find it stale together."""
+    with _live_lock:
+        if time.time() - _live[0] >= 2 or _live[1] is None: _live[1] = _live_sessions(); _live[0] = time.time()
+        return _live[1]
 
 def parse_menu(plain):
     L = plain.splitlines()
@@ -806,7 +787,7 @@ def codex_usage():
         try:
             with open(f, "rb") as fh:
                 fh.seek(0, 2); fh.seek(max(0, fh.tell() - 512 * 1024)); tail = fh.read().decode("utf-8", "replace")
-            rl = next(json.loads(l)["payload"]["rate_limits"] for l in reversed(tail.splitlines()) if '"rate_limits"' in l and l.endswith("}"))
+            rl = next(json.loads(l)["payload"]["rate_limits"] for l in reversed(tail.split("\n")) if '"rate_limits"' in l and l.endswith("}"))
             p, w, now = rl["primary"], rl["secondary"], time.time()
             pct = lambda x: float(x["used_percent"]) if x["resets_at"] > now else 0.0  # a window that has reset is empty
             _cdx[1] = {"h5": pct(p), "week": pct(w), "h5_reset": int(p["resets_at"]), "week_reset": int(w["resets_at"]), "plan": rl.get("plan_type"), "at": f.stat().st_mtime}
@@ -845,7 +826,7 @@ def codex_proc(pid):
 
 _cxpin, _cxdlg = {}, {}  # Codex pid -> {f: its rollout, or None once its chat changed; ok: when it last showed that chat; odd: once it didn't};
 # pid -> when its chat can have just begun (Codex starts one when its start-up question goes, or on /new or /fork)
-def started(pid): return time.time() - age(pid)
+def started(pid): return time.time() - (ps_table(1).get(pid) or [0, 0, 1e9])[2]
 
 def codex_match(panes):
     """{index: rollout, or None when it can't tell} for [(index, pid, folder, the rollout it has open, its command line, the chat name
@@ -935,29 +916,27 @@ def engine_of(env, rotate):
     if "ANTHROPIC_BASE_URL=https://openrouter.ai/api" in env: return "openrouter"  # before rotate, which only means rclaude is somewhere in the pane
     return "rotate" if rotate else "claude"
 def _live_sessions():
-    table = proc_table()
+    table = ps_table(1); kids = kids_of(table)
     by_pid = pid_sessions()
     panes = []
-    for sock in sockets():
-        for l in run("tmux", "-L", sock, "list-panes", "-a", "-F", "#{pane_id}\t#{session_name}:#{window_index}\t#{@deck_ssh}\t#{window_name}\t#{pane_pid}").splitlines():
-            if l.startswith("%"): panes.append(f"{sock}.{l[1:]}")
+    for sock in sockets():  # the window name last and split off whole: it is the user's, and may hold a tab or a line break
+        for l in run("tmux", "-L", sock, "list-panes", "-a", "-F", "#{pane_id}\t#{session_name}:#{window_index}\t#{@deck_ssh}\t#{pane_pid}\t#{window_name}").split("\n"):
+            if l.startswith("%") and l.count("\t") >= 4: panes.append(f"{sock}.{l[1:]}")
     out, claimed, fallback, lau, cxs = [], set(), [], None, []
     for l in panes:
-        pid_, loc, mark, wname, ppid = l.split("\t")
+        pid_, loc, mark, ppid, wname = l.split("\t", 4)
         if not ppid.isdigit() or mark or loc.startswith("deck-view-"): continue  # still starting (no pid yet), or an SSH terminal or a terminal viewer
-        ds = descendants(table, int(ppid)) + [(int(ppid), table.get(int(ppid), (0, ''))[1])]
-        claude = [(p, c) for p, c in ds if re.search(r"(^|/)claude( |$)", c) and "bg-pty" not in c and "daemon" not in c and "remote-control" not in c]
+        ds = [(p, table[p][5]) for p in [int(ppid)] + subtree(kids, int(ppid)) if p in table]
+        claude = [p for p, c in ds if is_claude(c)]
         if not claude:
-            cx = [(p, c) for p, c in ds if re.match(r"(\S*/)?codex( |$)", c)]  # OpenAI's Codex: its rollout file is the transcript
-            cx = next(((p, c) for p, c in cx if table.get(p, (0,))[0] not in {q for q, _ in cx}), None)  # the outermost, as for claude
+            cx = outer(table, [p for p, c in ds if re.match(r"(\S*/)?codex( |$)", c)])  # OpenAI's Codex: its rollout file is the transcript
             if cx:
-                cwd, rf = codex_proc(cx[0]); sc = codex_screen(pid_); cxs.append((len(out), cx[0], cwd, rf, cx[1], sc.pop("thread")))
-                if (sc["menu"] or {}).get("mode") == "arrows": _cxdlg[cx[0]] = time.time()  # trust or update: Codex starts the chat once it's answered
+                cwd, rf = codex_proc(cx); sc = codex_screen(pid_); cxs.append((len(out), cx, cwd, rf, table[cx][5], sc.pop("thread")))
+                if (sc["menu"] or {}).get("mode") == "arrows": _cxdlg[cx] = time.time()  # trust or update: Codex starts the chat once it's answered
                 out.append({"pane": pid_, "where": loc, "name": wname, "cwd": cwd or "", "engine": "codex", "plan": None, "pinned": False,
-                            "file": None, "cmd": cx[1], **sc})
+                            "file": None, "cmd": table[cx][5], **sc})
             continue
-        cp = {p for p, _ in claude}  # the chat is the outermost claude; inner ones are e.g. a `claude -p` it ran
-        p, cmd = next(((p, c) for p, c in claude if table.get(p, (0,))[0] not in cp), claude[-1])
+        p = outer(table, claude); cmd = table[p][5]
         sf = by_pid.get(p)
         rotate = any("rclaude" in c for _, c in ds)
         if p not in _engine:
@@ -981,25 +960,24 @@ def _live_sessions():
     for i, p in fallback:  # no <pid>.json: guess from --resume, else the newest transcript in the folder that no other chat has,
         s = out[i]; d = project_dir(s["cwd"]); m = re.search(r"--resume (\S{36})", s["cmd"])  # written since this chat started
         f = (d / f"{m.group(1)}.jsonl") if m and (d / f"{m.group(1)}.jsonl").exists() else newest(d, claimed)
-        if f and not m and f.stat().st_mtime < time.time() - age(p) - 5: f = None  # a chat that has just started: an earlier chat's
+        if f and not m and f.stat().st_mtime < time.time() - table[p][2] - 5: f = None  # a chat that has just started: an earlier chat's
         if f: claimed.add(f.stem)
         s["file"] = f
     for i, f in codex_match(cxs).items(): out[i]["file"], out[i]["unmatched"] = f, f is None
     for k in [k for k in _engine if k not in table]: del _engine[k]
     for s in out:
         f = s.pop("file"); s.pop("cmd")
-        s.update(session=sid_of(f) if f else None, title=(codex_title if s["engine"] == "codex" else title_of)(f) if f else None, mtime=f.stat().st_mtime if f else 0)
+        s.update(session=sid_of(f) if f else None, title=(codex_title(f) if s["engine"] == "codex" else cached(f, title_of)) if f else None, mtime=f.stat().st_mtime if f else 0)
         w = worktree_of(s["cwd"]); s["wt"] = w and {"name": w["name"], "branch": w["branch"], "base": w["base"]}
         s["pr"] = pr_of(s["cwd"]); s["wsetup"] = wt_setup_of(w)
     return out
 
 _cache = {}
 def cached(f, fn, also=None):  # also: another file's mtime the answer depends on
-    k = (fn.__name__, str(f), f.stat().st_mtime, also)
-    if k not in _cache:
-        for o in [o for o in _cache if o[:2] == k[:2]]: del _cache[o]  # drop the stale copy of a file that changed
-        _cache[k] = fn(f)
-    return _cache[k]
+    k, v = (fn.__name__, str(f)), (f.stat().st_mtime, also)
+    c = _cache.get(k)
+    if not c or c[0] != v: c = _cache[k] = (v, fn(f))  # one entry per file: a changed file's replaces it
+    return c[1]
 
 def file_cwd(f):
     try:
@@ -1037,14 +1015,14 @@ def search(q, limit=40):
     pats = sum((["-e", p] for p in {q, json.dumps(q, ensure_ascii=False)[1:-1]}), [])  # as typed, and as escaped inside JSON
     r = subprocess.run(["rg", "-l", "-i", "-F", "--max-depth", "2", "--glob", "*.jsonl", "--glob", "!*tmp-claude*", *pats, str(PROJ)],
                        capture_output=True, text=True, timeout=25).stdout
-    fs = sorted((f for f in map(Path, r.splitlines()) if f.exists()), key=lambda f: f.stat().st_mtime, reverse=True)
+    fs = sorted((f for f in map(Path, filter(None, r.split("\n"))) if f.exists()), key=lambda f: f.stat().st_mtime, reverse=True)
     rx, out = re.compile(re.escape(q), re.I), []
     for i in range(0, len(fs), limit):  # newest first, a batch at a time, until enough files match in message text
         batch = fs[i:i + limit]
         r = subprocess.run(["rg", "-i", "-F", "-N", "-0", "--with-filename", "-m", "20", "--max-columns", "600000", *pats, *map(str, batch)],
                            capture_output=True, text=True, timeout=25).stdout
         hit = {}
-        for l in r.splitlines():
+        for l in r.split("\n"):
             p, _, line = l.partition("\0")
             if not hit.get(p): hit[p] = text_snippet(line, rx)
         for f in batch:
@@ -1535,14 +1513,14 @@ def full_tool_diff(f, tid):
     """The call's diff from its result's patch when there is one, else from its input. A Codex chat's: its file change, whole."""
     if f.name.startswith("rollout-"):
         m = re.fullmatch(r"(.+)-f(\d+)", tid); r = m and subprocess.run(["rg", "-F", "-N", "-m", "3", "-e", f'"id":"{m.group(1)}"', str(f)], capture_output=True, text=True, timeout=10).stdout
-        for l in (r or "").splitlines():
+        for l in (r or "").split("\n"):
             try: it = json.loads(l)["payload"]["item"]; ch = list(it["changes"].values())[int(m.group(2))]
             except Exception: continue
             if it.get("type") == "FileChange" and it.get("id") == m.group(1): return clip(codex_diff(ch), 5000, 1_500_000, 5000)[0]
         return None
     r = subprocess.run(["rg", "-F", "-N", "-m", "6", "-e", f'"id":"{tid}"', "-e", f'"tool_use_id":"{tid}"', str(f)], capture_output=True, text=True, timeout=10).stdout
     b = pd = None
-    for l in r.splitlines():
+    for l in r.split("\n"):
         try: o = json.loads(l); c = o["message"]["content"]
         except Exception: continue
         for x in c if isinstance(c, list) else []:
@@ -1612,7 +1590,7 @@ def messages(f, limit=60, side=False):
                 for blk in iter(lambda: fh.read(1 << 25), b""):  # 32 MB at a time keeps a huge first parse's memory down
                     buf += blk; cut = buf.rfind(b"\n") + 1  # a half-written last line waits for the next call
                     if not cut: continue
-                    lines = buf[:cut].decode("utf8", "ignore").splitlines()
+                    lines = buf[:cut - 1].decode("utf8", "ignore").split("\n")  # "\n" only: a message holding U+2028 is still one line, as image() counts them
                     try: codex_lines(lines, st["items"], codex_meta(f)["cwd"]) if f.name.startswith("rollout-") else parse_lines(lines, st["n"], st["items"], st["delivered"], side, remote)
                     except Exception: st.pop("ino", None); raise  # half-applied: rebuild next time
                     st["off"] += cut; st["n"] += len(lines); buf = buf[cut:]
@@ -1842,7 +1820,7 @@ def agent_file(f, aid):  # a subagent's transcript: <session>/subagents, or a Wo
 
 def wf_done(j):  # the agent ids a Workflow run's journal records an outcome for ("started" alone means still going)
     done = set()
-    for l in j.read_text(errors="ignore").splitlines():
+    for l in j.read_text(errors="ignore").split("\n"):
         try: o = json.loads(l)
         except ValueError: continue
         if o.get("agentId") and o.get("type") != "started": done.add(o["agentId"])
@@ -1882,7 +1860,7 @@ def pane_elapsed(key):
     if not s: return None
     sock, n = key.rsplit(".", 1)
     pid = run("tmux", "-L", sock, "display", "-p", "-t", f"%{n}", "#{pane_pid}").strip()
-    kids = [p for p, (pp, c) in proc_table().items() if pp == int(pid or 0)] if pid else []
+    kids = kids_of(ps_table(1)).get(int(pid), []) if pid.isdigit() else []
     return run("ps", "-o", "etime=", "-p", str(kids[0] if kids else pid)).strip() or None
 
 # --- background processes per chat: what its Bash tool started, kept apart from Claude's own helpers (MCP servers, LSP) ---
@@ -1893,11 +1871,11 @@ def ps_table(age=5):
     """pid -> [ppid, uid, seconds running, cpu %, rss KB, command, start time]: one ps for every pane, reused for `age` seconds."""
     if time.time() - _pst[0] >= age:
         t = {}
-        for l in run("ps", "-axo", "pid=,ppid=,uid=,etime=,%cpu=,rss=,lstart=,command=").splitlines():
+        for l in run("ps", "-axo", "pid=,ppid=,uid=,etime=,%cpu=,rss=,lstart=,command=").split("\n"):
             p = l.split(None, 11)
-            if len(p) == 12 and p[0].isdigit():
-                e = [0, 0, 0, 0] + [int(x) for x in re.split(r"[-:]", p[3])]  # [[dd-]hh:]mm:ss
-                t[int(p[0])] = [int(p[1]), int(p[2]), ((e[-4] * 24 + e[-3]) * 60 + e[-2]) * 60 + e[-1], float(p[4]), int(p[5]), p[11], " ".join(p[6:11])]
+            if len(p) < 12: continue
+            try: e = [0, 0, 0, 0] + [int(x) for x in re.split(r"[-:]", p[3])]; t[int(p[0])] = [int(p[1]), int(p[2]), ((e[-4] * 24 + e[-3]) * 60 + e[-2]) * 60 + e[-1], float(p[4]), int(p[5]), p[11], " ".join(p[6:11])]  # etime: [[dd-]hh:]mm:ss
+            except ValueError: pass  # never a real ps row
         _pst[:] = [time.time(), t]
     return _pst[1]
 
@@ -1912,15 +1890,19 @@ def subtree(k, root):
         for c in k.get(st.pop(), []): out.append(c); st.append(c)
     return out
 
+def outer(t, ps):
+    """The first of ps (pids, a pane's own first, then down its tree) whose parent isn't one of them: the chat's claude or codex,
+    not one it ran (a `claude -p`)."""
+    return next((p for p in ps if t[p][0] not in ps), None)
+
 def chat_pid(t, k, root):
-    """A pane's chat: the outermost claude under the pane's shell, the same rule as _live_sessions."""
-    cl = [p for p in [root] + subtree(k, root) if p in t and is_claude(t[p][5])]
-    return next((p for p in cl if t[p][0] not in cl), None)
+    """A pane's chat: the outermost claude under the pane's shell, as _live_sessions finds it."""
+    return outer(t, [p for p in [root] + subtree(k, root) if p in t and is_claude(t[p][5])])
 
 def pane_roots():
     out = {}
     for sock in sockets():
-        for l in run("tmux", "-L", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_pid}").splitlines():
+        for l in run("tmux", "-L", sock, "list-panes", "-a", "-F", "#{pane_id} #{pane_pid}").split("\n"):
             a, _, b = l.partition(" ")
             if a.startswith("%") and b.isdigit(): out[f"{sock}.{a[1:]}"] = int(b)
     return out
@@ -1942,7 +1924,7 @@ def detached(t, k, chats):
     new = [p for r in roots for p in [r] + k.get(r, []) if (p, t[p][6]) not in _envc]
     if new:  # a process's environment never changes, so each is read once
         env = {}
-        for l in run("ps", "-ww", "-E", "-o", "pid=,command=", "-p", ",".join(map(str, new))).splitlines():
+        for l in run("ps", "-ww", "-E", "-o", "pid=,command=", "-p", ",".join(map(str, new))).split("\n"):
             a, _, rest = l.strip().partition(" "); m = re.findall(r" CLAUDE_PID=(\d+)", rest); ag = re.findall(r" AI_AGENT=(\S+)", rest)
             if a.isdigit() and m and not (ag and ag[-1].endswith("_harness")): env[int(a)] = int(m[-1])  # the last: env follows the command
         for p in new: _envc[(p, t[p][6])] = env.get(p, 0)
@@ -2001,7 +1983,7 @@ def stop_proc(pane, pid):
         return {"error": "That isn't one of this chat's processes."}
     tree = {x: t[x][5].strip() for x in [pid] + subtree(k, pid) if t[x][1] == os.getuid()}
     def left():  # still running under the same command, so a reused pid is never hit
-        return [int(p) for p, _, cm in (l.strip().partition(" ") for l in run("ps", "-o", "pid=,command=", "-p", ",".join(map(str, tree))).splitlines())
+        return [int(p) for p, _, cm in (l.strip().partition(" ") for l in run("ps", "-o", "pid=,command=", "-p", ",".join(map(str, tree))).split("\n"))
                 if p.isdigit() and tree.get(int(p)) == cm.strip()]
     for x in reversed(list(tree)):
         try: os.kill(x, signal.SIGTERM)
@@ -3010,7 +2992,7 @@ def loops_in(f):
     """CronCreate jobs a transcript made and didn't delete: (made at, durable, item)."""
     r = subprocess.run(["rg", "-N", "-e", '"name":"Cron(Create|Delete)"', "-e", '"humanSchedule"', str(f)], capture_output=True, text=True, timeout=10).stdout
     made, gone, out = {}, set(), []
-    for l in r.splitlines():
+    for l in r.split("\n"):
         try: o = json.loads(l); c = o["message"]["content"]
         except Exception: continue
         for b in c if isinstance(c, list) else []:
@@ -3053,7 +3035,7 @@ def art_lines(fs):
         r = subprocess.run(["rg", "-N", "-0", "--with-filename", "--max-columns", "0", "-e", '"type":"tool_use","id":"[^"]+","name":"Artifact"', "-e", ART_RES, *fs[i:i + 400]],
                            capture_output=True, text=True, timeout=60).stdout
         calls = {}
-        for l in r.splitlines():
+        for l in r.split("\n"):
             f, _, line = l.partition("\0")
             try: o = json.loads(line); c = o["message"]["content"]
             except Exception: continue
@@ -3079,13 +3061,13 @@ def artifacts():
     for f in [*PROJ.glob("*/*.jsonl"), *PROJ.glob("*/*/subagents/*.jsonl"), *PROJ.glob("*/*/subagents/workflows/*/agent-*.jsonl")]:
         try: s = f.stat(); fs[str(f)] = (s.st_mtime, s.st_size)
         except OSError: pass
-    for k in [k for k in _arts if k not in fs]: del _arts[k]
+    for k in [k for k in list(_arts) if k not in fs]: _arts.pop(k, None)  # list(): another request may be here too
     new = [f for f, k in fs.items() if _arts.get(f, (None,))[0] != k]
     for f, recs in art_lines(new).items(): _arts[f] = (fs[f], recs)
     by = {}
     for r in sorted((r for _, recs in _arts.values() for r in recs), key=lambda r: r["t"]): by[r["url"]] = {**by.get(r["url"], {}), **r}  # latest wins
     shared = set()
-    try: lines = LEDGER.read_text(errors="ignore").splitlines()
+    try: lines = LEDGER.read_text(errors="ignore").split("\n")
     except OSError: lines = []
     for l in lines:
         try: e = json.loads(l); u = ART_URL.match(e["url"]).group()
@@ -3489,7 +3471,7 @@ def ssh_terms():
     out = []
     for sock in sockets():
         for l in run("tmux", "-L", sock, "list-panes", "-a", "-F", "#{@deck_ssh}\t#{pane_id}\t#{session_name}\t#{pane_dead}\t#{session_created}\t#{@deck_ssh_host}\t"
-                     "#{@deck_claude}\t#{@deck_rcwd}\t#{@deck_rpid}\t#{@deck_rkind}\t#{@deck_rtmux}\t#{pane_dead_status}\t#{window_name}").splitlines():
+                     "#{@deck_claude}\t#{@deck_rcwd}\t#{@deck_rpid}\t#{@deck_rkind}\t#{@deck_rtmux}\t#{pane_dead_status}\t#{window_name}").split("\n"):
             x = l.split("\t", 12)
             if len(x) == 13 and x[0] and x[1].startswith("%"):  # claude, rcwd, rpid, rkind, rtmux: a remote chat's (see remote_chats)
                 out.append({"pane": f"{sock}.{x[1][1:]}", "session": x[2], "host": x[0], "dead": x[3] == "1", "created": int(x[4]) if x[4].isdigit() else 0, "rec": x[5],
@@ -4167,6 +4149,7 @@ class H(BaseHTTPRequestHandler):
             if not f and t and t["claude"] == m.group(1):  # a remote chat before its first message: no transcript yet, but Chat info (End, Rename) must open
                 return self.send(200, {"session": m.group(1), "file": None, "agents": [], "running": pane_elapsed(q), "pane": q})
             if not f: return self.send(404, {"error": "none"})
+            if qs.get("agents") == ["1"]: return self.send(200, {"agents": agents(f)})  # the subagent polls: no whole-transcript info() for them
             d = cached(f, info)
             d = {**d, "agents": agents(f), "setup": wt_info(d.get("cwd"))}
             if re.fullmatch(PANE_RE, q): d = {**d, "running": pane_elapsed(q), "pane": q}

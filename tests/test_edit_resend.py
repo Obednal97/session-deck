@@ -1,6 +1,6 @@
 """Edit and resend: Claude Code puts a prompt stopped before any reply back in its input box, so the deck must clear it
 (and only it) before typing, stop a running reply first, and show the stopped prompt as replaced, not as another message."""
-import http.client, json, os, re, sys, tempfile, threading, time, unittest
+import base64, http.client, json, os, re, sys, tempfile, threading, time, unittest
 from pathlib import Path
 
 TMP = tempfile.mkdtemp()
@@ -187,6 +187,17 @@ class Transcript(unittest.TestCase):
     def test_the_internal_tag_never_reaches_the_page(self):
         f = Path(TMP, "tag.jsonl"); f.write_text(prompt("a", "r", TEA) + "\n")
         self.assertFalse([k for x in server.messages(f) for k in x if k.startswith("_")])
+
+    def test_a_line_separator_in_a_message_keeps_the_line_count(self):  # str.splitlines() broke U+2028 lines in two: items lost, images 404
+        img = {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": "iVBORw=="}}
+        f = Path(TMP, "sep.jsonl"); lines = [prompt("a", "r", "one\u2028two"), reply("b", "a", "Para\u2029graph \u0085 done."),
+                                               jl(type="user", uuid="c", parentUuid="b", promptId="xc", message={"role": "user", "content": [img, {"type": "text", "text": "look"}]})]
+        f.write_text("\n".join(lines).replace("\\u2028", "\u2028").replace("\\u2029", "\u2029").replace("\\u0085", "\u0085") + "\n")
+        self.assertIn("\u2028", f.read_text())
+        items = server.messages(f)
+        self.assertEqual([x.get("text") for x in items if x["kind"] == "text"], ["one\u2028two", "Para\u2029graph \u0085 done.", "look"])
+        n, bi, ii = map(int, next(x for x in items if x["kind"] == "image")["img"][0].split("/"))
+        self.assertEqual(server.image(f, n, bi, ii), ("image/png", base64.b64decode("iVBORw==")))
 
 class Sent(unittest.TestCase):
     def test_a_short_queued_text_isnt_taken_for_the_end_of_another(self):
