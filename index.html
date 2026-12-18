@@ -1801,10 +1801,10 @@ function slide(el,dir){if(RM.matches)return;if(el._g)el._g.remove();const g=el._
 // sheets: open slides up; called again while open it is a step (dir 1 forward, -1 back); height changes glide (ResizeObserver below)
 let shT,shA,shH=0,shAt=0;
 // a popup's leading back link, title and subtitle go in the header above its scrolling body (in a page sheet, from its .pg).
-// New content (innerHTML) replaces the header; content added to the body leaves it alone
+// New content (innerHTML) replaces the header; content added to the body, or a loaded list taking its Loading line's place (#chw), leaves it alone
 function shHead(rs){const p=sb.querySelector(':scope>.pg')||sb,h=[];
  for(let n=p.firstElementChild,l;n&&n.matches(!l?'.dback,h2':l.tagName=='H2'?'small.sub2':l.matches('.dback')?'h2':':not(*)');n=n.nextElementSibling)h.push(l=n);
- if(h.length||rs.some(x=>x.removedNodes.length)){sd.replaceChildren(...h);shMO.takeRecords()}}// not our own move
+ if(h.length||rs.some(x=>[...x.removedNodes].some(n=>n.id!='chw'))){sd.replaceChildren(...h);shMO.takeRecords()}}// not our own move
 const shMO=new MutationObserver(shHead);shMO.observe(sb,{childList:true});
 let dialogOpener;
 function showSheet(dir){if(!sh.classList.contains('on'))dialogOpener=document.activeElement;shHead(shMO.takeRecords());clearTimeout(shT);if(sh.hidden||!sh.classList.contains('on')){sh.hidden=false;sb.scrollTop=0;sh.offsetWidth;sh.classList.add('on');shH=sp.offsetHeight;shAt=performance.now();return}
