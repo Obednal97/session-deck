@@ -957,6 +957,7 @@ class StartArgs(unittest.TestCase):
             # shared background server, and then its commands fail ("gRPC code-mode host timed out"), so the deck never sets it
             runs.clear(); self.assertIsNone(server.start(str(cwd), **kw), kw); self.assertEqual(runs, [], kw)
         self.assertIsNone(server.start(str(d.parent), "claude", None))  # outside HOME
+        self.assertEqual(server.start(str(d), "claude", None), "decktest.7")  # HOME itself: the overseer starts there when there's no ~/projects
         self.assertEqual(server.claude_args("local", "plan", "opus", None, "n", R, True, "1" * 36), ["--permission-mode", "plan", "--resume", R, "--fork-session", "--session-id", "1" * 36, "--name=n"])
         self.assertIsNone(server.claude_args("claude", "bypass", None, None, None, "x", False))
 

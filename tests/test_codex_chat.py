@@ -342,6 +342,26 @@ class Choose(unittest.TestCase):
         finally: srv.shutdown(); srv.server_close(); [setattr(server, k, v) for k, v in old.items()]
         self.assertEqual((got, sent), ([409, 200], ["Escape"]))  # the same question about another command is another question
 
+    def test_enter_only_once_the_cursor_is_seen_on_the_option(self):  # it pressed Enter wherever the arrows had left the cursor
+        import http.client
+        m = {"question": "Which one?", "detail": None, "options": [{"label": x} for x in "ABC"], "selected": 0, "mode": "arrows", "amend": False}
+        names = ("valid_pane", "remote_chats", "screen", "tm", "TOK")
+        old, sent, at = {k: getattr(server, k) for k in names}, [], []
+        server.valid_pane, server.remote_chats, server.TOK = lambda p: True, lambda: [], "cx-test"
+        server.screen = lambda p: {"menu": {**m, "selected": at[0] if at and sent else 0}}
+        server.tm = lambda *a, **k: sent.append(a[-1]) or ""
+        srv = serve()
+        def post(i):
+            c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=15)
+            c.request("POST", "/api/choose", json.dumps({"pane": "t.1", "question": "Which one?", "detail": None, "labels": ["A", "B", "C"], "index": i}),
+                      {"X-Deck-Token": server.TOK, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
+            return c.getresponse().status
+        try:
+            at[:] = [1]; got = [post(2), list(sent)]  # the cursor stopped on B: a key went missing
+            sent.clear(); at[:] = [2]; got += [post(2), list(sent)]
+        finally: srv.shutdown(); srv.server_close(); [setattr(server, k, v) for k, v in old.items()]
+        self.assertEqual(got, [409, ["Down", "Down"], 200, ["Down", "Down", "Enter"]])
+
 class Box(unittest.TestCase):
     E = "\x1b[1m\x1b[39m›\x1b[0m "
     def scr(self, box): return f"\x1b[2mhistory\x1b[0m\n{RULE}\n{box}\n{RULE}\n  Example-Model default\n"

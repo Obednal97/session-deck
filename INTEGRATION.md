@@ -36,7 +36,7 @@ The server reads plain env vars, so the module only writes them into each plist.
 | (on or off) | `MAS_DECK=no` | new, opt-in |
 | `DECK_HOST` (installer), `DECK_RP_ID`, `DECK_ORIGIN`, `DECK_HOSTS` | from `tailscale status --json` `.Self.DNSName` | today these default to the owner's tailnet name; the repo must derive them, not hard-code them |
 | `DECK_TS_USER` | new per-person value, e.g. `~/.mac-ai-server/users/<name>/deck-login` | the Tailscale login that may use this deck |
-| `DECK_ENGINES` | `MAS_DECK_ENGINES=claude,local` | `rotate` (rclaude) is the owner's private tool and would not ship |
+| `DECK_ENGINES` | `MAS_DECK_ENGINES`, default the installer's: `rotate=<code>/rotate/rclaude,claude,local,openrouter=<code>/bin/claude-openrouter,codex` | the code folder carries `rotate/` (rclaude, from claude-statusline-kit's `main`) and `bin/claude-openrouter`, so every deck can run them |
 | `DECK_TMUX_SOCKET` / `DECK_TMUX_SESSION` | fixed `ssh,default` / `work` | matches `user-kit.sh`; a key is only needed if someone asks |
 | `CLAUDE_CONFIG_DIR` | default `~/.claude` | |
 | `DECK_SECRETS` | `~/.mac-ai-server/deck/` (0700) | matches the repo's private-state folder; the file is `session-deck.json` |

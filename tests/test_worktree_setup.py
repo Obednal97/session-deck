@@ -193,6 +193,12 @@ class Setup(Fresh):
         finally: server.wt_copy = old
         self.assertEqual(v["state"], "failed")
 
+    def test_gone_worktrees_records_and_logs_are_pruned(self):  # they stayed for good
+        r, w = repo({"setup": "true"}); settle(wt(r, w)); log = server.wt_log(w); self.assertTrue(log.exists())
+        server.wt_prune(); self.assertIn(w, server.wt_state()); self.assertTrue(log.exists())
+        sh(r, "worktree", "remove", "--force", w); server.wt_prune()
+        self.assertNotIn(w, server.wt_state()); self.assertFalse(log.exists()); server._WTS = None; self.assertNotIn(w, server.wt_state())
+
     def test_a_recreated_worktree_is_set_up_again(self):
         r, w = repo({"setup": "sh -c 'echo x >> n.txt'"}); settle(wt(r, w)); self.assertEqual(Path(w, "n.txt").read_text(), "x\n")
         sh(r, "worktree", "remove", "--force", w); sh(r, "worktree", "add", "-q", w, "-b", "worktree-feat2")

@@ -1068,9 +1068,10 @@ CODEX_PERMS = {"bypass": ["--dangerously-bypass-approvals-and-sandbox"], "defaul
 
 def codex_models():
     """The models Codex offers on this login, from the cache it keeps up to date, in its own order: id and name."""
-    try: ms = json.loads((codex_home() / "models_cache.json").read_text()).get("models") or []
-    except Exception: return []
-    return [{"id": m["slug"], "name": m.get("display_name") or m["slug"]} for m in sorted(ms, key=lambda m: m.get("priority", 99)) if isinstance(m, dict) and m.get("visibility") == "list" and m.get("slug")]
+    try:
+        ms = [m for m in json.loads((codex_home() / "models_cache.json").read_text()).get("models") or [] if isinstance(m, dict) and m.get("visibility") == "list" and m.get("slug")]
+        return [{"id": m["slug"], "name": m.get("display_name") or m["slug"]} for m in sorted(ms, key=lambda m: m.get("priority", 99))]
+    except Exception: return []  # Codex's own file: an odd entry (a priority that isn't a number) means no list, not a broken /api/config
 
 def codex_flags(model, effort):
     """-m for a Codex chat, or None for a model Codex doesn't offer or any effort (see CODEX_PERMS)."""
@@ -1393,7 +1394,8 @@ def lc(*a):
     return (r.returncode, (r.stdout + r.stderr).strip()) if r else (1, "launchctl didn't answer.")
 # Where rclaude keeps its tokens, config and state, when the deck's environment says (a launchd daemon can't use the Keychain, so it sets
 # RCLAUDE_TOKEN_FILE): every chat gets them, as rclaude and its hooks look tokens up again in each one
-CHAT_ENV = ("RCLAUDE_TOKEN_FILE", "RCLAUDE_CONFIG", "RCLAUDE_STATE_DIR")
+# and the deck's secrets folder and port, which claude-openrouter and the deck CLI look for (a tmux server the deck didn't start lacks them)
+CHAT_ENV = ("RCLAUDE_TOKEN_FILE", "RCLAUDE_CONFIG", "RCLAUDE_STATE_DIR", "DECK_SECRETS", "DECK_PORT")
 def tmux_new(sock, *args):
     """`tmux -L sock new-session ... -P`, its output. When that server isn't running yet, it starts through launchd: macOS holds the app
     that started a process responsible for its privacy grants, and started from here that's this deck's python3, which has none, so every
@@ -1426,7 +1428,7 @@ def launchd_run(argv, wait=8):
 
 def start(cwd, engine, resume, fork=False, perm="bypass", model=None, effort=None, name=None, worktree=False, account=None, system=None):
     cwd = os.path.realpath(cwd)
-    if not os.path.isdir(cwd) or not cwd.startswith(str(HOME) + "/"): return None
+    if not os.path.isdir(cwd) or not (cwd + "/").startswith(str(HOME) + "/"): return None  # HOME itself too: FOLDERS is HOME without a ~/projects
     cx = codex_flags(model, effort) if engine == "codex" else []
     a = claude_args(engine, perm, *((None, None) if engine == "codex" else (model, effort)), name, resume, fork)
     if a is None or cx is None: return None
@@ -2019,7 +2021,7 @@ def files(cwd, q, limit=30, host=None):
         except subprocess.TimeoutExpired as e: out = e.stdout or ""
         out = out.decode("utf8", "ignore") if isinstance(out, bytes) else out
         _files.clear(); _files[k] = (time.time(), [l[2:] if host else l for l in out.splitlines()[:200000] if not host or l.startswith("./")])
-    ps = _files[k][1]; ql = q.lower()
+    ps = (_files.get(k) or (0, []))[1]; ql = q.lower()  # another request may have cleared it since
     hit = [p for p in ps if ql in p.lower()]
     hit += [d for d in sorted({p[:i + 1] for p in hit for i, ch in enumerate(p) if ch == "/"}) if ql in d.lower()]
     base = lambda p: p.rstrip("/").rsplit("/", 1)[-1].lower()
@@ -2155,6 +2157,15 @@ def wt_state():
     return _WTS
 
 def _wt_save(): put(WT_DIR / "state.json", json.dumps({k: v for k, v in _WTS.items() if not v.get("probing")}))
+def wt_log(path): return WT_DIR / (hashlib.sha1(path.encode()).hexdigest()[:12] + ".log")
+
+def wt_prune():
+    """Hourly: the records and logs of worktrees that are gone (Done, git or a tidy-up removed them), which otherwise stayed for good."""
+    with _wt_lock:
+        st = wt_state(); gone = [p for p, v in st.items() if v.get("state") != "running" and not os.path.isdir(p)]
+        for p in gone: del st[p]; wt_log(p).unlink(missing_ok=True)
+        for p in [p for p in _WT_NO if not os.path.isdir(p)]: del _WT_NO[p]
+        if gone: _wt_save()
 
 def _wt_ident(path):
     """Who this worktree is: its .git file's inode and creation time. A removed and re-created worktree at the same path differs."""
@@ -2269,7 +2280,7 @@ def _wt_job(w):
         _wt_save()
         if st[path]["state"] != "running": return  # no ports left
     try:
-        WT_DIR.mkdir(parents=True, exist_ok=True); log = WT_DIR / (hashlib.sha1(path.encode()).hexdigest()[:12] + ".log")
+        WT_DIR.mkdir(parents=True, exist_ok=True); log = wt_log(path)
         env = {k: v for k, v in os.environ.items() if not k.startswith("DECK_")}  # a repo's command gets none of the deck's own settings
         with open(log, "wb") as lf:
             say = lambda t: (lf.write(t.encode() + b"\n"), lf.flush())
@@ -2312,7 +2323,7 @@ def wt_info(cwd):
     """The setup record for the chat info sheet, with the tail of its log. Read only: it never starts a setup."""
     w = worktree_of(cwd) if cwd else None; v = wt_setup_of(w, start=False)
     if not v: return None
-    try: log = (WT_DIR / (hashlib.sha1(w["path"].encode()).hexdigest()[:12] + ".log")).read_bytes()[-6000:].decode("utf8", "replace")
+    try: log = wt_log(w["path"]).read_bytes()[-6000:].decode("utf8", "replace")
     except OSError: log = ""
     return {**v, "log": log}
 
@@ -2390,10 +2401,10 @@ def merge_state(w):
     rc, o = git(root, "rev-list", "--left-right", "--count", f"{base}...{br}")
     ok = bool(br) and not rc and not drc
     if ok: behind, ahead = map(int, o.split())
-    def st(state, why=""): return {"state": state, "ahead": ahead, "behind": behind, "dirty": dirty, "why": why}
+    def st(state, why=""): return {"state": state, "ahead": ahead, "behind": behind, "dirty": dirty, "known": ok, "why": why}
+    if not ok: return st("blocked", f"Can't tell what this worktree holds (no branch, {base} is missing, or git didn't answer).")
     if git(root, "status", "--porcelain", "-uno")[1].strip(): return st("blocked", "The main checkout has uncommitted changes: another session may be mid-edit.")
     if cur != base: return st("blocked", f"The main checkout is on {cur or 'no branch'}, not {base}.")
-    if not ok: return st("blocked", f"Can't tell what this worktree holds (no branch, {base} is missing, or git didn't answer).")
     if not ahead and not dirty: return st("nothing", f"Nothing to merge: no commits ahead of {base}.")
     if dirty or behind: return st("needs-chat", "Uncommitted changes in the worktree." if dirty else f"The worktree is behind {base}.")
     return st("ready")
@@ -2443,13 +2454,13 @@ def done(pane):
     if s.get("menu") or s.get("state") == "waiting": return {"error": "It's waiting for an answer. Answer it or end it first."}
     others = [x for x in chats() if x["pane"] != pane and w and x.get("cwd") and (c := os.path.realpath(x["cwd"])) and (c == os.path.realpath(w["path"]) or c.startswith(os.path.realpath(w["path"]) + "/"))]
     tm(pane, "kill-pane", "-t", "{P}")  # not /exit: Claude Code asks what to do with the worktree
-    ms = merge_state(w) if w else None  # after the chat has stopped, so nothing is written meanwhile
+    ms = merge_state(w) if w else None  # after the chat has stopped, so nothing is written meanwhile; merged and clean goes, whatever main is doing
     sid = s.get("session")
     if sid: prefs_change({"archive": sid})
     MERGES.pop(pane, None); removed, kept = False, None
     if w:
         if others: kept = "The worktree is kept: another chat is using it."
-        elif ms["state"] != "nothing": kept = "The worktree is kept: " + (f"{w['branch']} isn't merged." if ms["ahead"] else "it has uncommitted changes." if ms["dirty"] else ms["why"])
+        elif ms["ahead"] or ms["dirty"] or not ms["known"]: kept = "The worktree is kept: " + (f"{w['branch']} isn't merged." if ms["ahead"] else "it has uncommitted changes." if ms["dirty"] else ms["why"])
         elif gitw(w["root"], "worktree", "remove", w["path"])[0]: kept = "The worktree is kept: git wouldn't remove it."
         else: removed = True; gitw(w["root"], "branch", "-d", w["branch"])
     return {"ended": True, "archived": sid, "removed": removed, "kept": kept}
@@ -2499,11 +2510,11 @@ def save_subs(subs):
 
 def push_one(sub, msg):
     if not push_ok(sub.get("endpoint")): return 0
-    body = encrypt(sub["keys"]["p256dh"], sub["keys"]["auth"], json.dumps(msg).encode())
-    req = urllib.request.Request(sub["endpoint"], data=body, method="POST", headers={
-        "TTL": "3600", "Urgency": "high", "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
-        "Authorization": vapid_header(sub["endpoint"])})
-    try:
+    try:  # a bad stored key is this device's failure, not every later one's
+        body = encrypt(sub["keys"]["p256dh"], sub["keys"]["auth"], json.dumps(msg).encode())
+        req = urllib.request.Request(sub["endpoint"], data=body, method="POST", headers={
+            "TTL": "3600", "Urgency": "high", "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
+            "Authorization": vapid_header(sub["endpoint"])})
         with urllib.request.urlopen(req, timeout=10) as r: return r.status
     except urllib.error.HTTPError as e:
         print("push:", e.code, e.read(300).decode("utf8", "replace"), flush=True); return e.code
@@ -2659,7 +2670,7 @@ def watch_once():
         if busy and not w["busy"]: w["fin"] = 0  # a new turn: the old reply is no longer the news
         w["need"], w["busy"] = a == "needs", (w["busy"] or now) if busy else None
         for msg in [m for m in (msg, ci_msg) if m]:
-            viewers = {d for (vp, d), t in VIEW.items() if vp == p and now - t < 8}  # only the device looking at it is spared
+            viewers = {d for (vp, d), t in list(VIEW.items()) if vp == p and now - t < 8}  # only the device looking at it is spared
             n = sum(attn(x) is not None for x in live)
             def send(s=s, p=p, w=w, msg=msg, viewers=viewers, n=n):
                 if msg["body"] is None: msg["body"] = last_reply(s["session"], s.get("host")) or "Finished."
@@ -4328,7 +4339,7 @@ class H(BaseHTTPRequestHandler):
                     with open(f, "a", encoding="utf8") as fh: fh.write(line)
                     did.append("claude")
             if body.get("tmux") and s:
-                tm(pane, "rename-window", "-t", "{P}", name); did.append("tmux")
+                tm(pane, "rename-window", "-t", "{P}", "--", tq(name)); did.append("tmux")
             fresh()
             return self.send(200, {"done": did})
         if path == "/api/new":
@@ -4508,6 +4519,9 @@ class H(BaseHTTPRequestHandler):
                 d = int(idx) - m["selected"]
                 fw, bk = ("Right", "Left") if m["mode"] == "slider" else ("Down", "Up")
                 for _ in range(abs(d)): keys(pane, fw if d > 0 else bk); time.sleep(0.05)
+                if d and amend is None:  # the arrows went blind: Enter only once the cursor is seen on that option of the same question
+                    time.sleep(0.15); a = screen(pane)["menu"]
+                    if not a or a["question"] != m["question"] or a["selected"] != idx: fresh(); return self.send(409, {"error": "The question changed. Check it and pick again."})
             if amend is not None:
                 time.sleep(0.15); keys(pane, "Tab"); time.sleep(0.3)
                 a = pane_screen(pane)["menu"]
@@ -4543,7 +4557,7 @@ if __name__ == "__main__":
         srvs.append(u)
     print(f"Session Deck on {', '.join(str(x.server_address) for x in srvs)}  (token: {SECRET_FILE})", flush=True)
     loop(2, watch_once, proc_summary)  # the summary also remembers each chat's processes, for when launchd adopts them
-    loop(10, roomy, reattach); loop(600, idle_sweep); loop(3600, tidy_uploads, first=True); loop(60, note_runs, first=True)
+    loop(10, roomy, reattach); loop(600, idle_sweep); loop(3600, tidy_uploads, wt_prune, first=True); loop(60, note_runs, first=True)
     threading.Thread(target=view_tidy, daemon=True).start()
     for x in srvs[1:]: threading.Thread(target=x.serve_forever, daemon=True).start()
     srvs[0].serve_forever()

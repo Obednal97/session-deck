@@ -58,6 +58,11 @@ class T(unittest.TestCase):
     def test_done_removes_merged(self):
         commit(self.wt, "b"); server.merge("t.1"); r = server.done("t.1")
         self.assertTrue(r["removed"]); self.assertFalse(os.path.exists(self.wt)); self.assertEqual(sh(self.r, "branch", "--list", "worktree-feat"), "")
+    def done_merged_while(self, busy):  # Done kept a merged, clean worktree while the main checkout was dirty or on another branch
+        commit(self.wt, "b"); server.merge("t.1"); busy(); self.assertEqual(self.state()["state"], "blocked")
+        r = server.done("t.1"); self.assertTrue(r["removed"], r); self.assertFalse(os.path.exists(self.wt))
+    def test_done_removes_merged_while_main_is_dirty(self): self.done_merged_while(lambda: Path(self.r, "a").write_text("changed"))
+    def test_done_removes_merged_while_main_is_elsewhere(self): self.done_merged_while(lambda: sh(self.r, "switch", "-q", "-c", "other"))
     def test_done_refuses_working(self):
         self.chat["working"] = True; self.assertEqual(server.done("t.1"), {"error": "It's still working. Stop it first, or wait."}); self.assertEqual(self.tmcalls, [])
 

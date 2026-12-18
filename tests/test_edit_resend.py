@@ -139,15 +139,17 @@ class Deliver(unittest.TestCase):
         server.find_file = lambda sid: f
         srv = serve()
         
-        def post():
+        def post(**b):
             c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=15)
-            c.request("POST", "/api/rename", json.dumps({"pane": "t.1", "session": "0" * 36, "name": "Tea", "claude": True}),
+            c.request("POST", "/api/rename", json.dumps({"pane": "t.1", "session": "0" * 36, "name": "Tea", "claude": True, **b}),
                       {"X-Deck-Token": server.TOK, "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin"})
             r = c.getresponse(); return r.status, json.loads(r.read())
         try:
             server.tm = t = Term(box="half a thought"); code, d = post()
             self.assertEqual((code, t.sent, t.box), (409, [], "half a thought")); self.assertIn("message box", d["error"])
             server.tm = t = Term(); self.assertEqual(post(), (200, {"done": ["claude"]})); self.assertEqual(t.sent, ["/rename Tea"])
+            calls = []; server.tm = lambda key, *a, **k: calls.append(a) or ""  # tmux read a name starting with "-" as a flag, and failed
+            self.assertEqual(post(name="-x Tea;", claude=False, tmux=True), (200, {"done": ["tmux"]})); self.assertIn(("rename-window", "-t", "{P}", "--", "-x Tea\\;"), calls)
         finally: srv.shutdown(); srv.server_close(); [setattr(server, k, v) for k, v in old.items()]
 
 def jl(**o): return json.dumps({"timestamp": "2026-12-16T07:56:00Z", "sessionId": "s", **o})

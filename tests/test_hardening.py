@@ -137,6 +137,16 @@ class Hardening(unittest.TestCase):
         self.assertEqual(body[16:21], b"\0\0\x10\0\x41"); self.assertTrue(server.vapid_header("https://web.push.apple.com/x").startswith("vapid t="))
         self.assertEqual(json.loads(self.req("/api/push/key", hdrs=self.tok())[2])["key"], server.b64u(server.vapid()[1]))
 
+    def test_odd_entries_dont_break_their_neighbours(self):  # a bad stored push key stopped every later device; an odd Codex cache entry broke /api/config
+        self.assertEqual(server.push_one({"endpoint": "https://web.push.apple.com/x", "keys": {"p256dh": "AAAA", "auth": "AAAA"}}, {}), 0)
+        h = Path(tp.TMP, "codexhome"); h.mkdir(exist_ok=True); old = server.codex_home; server.codex_home = lambda: h
+        try:
+            (h / "models_cache.json").write_text(json.dumps({"models": [5, {"slug": "b", "visibility": "list", "priority": 1}]}))
+            self.assertEqual(server.codex_models(), [{"id": "b", "name": "b"}])
+            (h / "models_cache.json").write_text(json.dumps({"models": [{"slug": "a", "visibility": "list", "priority": "x"}, {"slug": "b", "visibility": "list", "priority": 1}]}))
+            self.assertEqual(server.codex_models(), [])
+        finally: server.codex_home = old
+
     def test_hand_edited_state_files_read_as_empty(self):  # a list or a number in a state file used to raise in prefs() and the setup-code check
         h = self.tok() + ("Sec-Fetch-Site: same-origin", "Content-Type: application/json")
         old = server.PREFS.read_bytes() if server.PREFS.exists() else None
