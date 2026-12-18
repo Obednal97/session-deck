@@ -58,9 +58,9 @@ class Hardening(unittest.TestCase):
         self.assertEqual(len(seen), 2)
         self.assertIsNone(re.search(r"""<[^>]*\son[a-z]+\s*=|javascript:""", (ROOT / "index.html").read_text()))  # no inline handlers, which a nonce can't cover
 
-    def test_chat_html_no_style(self):  # DOMPurify 3.5.1 from npm, set to drop <style> and style= from every sanitised message
+    def test_chat_html_no_style(self):  # DOMPurify 3.5.1 from npm: no <style> or style=, no form controls, and no id/name, which would shadow the deck's own $('ta')
         self.assertIn(b"@license DOMPurify 3.5.1 ", (ROOT / "vendor/purify.min.js").read_bytes()[:120])
-        self.assertIn("DOMPurify.setConfig({FORBID_TAGS:['style'],FORBID_ATTR:['style']})", (ROOT / "index.html").read_text())
+        self.assertIn("DOMPurify.setConfig({FORBID_TAGS:['style','form','textarea','select','button'],FORBID_ATTR:['style','id','name'],ALLOW_DATA_ATTR:false})", (ROOT / "index.html").read_text())
 
     def test_forged_tailscale_headers_on_local_port(self):  # another account on the Mac can't use the login, or burn its sign-in limits
         fake = (f"Tailscale-User-Login: {ME}", "Sec-Fetch-Site: same-origin", f"Origin: {server.ORIGIN}", "Content-Type: application/json")
