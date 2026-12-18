@@ -1,0 +1,75 @@
+"""A /btw side question opens a panel beside the chat that keeps the keyboard until Esc or ctrl+x tab. Text the deck typed
+while it was open went into the panel as another side question: never saved to the transcript, so the deck showed the
+message as queued for good while Claude answered it in the panel. The deck now hands the keyboard back to the main prompt
+first (ctrl+x tab), leaving the panel and its answers open."""
+import os, sys, tempfile, unittest
+from pathlib import Path
+
+TMP = tempfile.mkdtemp()
+os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
+                  DECK_TMUX_SOCKET="decksidetest", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude", DECK_FOLDERS=TMP)
+for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import server
+server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")
+from test_edit_resend import Term
+
+W = 88  # the chat's column; the panel is drawn to its right after a │ (Claude Code 2.1.352)
+FOCUSED = "  esc to go back · ctrl+x c/f/s to copy/fork/send · ctrl+x x to close"
+ANSWERING = "  esc to stop · ctrl+x c/f/s to copy/fork/send · ctrl+x x to close"
+AWAY = "  ctrl+x tab to type here · /btw to hide"
+
+class SideTerm(Term):
+    """Term with a side question panel open: typing and Enter go to the panel while it has the keyboard."""
+    def __init__(self, focused=True, keys=FOCUSED, chat=("  a reply",), stuck=False, **kw):
+        super().__init__(**kw); self.focused, self.footer, self.chat, self.stuck, self.side, self.sbox = focused, keys, chat, stuck, [], ""
+    def screen(self):
+        main = super().screen().split("\n"); k = next(i for i, l in enumerate(main) if "─" * 50 in l)
+        panel = [" ❯ what is 2+2? one word", "", " ⏺ Four.", "", "─" * 70, " ❯ " + (self.sbox or "Ask a side question ⏎"), "─" * 70,
+                 self.footer if self.focused else AWAY]
+        left = list(self.chat) + main[:k]; left = [""] * (len(panel) - len(left)) + left
+        return "\n".join([l.ljust(W) + "│" + p for l, p in zip(left, panel)] + main[k:])
+    def __call__(self, key, *a, ok=False, inp=None):
+        if a[0] == "send-keys" and a[-2:] == ("C-x", "Tab"):
+            self.keys.append("C-x Tab"); self.focused = self.focused if self.stuck else not self.focused; return True if ok else ""
+        if self.focused and a[0] == "paste-buffer": self.sbox += self.buf; return True if ok else ""
+        if self.focused and a[0] == "send-keys" and a[-1] == "Enter":
+            self.keys.append("Enter")
+            if self.sbox: self.side.append(self.sbox); self.sbox = ""
+            return True if ok else ""
+        return super().__call__(key, *a, ok=ok, inp=inp)
+
+class SidePanel(unittest.TestCase):
+    def setUp(self): self.old = server.tm
+    def tearDown(self): server.tm = self.old
+    def send(self, t, text="where is the onboarding flow built?"):
+        server.tm = t; return server.deliver("t.1", text, (), lambda: [])
+
+    def test_a_message_goes_to_the_chat_not_the_side_panel(self):
+        t = SideTerm(hint="how's wave 4 going")  # the screen in the report: a suggestion in the chat's box, the panel focused
+        self.assertIsNone(self.send(t))
+        self.assertEqual((t.sent, t.side), (["where is the onboarding flow built?"], []))
+        self.assertFalse(t.focused)  # the panel stays open, without the keyboard
+
+    def test_a_panel_still_answering_gives_the_keyboard_back_too(self):
+        t = SideTerm(keys=ANSWERING)
+        self.assertIsNone(self.send(t)); self.assertEqual((t.sent, t.side), (["where is the onboarding flow built?"], []))
+
+    def test_a_panel_without_the_keyboard_is_left_alone(self):
+        t = SideTerm(focused=False)
+        self.assertIsNone(self.send(t)); self.assertNotIn("C-x Tab", t.keys); self.assertEqual(t.sent, ["where is the onboarding flow built?"])
+
+    def test_the_panels_keys_quoted_in_a_reply_dont_count(self):  # a chat about this bug shows the footer text as plain lines
+        t = Term(); old = t.screen
+        t.screen = lambda: "  The footer reads:\n" + FOCUSED + "\n" + "─" * 70 + "\n" + FOCUSED + "\n" + old()
+        self.assertIsNone(self.send(t)); self.assertNotIn("C-x Tab", t.keys)
+
+    def test_a_panel_that_keeps_the_keyboard_sends_nothing(self):
+        t = SideTerm(stuck=True)
+        self.assertIn("side question", self.send(t)); self.assertEqual((t.sent, t.side), ([], []))
+
+    def test_keys_from_the_deck_reach_the_chat(self):  # Send now, Esc, menu keys: meant for the chat, not the panel
+        t = SideTerm(); server.tm = t
+        server.focus_chat("t.1"); self.assertFalse(t.focused)
+
+if __name__ == "__main__": unittest.main()

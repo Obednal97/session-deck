@@ -403,6 +403,27 @@ def close_viewer(pane):
         if input_box(pane) is not None or not re.search(r"(?i)esc to close", tm(pane, "capture-pane", "-p", "-t", "{P}")[-600:]): return
         tm(pane, "send-keys", "-t", "{P}", "Escape"); time.sleep(0.5)
 
+SIDE_KEYS = re.compile(r"esc to (?:go back|stop) · .*ctrl\+x x to close\s*$")
+
+def side_focused(pane):
+    """Whether a /btw side question panel has the keyboard: its key hints ("esc to go back" or "esc to stop" while it answers)
+    right under its own input box (❯ between two rules), so the same words quoted in a reply don't count."""
+    L = [l.rstrip().split("│")[-1] for l in tm(pane, "capture-pane", "-p", "-t", "{P}").splitlines()]
+    rule = lambda s: len(s.strip()) >= 20 and set(s.strip()) == {"─"}
+    for i, l in enumerate(L):
+        if SIDE_KEYS.search(l) and i >= 2 and rule(L[i - 1]):
+            top = next((k for k in range(i - 2, max(-1, i - 12), -1) if rule(L[k])), None)
+            if top is not None and L[top + 1].lstrip().startswith("❯"): return True
+    return False
+
+def focus_chat(pane):
+    """Gives the keyboard back to the chat's own input box when a side question panel holds it (ctrl+x tab; the panel stays open).
+    Text typed meanwhile would become another side question: answered in the panel, never saved to the transcript. Whether the chat has it."""
+    for _ in range(2):
+        if not side_focused(pane): return True
+        tm(pane, "send-keys", "-t", "{P}", "C-x", "Tab"); time.sleep(0.3)
+    return not side_focused(pane)
+
 PASTED = re.compile(r"\[(?:Pasted text #\d+(?: \+(\d+) lines)?|(Image) #\d+)\]")
 
 def same_prompt(box, text, imgs=0):
@@ -427,7 +448,7 @@ STOP_WAIT = 8
 def stop_reply(pane, expect=False):
     """Esc, as the terminal stops a reply; None once Claude has stopped, else why not. With expect (the prompt had no reply yet),
     waits up to 2 s more for Claude Code to put it back in the box."""
-    tm(pane, "send-keys", "-t", "{P}", "Escape"); end = time.time() + STOP_WAIT
+    focus_chat(pane); tm(pane, "send-keys", "-t", "{P}", "Escape"); end = time.time() + STOP_WAIT  # Esc in a side question stops only its answer
     while time.time() < end:
         time.sleep(0.25)
         if pane_screen(pane)["working"]: continue
@@ -442,6 +463,7 @@ def deliver(pane, text, imgs=(), known=lambda: ()):
     The input box must be empty first; text in it that is one of known(), [(text, images)] (Claude Code puts a prompt stopped before any
     reply back), is cleared."""
     close_viewer(pane)
+    if not focus_chat(pane): return "Not sent: a side question (/btw) has the terminal's keyboard. Close it there (ctrl+x x) and try again."
     if input_box(pane, 15) is None:  # a chat that is still starting: wait for its input box, or the paste lands nowhere
         return "Not sent: Claude's message box isn't showing in this chat's terminal."
     t = input_box(pane, typed=True)
@@ -4447,6 +4469,7 @@ class H(BaseHTTPRequestHandler):
                 time.sleep(0.15); type_in(pane, text)
             time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter"); _live[0] = _rch[0] = 0
             return self.send(200, {"ok": True})
+        if self.path == "/api/key": focus_chat(pane)  # meant for the chat, not an open side question
         if self.path == "/api/key" and body.get("key") == "SendNow":  # Claude Code's chat:sendNow (ctrl+x ctrl+s)
             tm(pane, "send-keys", "-t", "{P}", "C-x"); time.sleep(0.05); tm(pane, "send-keys", "-t", "{P}", "C-s"); return self.send(200, {"ok": True})
         if self.path == "/api/key" and body.get("key") == "C-c":  # a second Ctrl-C soon after the first exits Claude Code
