@@ -11,7 +11,7 @@ const COL=parent!==window&&new URLSearchParams(location.search).get('col');if(CO
 // /deck without its slash would send every relative api/ call past the deck: add it before anything loads
 if(!COL&&/\/[^/.]+$/.test(location.pathname))location.replace(location.pathname+'/'+location.search+location.hash)</script>
 <style>
-:root{color-scheme:dark;--bg:#17181c;--rail:#111216;--s:#202126;--r:#2a2c33;--l:#34363e;--fg:#eeeff3;--m:#a2a6b3;--c:var(--cd,#9eb1ff);--o:#f6b968;--g:#64d8b2;--on:#101322;--shadow:rgba(0,0,0,.22)}
+:root{color-scheme:dark;--bg:#17181c;--rail:#111216;--s:#202126;--r:#2a2c33;--l:#34363e;--fg:#eeeff3;--m:#a2a6b3;--c:var(--cd,#9eb1ff);--o:#f6b968;--g:#64d8b2;--on:#101322;--shadow:rgba(0,0,0,.22);--red:light-dark(#d23a3f,#ff7a7f)}
 @media(prefers-color-scheme:light){:root:not([data-theme=dark]){color-scheme:light;--bg:#fff;--rail:#f6f7fa;--s:#fff;--r:#edeff4;--l:#e0e2e9;--fg:#202128;--m:#626675;--c:var(--cl,#405bd3);--o:#a35008;--g:#097358;--on:var(--onl,#fff);--shadow:rgba(32,40,60,.08)}}
 :root[data-theme=light]{color-scheme:light;--bg:#fff;--rail:#f6f7fa;--s:#fff;--r:#edeff4;--l:#e0e2e9;--fg:#202128;--m:#626675;--c:var(--cl,#405bd3);--o:#a35008;--g:#097358;--on:var(--onl,#fff);--shadow:rgba(32,40,60,.08)}
 [hidden]{display:none!important}*{box-sizing:border-box}html,body{height:100%;margin:0}html{-webkit-text-size-adjust:100%;text-size-adjust:100%}/* else iOS enlarges message text in landscape and can keep it */
@@ -43,16 +43,17 @@ footer{flex:none;align-self:center;width:calc(min(var(--col,100%),100%) - 24px);
 .cbox{padding:8px;background:var(--s);border:1px solid color-mix(in srgb,var(--l) 80%,var(--m));border-radius:21px;box-shadow:0 3px 12px var(--shadow);transition:border-color .18s,box-shadow .18s}/* a message box: the chat's and the side questions' */
 .cbox:focus-within{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 12%,transparent),0 4px 14px var(--shadow)}
 /* with the keyboard up, the home-indicator inset is dead space under the box: drop it */
-@media(pointer:coarse){body.kb footer{margin-bottom:6px}}
+@media(pointer:coarse){.cbox:focus-within{margin-bottom:6px}}/* the keyboard covers the home indicator's inset */
 .sug{display:block;width:100%;text-align:left;border:0;color:var(--fg);background:var(--r);border-radius:13px;padding:8px 12px;margin-bottom:6px;font-size:14px}
 .sug i{color:var(--c);font-size:12px;font-weight:600;margin-right:8px;font-style:normal}
 #savedDrafts{color:var(--c);min-height:40px;font-weight:600}
 .savedText{white-space:pre-wrap;overflow-wrap:anywhere;max-height:36dvh;overflow:auto;padding:12px;border-radius:10px;background:var(--r)}
-.chip{border:1px solid var(--l);background:none;border-radius:99px;padding:4px 10px;font:12px ui-monospace,monospace;white-space:nowrap}
+:is(.chip,.more,.now,.cyc,.dfm,.jump,.acts button,.kill,.bgx button,.sshb button){border:1px solid var(--l);border-radius:99px;background:var(--s)}/* outlined pill buttons */
+.chip{background:none;padding:4px 10px;font:12.5px system-ui,sans-serif;white-space:nowrap}
 .in{display:flex;gap:3px;align-items:center;flex-wrap:wrap}
-textarea{flex:1;min-width:0;resize:none;background:var(--r);border:0;color:var(--fg);border-radius:18px;padding:9px 14px;font:inherit;max-height:140px}
+textarea{min-width:0;resize:none;border:0;color:var(--fg);font:inherit;max-height:140px}
 .send{display:grid;place-items:center;border:0;background:var(--c);color:var(--on);width:38px;height:38px;border-radius:50%;padding:0;margin-left:auto}.send svg{width:21px;height:21px;pointer-events:none}
-.sheet input,.sheet select{width:100%;background:var(--r);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px;font:inherit}
+input:not([type=checkbox],[type=file]),select{width:100%;background:var(--r);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px;font:inherit}.lr{display:flex;gap:6px}.lr .go{padding:9px 16px}:is(.lr,.rcr) input{flex:1;min-width:0;width:auto}
 .sheet{position:fixed;inset:0;display:flex;align-items:flex-end;z-index:50}/* sheets, toast, viewer and lock sit over the split view's layers (29 to 40) */
 #sbody>*{flex-shrink:0}/* a long sheet scrolls; without this its fields get squashed to fit instead */
 .sheet>div{background:var(--s);width:100%;max-height:88%;overflow:hidden;border-radius:18px 18px 0 0;padding:16px 16px 0;display:flex;flex-direction:column;gap:12px}
@@ -83,7 +84,7 @@ textarea{flex:1;min-width:0;resize:none;background:var(--r);border:0;color:var(-
 .eng button.l[aria-pressed=true]{border-color:var(--o)}
 .go{border:0;background:var(--c);color:var(--on);font-weight:600;border-radius:12px;padding:13px}
 .pick{border:1px solid var(--l);background:none;border-radius:10px;padding:8px 10px;text-align:left;display:block;width:100%}
-.pick[aria-pressed=true]{border-color:var(--c);background:var(--r)}
+.ctr{text-align:center}.pick[aria-pressed=true]{border-color:var(--c);background:var(--r)}
 .pick small{display:block;color:var(--m);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 mark{background:none;color:var(--o)}
 textarea,input,select{font-size:16px!important}
@@ -104,7 +105,7 @@ body{position:fixed;left:0;right:0;top:0;height:100%;overscroll-behavior:none}
 .a code{font: .86em ui-monospace,monospace;background:var(--r);border-radius:4px;padding:1px 4px}.a pre code{background:none;padding:0}
 .a table{border-collapse:collapse;display:block;overflow-x:auto;font-size:13px}.a th,.a td{border:1px solid var(--l);padding:4px 8px;text-align:left;white-space:nowrap}.a :is(th,td).w{white-space:normal;min-width:15em}
 .a ul,.a ol{padding-left:22px;margin:.4em 0}.a h1,.a h2,.a h3{font-size:1.13em;line-height:1.32;letter-spacing:-.015em;margin:1.2em 0 .4em}.a a{color:var(--c)}
-.more{align-self:center;border:1px solid var(--l);background:none;border-radius:99px;padding:6px 14px;font-size:13px;color:var(--m)}
+.more{align-self:center;background:none;padding:6px 14px;font-size:13px;color:var(--m)}
 .menu{padding:10px 12px;border-top:1px solid var(--l);background:var(--bg);display:flex;flex-direction:column;gap:6px;max-height:50vh;overflow-y:auto}
 .menu .mq{font-size:13px;color:var(--m)}
 .menu button{text-align:left;border:1px solid var(--l);background:var(--s);border-radius:12px;padding:9px 12px;font-size:14px}
@@ -121,8 +122,7 @@ body{position:fixed;left:0;right:0;top:0;height:100%;overscroll-behavior:none}
 .menu .mh{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:12px;color:var(--m)}.menu .mh button{border:1px solid var(--l);border-radius:99px;padding:2px 9px;font-weight:600;cursor:pointer}.menu .mh button.on{background:var(--r);color:var(--fg);border-color:var(--c)}.menu .mh button.fin::before{content:'\2713  '}.menu .mh span{margin-left:auto}
 .menu .mplain{font-size:15px;line-height:1.45;margin:0 0 10px}.menu details.mdet{margin-bottom:10px}.menu details.mdet summary{cursor:pointer;font-size:13px;color:var(--m);margin-bottom:6px}
 .menu .mdet b{display:block;font-size:13px;color:var(--m);font-weight:600;margin-bottom:4px}.menu .mdet pre{margin:0;padding:8px 10px;border-radius:8px;background:rgba(127,127,127,.12);font:12.5px/1.45 ui-monospace,SFMono-Regular,Menlo,monospace;white-space:pre;overflow:auto;max-height:40vh}
-.login .go{text-align:center;padding:10px 14px;font-size:15px;background:var(--c);color:var(--on);border:0;font-weight:600}.login .go:disabled{opacity:.6}.login a.go{display:block;text-decoration:none}.login .lr{display:flex;gap:6px}
-.login input{flex:1;min-width:0;background:var(--r);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px;font:inherit;font-size:16px}/* 16px: iOS zooms into smaller fields */
+.login .go{text-align:center;padding:10px 14px;font-size:15px;background:var(--c);color:var(--on);border:0;font-weight:600}.login a.go{display:block;text-decoration:none}
 .menu .mq2{font-size:16px;line-height:1.4;color:var(--fg);margin:2px 0 4px;white-space:pre-wrap}
 .menu .rec{font-style:normal;font-size:11px;font-weight:600;color:var(--c);border:1px solid var(--c);border-radius:99px;padding:0 7px;margin-left:8px;vertical-align:1px}
 .menu .cb{display:inline-block;width:16px;height:16px;border:1.5px solid var(--m);border-radius:5px;margin-right:9px;vertical-align:-3px}.menu .cb.on{background:var(--c);border-color:var(--c);box-shadow:inset 0 0 0 3px var(--s)}
@@ -130,7 +130,7 @@ body{position:fixed;left:0;right:0;top:0;height:100%;overscroll-behavior:none}
 .ptest{background:none;border:0;color:var(--c);padding:6px 0;font-size:13px;display:block}
 .menu button.alt{background:none;border-style:dashed;color:var(--m);padding:7px 12px}
 .cmp{border-top:1px dashed var(--l);border-bottom:1px dashed var(--l);padding:8px 0;color:var(--m);font-size:13px}.cmp summary{cursor:pointer;text-align:center}.cmp .a{margin-top:8px;max-height:60vh;overflow:auto}
-.now{align-self:flex-end;margin-top:-6px;border:1px solid var(--l);background:var(--s);color:var(--c);border-radius:14px;padding:4px 12px;font-size:13px}
+.now{align-self:flex-end;margin-top:-6px;color:var(--c);padding:4px 12px;font-size:13px}
 
 .tgh{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 12px;font:12px ui-monospace,monospace;color:var(--m)}
 .tgh b{color:var(--fg);font-weight:600}.tgh span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
@@ -168,7 +168,7 @@ header .ic{color:var(--m)}header .ic svg{width:20px;height:20px}
 @media(max-width:520px){header{gap:10px;min-height:54px;padding-inline:14px}#tv{min-height:36px;padding:4px 8px}#tv::before{display:none}.ptag{display:none!important}}
 @media(max-width:380px){header h1{font-size:14px}#tv{font-size:12px}}
 .ck{display:flex;gap:10px;align-items:center;font-size:14px}.ck input{width:18px;height:18px}
-.cyc{border:1px solid var(--l);background:none;border-radius:99px;padding:1px 9px;font:11px ui-monospace,monospace;margin-left:6px;color:var(--c)}
+.cyc{background:none;padding:1px 9px;font:11px ui-monospace,monospace;margin-left:6px;color:var(--c)}
 .ic{border:0;background:none;color:var(--fg);padding:6px;margin:-6px;display:grid;place-items:center;border-radius:10px;flex:none}.ic svg{width:22px;height:22px}
 .scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:3;opacity:0;pointer-events:none}.scrim.on{opacity:1;pointer-events:auto}
 .drawer{position:fixed;top:0;bottom:0;left:0;width:min(86vw,340px);z-index:4;background:var(--bg);border-right:1px solid var(--l);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);visibility:hidden}
@@ -251,10 +251,10 @@ small .tl{display:inline-grid;vertical-align:-3px;width:16px;height:16px;border-
 .sc.done{background:var(--c)}.sc.needs{background:var(--o);box-shadow:0 0 0 3px color-mix(in srgb,var(--o) 16%,transparent)}
 @keyframes spin{to{transform:rotate(360deg)}}
 @media(prefers-reduced-motion:no-preference){.sc.work{animation:spin 1.6s linear infinite}}
-.ap{flex:none;font:600 11.5px system-ui,sans-serif;font-style:normal;padding:3px 9px;border-radius:99px}.ap.a2{background:color-mix(in srgb,var(--o) 20%,transparent);color:var(--o)}
-.pr{flex:none;border:0;font:600 11.5px system-ui,sans-serif;font-style:normal;padding:3px 9px;border-radius:99px;--pc:var(--c);color:var(--pc);background:color-mix(in srgb,var(--pc) 18%,transparent);white-space:nowrap}
-.sfail{color:#e5484d}.wlog{margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--r);font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}small>.pr{margin-right:7px;vertical-align:1px}.pr.pending{--pc:light-dark(#a35008,#f0b25e)}.pr.failing{--pc:light-dark(#d23a3f,#ff7a7f)}.pr.passing{--pc:var(--g)}.pr.merged{--pc:light-dark(#7a52d6,#b79bff)}.pr.closed,.pr.draft{--pc:var(--m)}
-.lvp{flex:none;font:600 11.5px system-ui,sans-serif;font-style:normal;padding:3px 9px;border-radius:99px;background:color-mix(in srgb,var(--g) 18%,transparent);color:var(--g)}
+:is(.ap,.pr,.lvp,.pgp){flex:none;font:600 11.5px system-ui,sans-serif;font-style:normal;padding:3px 9px;border-radius:99px;color:var(--pc);background:color-mix(in srgb,var(--pc) 18%,transparent)}/* tinted pills */.ap{--pc:var(--o)}
+.pr{border:0;--pc:var(--c);white-space:nowrap}
+.sfail,.red{color:var(--red)!important}/* .red: a destructive action's label, whatever button it is */.wlog{margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--r);font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}small>.pr{margin-right:7px;vertical-align:1px}.pr.pending{--pc:light-dark(#a35008,#f0b25e)}.pr.failing{--pc:light-dark(#d23a3f,#ff7a7f)}.pr.passing{--pc:var(--g)}.pr.merged{--pc:light-dark(#7a52d6,#b79bff)}.pr.closed,.pr.draft{--pc:var(--m)}
+.lvp{--pc:var(--g)}
 .dback{border:0;background:none;color:var(--c);padding:6px 4px;font-size:15px}.sheet .dback{padding:0;text-align:left}
 .ph{display:flex;align-items:center;gap:12px;padding:4px 4px 2px}.ph h3{margin:0;font-size:20px}.ph small{color:var(--m);font-size:12.5px}
 .none{padding:12px;color:var(--m);font-size:13.5px}
@@ -262,7 +262,7 @@ small .tl{display:inline-grid;vertical-align:-3px;width:16px;height:16px;border-
 .dl .more{display:block;margin:10px auto 0}
 .noterm #tv{display:none!important}
 main.lt{-webkit-mask-image:none;mask-image:none;overflow:hidden;display:flex;flex-direction:column}.xt{flex:1;min-height:0;padding:6px 4px 4px 8px;background:var(--bg)}
-.tkeys{margin:0;padding:6px 10px calc(6px + env(safe-area-inset-bottom));border-top:1px solid var(--l);background:var(--s)}body.kb .tkeys{padding-bottom:6px}.tkeys button[aria-pressed=true]{background:var(--c);border-color:var(--c);color:var(--on)}
+.tkeys{margin:0;padding:6px 10px calc(6px + env(safe-area-inset-bottom));border-top:1px solid var(--l);background:var(--s)}.tkeys button[aria-pressed=true]{background:var(--c);border-color:var(--c);color:var(--on)}
 @media(pointer:fine){#tkeys{display:none!important}}/* the live terminal's key row is for touch screens */
 .seg{display:flex;flex:1;background:var(--r);border-radius:9px;padding:2px}.seg button{flex:1;border:0;background:none;border-radius:7px;padding:5px 0;font-size:13px;color:var(--m)}
 .seg button[aria-pressed=true]{background:var(--s);color:var(--fg);box-shadow:0 1px 3px rgba(0,0,0,.2)}
@@ -304,14 +304,14 @@ pre a,.cmdout a{color:var(--c)}
 }
 #at span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#at code{min-width:0;font-weight:500}
 .bang{display:inline-block;margin-bottom:6px;border:1px solid var(--o);color:var(--o);border-radius:99px;padding:2px 10px;font:600 11px ui-monospace,monospace}textarea.sh{font-family:ui-monospace,monospace}
-.sg{display:flex;flex-direction:column;gap:6px}.srow{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--r);border:0;border-radius:12px;padding:11px 12px;width:100%;text-align:left;color:var(--fg);font-size:15px}.srow.col{flex-direction:column;align-items:flex-start}.srow.red{color:#e5484d}.orn{color:var(--m);font-size:12.5px;padding:0 4px}.srow i{font-style:normal;color:var(--m)}.srow small{color:var(--m)}
+.sg{display:flex;flex-direction:column;gap:6px}.srow{display:flex;align-items:center;justify-content:space-between;gap:12px;background:var(--r);border:0;border-radius:12px;padding:11px 12px;width:100%;text-align:left;color:var(--fg);font-size:15px}.srow.col{flex-direction:column;align-items:flex-start}.orn{color:var(--m);font-size:12.5px;padding:0 4px}.srow i{font-style:normal;color:var(--m)}.srow small{color:var(--m)}
 .cc{border:1px solid var(--l);border-radius:14px;padding:12px;display:flex;flex-direction:column;gap:8px}.cch{display:flex;align-items:baseline;gap:8px}.cch b{font-size:16px;font-weight:600}.cch small{color:var(--m);font-size:12.5px}
 #cclb{display:flex;flex-direction:column;gap:8px}.acl{display:flex;flex-direction:column;gap:6px}.acr{display:flex;align-items:flex-start;gap:4px;background:var(--r);border-radius:12px;padding:8px 10px 8px 2px;position:relative;transition:transform .18s var(--ez),box-shadow .18s}
 .acr.lift{transition:none;z-index:2;scale:1.02;box-shadow:0 0 0 1px var(--l),0 8px 24px var(--shadow),0 2px 6px rgba(0,0,0,.18);background:var(--s)}.grip{flex:none;touch-action:none;border:0;background:none;color:var(--m);width:34px;height:40px;margin:-4px 0;display:grid;place-items:center;cursor:grab;border-radius:8px}.grip svg{width:18px;height:18px}.acr.lift .grip{cursor:grabbing}
 .acm{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}.act{display:flex;justify-content:space-between;gap:8px;align-items:baseline}.act b{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.act span{flex:none;color:var(--m);font:12px ui-monospace,monospace}
-.acm small{color:var(--m);font-size:12.5px;overflow-wrap:anywhere}.acm .ok{color:var(--g)}.acm .warn{color:var(--o)}.acb{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.acb:empty{display:none}.acb .chip{font:12.5px system-ui,sans-serif;padding:4px 10px;color:var(--fg)}.chip.red{color:#e5484d}
-.flw{display:flex;flex-direction:column;gap:8px;border:1px solid var(--c);border-radius:12px;padding:12px}.flw small{color:var(--m);font-size:13px}.flw a.go{display:block;text-align:center;text-decoration:none;padding:10px 14px}.flw .lr{display:flex;gap:6px}.flw .lr .go{padding:9px 16px}.flw .go:disabled{opacity:.5}
-.flw input{flex:1;min-width:0;background:var(--bg);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px;font:inherit;font-size:16px}.flw .pick{text-align:center}.dcode{display:flex;align-items:center;justify-content:center;gap:12px;background:var(--r);border-radius:10px;padding:12px}.dcode code{font:600 26px/1.2 ui-monospace,monospace;letter-spacing:.08em;color:var(--fg)}
+.acm small{color:var(--m);font-size:12.5px;overflow-wrap:anywhere}.acm .ok{color:var(--g)}.acm .warn{color:var(--o)}.acb{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.acb:empty{display:none}.acb .chip{color:var(--fg)}
+.flw{display:flex;flex-direction:column;gap:8px;border:1px solid var(--c);border-radius:12px;padding:12px}.flw small{color:var(--m);font-size:13px}.flw a.go{display:block;text-align:center;text-decoration:none;padding:10px 14px}
+.flw .pick{text-align:center}.dcode{display:flex;align-items:center;justify-content:center;gap:12px;background:var(--r);border-radius:10px;padding:12px}.dcode code{font:600 26px/1.2 ui-monospace,monospace;letter-spacing:.08em;color:var(--fg)}
 .sir{margin:0;padding-left:20px;font-size:14px;line-height:1.45}.sir li{margin:4px 0}.srow .seg{flex:none;width:220px;background:var(--bg)}
 .sw{display:flex;flex-wrap:wrap;gap:12px}.sw button{width:30px;height:30px;border-radius:50%;border:0;padding:0}.sw button[aria-pressed=true]{box-shadow:0 0 0 2px var(--r),0 0 0 4px var(--fg)}
 .sheet .pf{border:0;background:var(--r);border-radius:12px;padding:11px 12px;font-size:15px;color:var(--fg)}.sheet .pf .seg{flex:none;width:140px;margin-left:auto;background:var(--bg)}
@@ -319,8 +319,8 @@ pre a,.cmdout a{color:var(--c)}
 .drawer.rp{left:auto;right:0;border-right:0;border-left:1px solid var(--l);transform:translateX(102%)}.drawer.rp.on{transform:none;box-shadow:-8px 0 30px rgba(0,0,0,.3)}
 .rph{display:flex;align-items:baseline;gap:8px;padding:14px 14px 4px}.rph h3{margin:0;font-size:18px}.rph small{flex:1;color:var(--m);font-size:12.5px}.rph .ic{align-self:center;font-size:15px;color:var(--m)}
 .bp .dl{flex:1;overflow:auto;padding:6px 14px 12px;display:flex;flex-direction:column;gap:10px}.bp .u{max-width:92%}.bp .a{font-size:15px}.bpw{color:var(--m);font-style:italic}
-.bpx{display:flex;gap:6px;margin-top:-4px}.bpx .chip{font:12.5px system-ui,sans-serif;padding:4px 10px}.bpx .chip:disabled{opacity:.5}
-.bpt{display:flex;gap:6px;overflow-x:auto;padding:4px 14px 6px}.bpt:empty{display:none}.bpt .chip{flex:none;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;padding:4px 10px}.bpt .chip.on{background:var(--l);color:var(--fg)}
+.bpx{display:flex;gap:6px;margin-top:-4px}
+.bpt{display:flex;gap:6px;overflow-x:auto;padding:4px 14px 6px}.bpt:empty{display:none}.bpt .chip{flex:none;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bpt .chip.on{background:var(--l);color:var(--fg)}
 .bpf{margin:6px 12px calc(12px + env(safe-area-inset-bottom))}
 @media(min-width:1000px){body.bpo{padding-right:380px}.drawer.bp{width:380px;box-shadow:none!important}}
 .agc2{padding:4px 8px}.agc2 .agr{border-bottom:0}
@@ -397,14 +397,14 @@ pre.dif{margin:0;padding:6px 0;color:var(--fg);font:12px/1.5 ui-monospace,monosp
 pre.dif{--db:var(--s)}.sheet pre.dif{--db:var(--bg)}.hk{margin-top:4px}.dx>.hk:first-child,.dx>:first-child+.hk{margin-top:0}
 .gn{position:sticky;left:0;display:inline-flex;gap:6px;margin:0 8px 0 -10px;padding:0 6px 0 4px;background:var(--db);border-right:1px solid var(--l);color:var(--m);font-style:normal;-webkit-user-select:none;user-select:none}
 .gn b{font-weight:400;min-width:var(--w);text-align:right}.ln-a .gn{background:color-mix(in srgb,#4cc47f 17%,var(--db))}.ln-r .gn{background:color-mix(in srgb,#e5484d 17%,var(--db))}
-.ln{color:var(--m)}.ln-a{background:rgba(76,196,127,.17)}.ln-r{background:rgba(229,72,77,.17)}.ln-h{color:var(--m);font-style:italic}.ln-e{display:block;padding:4px 10px;color:#e5484d;white-space:pre-wrap}
+.ln{color:var(--m)}.ln-a{background:rgba(76,196,127,.17)}.ln-r{background:rgba(229,72,77,.17)}.ln-h{color:var(--m);font-style:italic}.ln-e{display:block;padding:4px 10px;color:var(--red);white-space:pre-wrap}
 .dfh{display:flex;gap:8px;align-items:baseline}.t>button.dfh{display:flex}.dfh>span:first-child{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.dn{flex:none;font:600 12px ui-monospace,monospace}.dn b{color:var(--g)}.dn i{color:#e5484d;font-style:normal}
-.dfm{display:block;margin:6px 10px 2px;border:1px solid var(--l);background:var(--s);border-radius:99px;padding:4px 12px;color:var(--c)}
+.dn{flex:none;font:600 12px ui-monospace,monospace}.dn b{color:var(--g)}.dn i{color:var(--red);font-style:normal}
+.dfm{display:block;margin:6px 10px 2px;padding:4px 12px;color:var(--c)}
 .sheet pre.dif{border:1px solid var(--l);border-radius:10px;background:var(--bg);max-height:none;overflow-y:visible;flex:none}
 .chl{display:flex;flex-direction:column;gap:6px}.chl small{white-space:normal}
 .off{padding:3px 16px;font:600 12px ui-monospace,monospace;background:var(--o);color:var(--on);text-align:center}
-.jw{position:relative;height:0;flex:none}.jump{position:absolute;right:16px;bottom:12px;z-index:2;border:1px solid var(--l);background:var(--s);color:var(--c);border-radius:99px;padding:6px 14px;font-size:13px;font-weight:600;box-shadow:0 2px 10px rgba(0,0,0,.25)}
+.jw{position:relative;height:0;flex:none}.jump{position:absolute;right:16px;bottom:12px;z-index:2;color:var(--c);padding:6px 14px;font-size:13px;font-weight:600;box-shadow:0 2px 10px rgba(0,0,0,.25)}
 #turnList button{display:flex;align-items:baseline;gap:14px;text-align:left;width:100%;border:0;background:none;padding:12px 10px;border-bottom:1px solid var(--l)}
 #turnList button:hover,#turnList .keypick,.slash .keypick{background:var(--r)}
 #turnList .keypick,.slash .keypick{box-shadow:inset 3px 0 var(--c)}
@@ -412,14 +412,14 @@ pre.dif{--db:var(--s)}.sheet pre.dif{--db:var(--bg)}.hk{margin-top:4px}.dx>.hk:f
 #turnList b{font-weight:500;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .chat>.u{scroll-margin-top:18px}
 .cb{position:relative}.cpy{position:absolute;top:5px;right:5px;border:1px solid var(--l);background:var(--r);color:var(--m);border-radius:6px;padding:2px 8px;font:11px ui-monospace,monospace}
-.acts{display:flex;gap:6px;margin-top:8px}.acts button{border:1px solid var(--l);background:var(--s);color:var(--fg);border-radius:99px;padding:3px 10px;font-size:12.5px}
+.acts{display:flex;gap:6px;margin-top:8px}.acts button{color:var(--fg);padding:3px 10px;font-size:12.5px}
 #mb{position:relative}.bdg{position:absolute;top:-3px;right:-7px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--c);color:var(--on);font:700 11px/17px system-ui,sans-serif;text-align:center}.bdg.w{background:var(--o)}
 .pf{border-top:1px solid var(--l);padding:10px 14px 0;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;font-size:13px;color:var(--m)}.pf small{flex-basis:100%;font-size:12px}
-.send:disabled{opacity:.5}
+button:disabled{opacity:.5;cursor:default}
 .dx>span.dcm .gn{box-shadow:inset 3px 0 var(--c)}.dx>span[data-k]{cursor:pointer}
 .dx>.rbox{position:sticky;left:0;box-sizing:border-box;width:min(calc(100vw - 72px),480px);margin:4px 10px 6px;padding:8px;border:1px solid var(--l);border-radius:10px;background:var(--r);white-space:normal;font:14px/1.4 system-ui,sans-serif;display:flex;flex-direction:column;gap:8px}
 .rbox textarea{width:100%;box-sizing:border-box;padding:8px;border:1px solid var(--l);border-radius:8px;background:var(--bg);color:var(--fg);font:16px/1.4 system-ui,sans-serif;resize:none}
-.rbox>span{display:flex;justify-content:flex-end;gap:8px;padding:0}.rbox button{min-height:36px;padding:0 14px;border-radius:8px}
+.rbox>span{display:flex;justify-content:flex-end;gap:8px;padding:0}.rbox button{min-height:36px;padding:0 14px;border-radius:8px}.rcan{border:1px solid var(--l);background:var(--s);color:var(--fg)}
 .rev{display:flex;flex-direction:column;gap:4px;max-height:132px;overflow-y:auto;margin-bottom:8px}
 .rvc{display:flex;align-items:center;gap:8px;min-height:36px;padding:0 4px 0 10px;border:1px solid var(--l);border-radius:10px;background:var(--r);font-size:13px}
 .rvc b{flex:none;max-width:45%;font:600 12px ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.rvc span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--m)}
@@ -436,15 +436,15 @@ body.drop::after{content:'Drop to attach';position:fixed;inset:8px;z-index:60;di
 .chat>img.user{align-self:flex-end;max-width:75%}
 .fch.out{background:var(--s);border:1px solid var(--l);max-width:420px;margin:6px 0}.fch.out b{flex:1}.fch.out a{flex:none;font-weight:600;text-decoration:none;color:var(--c);padding:4px 11px;border-radius:99px;background:var(--r)}.fch.out+.fch.out{margin-top:0}
 .lock{position:fixed;inset:0;z-index:70;background:var(--bg);display:flex;padding-top:env(safe-area-inset-top)}.lock h2{color:var(--fg);margin:0}
-.lock input{width:100%;background:var(--r);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px;font:inherit}.lock .enr{display:flex;flex-direction:column;gap:10px}
+.lock .enr{display:flex;flex-direction:column;gap:10px}
 .pkr{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--l);padding:8px 0}.pkr span{flex:1;min-width:0}.pkr b{display:block;font-weight:500}.pkr small{color:var(--m);font-size:12.5px}
 .bgp{display:flex;flex-direction:column;gap:6px}.bgp .sub2{margin:-4px 0 0;font-size:12.5px}
 .bgr{border:1px solid var(--l);border-radius:10px;background:var(--bg);overflow:hidden}
 .bgh{display:flex;gap:8px;align-items:center;padding:8px 10px}.bgh>button:first-child{flex:1;min-width:0;border:0;background:none;text-align:left;padding:0}
 .bgh code{display:block;font:12.5px ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bgh small{display:block;color:var(--m);font-size:12px}.lng{color:var(--o);font-weight:600}
-.kill{flex:none;border:1px solid var(--l);background:var(--s);color:#e5484d;border-radius:99px;padding:4px 12px;font-size:12.5px}.kill.arm{background:#e5484d;border-color:#e5484d;color:#fff}
+.kill{flex:none;color:var(--red);padding:4px 12px;font-size:12.5px}.kill.arm{background:#e5484d;border-color:#e5484d;color:#fff}
 .bgx{border-top:1px solid var(--l);padding:8px 10px;display:flex;flex-direction:column;gap:6px;font:11.5px/1.4 ui-monospace,monospace;color:var(--m);overflow-wrap:anywhere}
-.bgx pre{margin:0;white-space:pre-wrap;color:var(--fg);max-height:30vh;overflow:auto}.bgx button{align-self:flex-start;border:1px solid var(--l);background:var(--s);color:var(--c);border-radius:99px;padding:3px 10px;font:12.5px system-ui,sans-serif}
+.bgx pre{margin:0;white-space:pre-wrap;color:var(--fg);max-height:30vh;overflow:auto}.bgx button{align-self:flex-start;color:var(--c);padding:3px 10px;font:12.5px system-ui,sans-serif}
 .bgs{flex:none;color:var(--o)}.bgm{color:var(--o)}
 .dtg,.ttag{font:600 10.5px ui-monospace,monospace;border-radius:99px;padding:0 6px;border:1px solid var(--o);color:var(--o)}.ttag{border-color:var(--c);color:var(--c);margin-left:4px}.stats dt.cur{color:var(--c);font-weight:600}
 /* motion: iOS timing; only transform and opacity move. Sheets and the drawer are CSS states, see showSheet() and drag() */
@@ -489,11 +489,11 @@ footer.cbox{width:calc(min(var(--col),100%) - 32px);margin-bottom:calc(20px + en
 :is(.prow,.crow,.pick,.agr,.tgh,.t>button,.slash button,.menu button,.bgh>button,.eng button,.status,.sub,button.srow):hover{background:var(--r)}
 .crow.cur:hover{background:var(--l)}.card>:hover::before,.card>:hover+button::before{display:none}
 .ic:hover{background:var(--r)}:is(.kbt,.clip):hover,.seg button:hover{color:var(--fg)}:is(.go,.send,.pnew):hover{filter:brightness(.94)}
-:is(.chip,.more,.now,.acts button,.cpy,.kill,.cyc,.dfm,.jump,.kbar button):hover{border-color:var(--m)}
+:is(.chip,.more,.now,.acts button,.cpy,.kill,.cyc,.dfm,.jump,.kbar button,.bgx button,.sshb button):hover{border-color:var(--m)}
 :is(.back,.dback,.more2 summary):hover,.a a:hover{text-decoration:underline}summary{cursor:pointer}
 :focus-visible{outline:2px solid var(--c);outline-offset:2px}
 :is(.prow,.crow,.pick,.agr,.t>button,.tgh,.slash button,.menu button,.srow,.status):focus-visible{outline-offset:-2px}
-:is(textarea,input,select,#sbody):focus-visible{outline:0}.qs:focus-within{box-shadow:0 0 0 2px var(--c)}:is(.sheet,.lock) :is(input,select):focus{border-color:var(--c)}}
+:is(textarea,input,select,#sbody):focus-visible{outline:0}.qs:focus-within{box-shadow:0 0 0 2px var(--c)}:is(input,select,.rbox textarea):focus{border-color:var(--c)}}
 kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bottom-width:2px;border-radius:6px;padding:2px 7px;background:var(--s)}
 .keys{background:var(--r);border-radius:12px;padding:12px}.keys dt{white-space:nowrap}.keys dd{color:var(--fg)}
 /* desktop split view: from 1000px with a mouse, 1 to 4 chats side by side. Each column is an iframe of this page in column mode */
@@ -531,13 +531,13 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 .pg{display:flex;flex-direction:column;gap:10px}.pg h2{margin:0;font-size:16px}.pg .seg{flex:none}.pg .seg b{font:600 11px system-ui,sans-serif;margin-left:4px;padding:1px 6px;border-radius:99px;background:var(--r)}
 .pg .sec{top:-2px;background:var(--s);--fb:var(--s);padding:12px 4px 6px}.pg .card{background:var(--r);display:flex;flex-direction:column}.pg .card+.card{margin-top:8px}
 .pg .card>*+*::before{content:'';position:absolute;top:0;right:10px;left:56px;border-top:1px solid var(--l);opacity:.7}.pg .crow{text-decoration:none}
-.pg :is(.crow:hover,.crow:active){background:var(--l)}.pg .crow b{font-weight:500}.pg input{width:100%;background:var(--r);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px}
+.pg :is(.crow:hover,.crow:active){background:var(--l)}.pg .crow b{font-weight:500}
 .pg .arti{width:34px;height:34px}.pg .crow small.ab{color:var(--fg);opacity:.75;white-space:normal}.sc.fail{background:#e5484d}.pg .ph{padding:0}.pg .ph span{flex:1;min-width:0}.pg .ph h3{font-size:18px}
-.pgp{flex:none;font:600 11.5px system-ui,sans-serif;font-style:normal;padding:3px 9px;border-radius:99px;background:var(--l);color:var(--m)}.pgp.ok{background:color-mix(in srgb,var(--g) 18%,transparent);color:var(--g)}
+.pgp:not(.ok){--pc:var(--m);background:var(--l)}.pgp.ok{--pc:var(--g)}
 .pgt{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}.pgt em{font:600 11px system-ui,sans-serif;font-style:normal;padding:2px 8px;border-radius:99px;border:1px solid var(--l);color:var(--m)}.pgt .ns{border-color:var(--o);color:var(--o)}
 .pgt i{font:600 11px system-ui,sans-serif;font-style:normal;padding:2px 8px;border-radius:99px;background:var(--s);color:var(--c);cursor:pointer}.achat{font-style:normal;color:var(--c);cursor:pointer}
 .pin{flex:none;display:grid;place-items:center;width:30px;height:30px;margin:-6px -4px -6px 0;border-radius:8px;color:var(--m);opacity:.55}.pin svg{width:16px;height:16px}.pin[aria-pressed=true]{color:var(--c);opacity:1}.pin:hover{opacity:1;background:var(--l)}
-.pga{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pga .pick{text-align:center}:is(.pga,.apa) .pick.red{color:#e5484d}
+.pga{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pga .pick{text-align:center}
 .pg pre.log{margin:0;padding:10px 12px;border-radius:10px;background:var(--bg);border:1px solid var(--l);font:11.5px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:50vh;overflow:auto;color:var(--fg)}
 .pgf{align-self:center;color:var(--c);font-size:13.5px;padding:10px;text-decoration:none}.pgf:hover{text-decoration:underline}
 @media(min-width:700px){.pg .sec{top:-20px}}
@@ -547,7 +547,7 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 .rc{z-index:50;flex-direction:column;gap:10px;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px);overflow-y:auto}.rc>*{width:100%;max-width:560px;margin:0 auto}
 .rch{display:flex;align-items:center;gap:10px}.rch h2{flex:1;font-size:17px}.rch .pick{width:auto;flex:none}.rc small{color:var(--m)}.rcm{font-weight:600}.rcm:empty{display:none}.rc p{margin:0}.rcw{display:flex;flex-direction:column;gap:10px}
 .rc img{display:block;width:100%;height:auto;border-radius:10px;outline:1px solid var(--l);cursor:crosshair;touch-action:manipulation}.rc img:not([src]){aspect-ratio:4/3;background:var(--r)}
-.rcr{display:flex;gap:8px}.rcr input{flex:1;min-width:0;background:var(--r);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px;font:inherit;font-size:16px}.rcr .pick{flex:1;text-align:center;width:auto}.rcr .go{padding:9px 16px}.rc a.go{display:block;text-align:center;text-decoration:none}
+.rcr{display:flex;gap:8px}.rcr .pick{flex:1;text-align:center;width:auto}.rcr .go{padding:9px 16px}.rc a.go{display:block;text-align:center;text-decoration:none}
 /* Aiva's rich parts: a table scrolls in its own box, cards and charts fit the column; colours are the theme's */
 .avl small{color:var(--m);font-size:.85em}.avnote{color:var(--m);font-size:12.5px}.a :is(.avtb,.avc,.avch){margin:.6em 0}
 .avtb{border:1px solid var(--l);border-radius:10px;background:var(--s);overflow:hidden}.avtt{font-weight:600;padding:7px 10px 3px}.avtb>.avnote{margin:0;padding:5px 10px 7px;border-top:1px solid var(--l)}
@@ -555,17 +555,17 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 .a .avt :is(th,td){border:0;border-top:1px solid var(--l);vertical-align:top}.a .avt thead th{color:var(--m);font-size:12px;font-weight:600;border-top:0}.avt .r{text-align:right;font-variant-numeric:tabular-nums}.a .avt :is(th,td).w{overflow-wrap:anywhere;min-width:20em}
 .avc{border:1px solid var(--l);border-radius:12px;background:var(--s);padding:10px 12px;display:flex;flex-direction:column;gap:4px;max-width:440px}.avck{font:600 10.5px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.06em;color:var(--c)}.avct{font-size:15px}.avcs{color:var(--m);font-size:13px}
 .avc dl,.apc dl{margin:4px 0 0;display:grid;grid-template-columns:fit-content(45%) minmax(0,1fr);gap:3px 12px;font-size:13.5px}:is(.avc,.apc) dl>div{display:contents}:is(.avc,.apc) dt{color:var(--m)}:is(.avc,.apc) dd{margin:0;overflow-wrap:anywhere}
-.avcb{margin:4px 0 0!important;white-space:pre-wrap;font-size:14px}.avcl{display:flex;flex-direction:column;gap:2px;font-size:14px}.avca{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;margin-top:6px}.avca .pick{text-align:center;font-size:14px}.avsay:disabled{opacity:.5;cursor:default}
+.avcb{margin:4px 0 0!important;white-space:pre-wrap;font-size:14px}.avcl{display:flex;flex-direction:column;gap:2px;font-size:14px}.avca{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;margin-top:6px}.avca .pick{text-align:center;font-size:14px}
 .avch{margin-left:0;margin-right:0;max-width:480px}.avch figcaption{display:flex;justify-content:space-between;gap:8px;font-weight:600;font-size:13.5px;margin-bottom:4px}.avch figcaption small{color:var(--m);font-weight:400;margin-right:auto}.avlast{font-variant-numeric:tabular-nums;color:var(--m);font-weight:400}
 .avch svg{display:block;width:100%;height:auto}.avch .s0{--k:var(--c)}.avch .s1{--k:var(--o)}.avch .s2{--k:var(--g)}.avch :is(rect,circle){fill:var(--k)}.avch polyline{fill:none;stroke:var(--k);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
 .avch .gr{stroke:var(--l);stroke-width:1}.avch .zl{stroke:var(--m);stroke-width:1}.avch .ax{fill:var(--m);font:10px system-ui,sans-serif}.avlg{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:12px;color:var(--m);margin-bottom:4px}.avlg i{display:inline-block;width:9px;height:9px;border-radius:2px;background:var(--k);margin-right:5px}
 /* the approvals panel: the header button (Aiva's chat only; its label from 700px), then a card per approval in the sheet */
 .apb{position:relative;grid-auto-flow:column;gap:6px;margin-right:4px}.apb>span{display:none;font-size:14px;font-weight:600}body:not(.aiva) #apb{display:none!important}@media(min-width:700px){.apb>span{display:inline}}
 .aph{display:flex;align-items:center;gap:10px}.aph h2{flex:1}.aph .ic{margin:-6px -6px -6px 0;color:var(--m);font-size:15px}.aps{display:flex;flex-direction:column;gap:12px}.ap0{margin:0;color:var(--m)}
-.apc{border:1px solid var(--l);border-radius:12px;background:var(--bg);padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0}.apc button:disabled{opacity:.45;cursor:default}.apc>b{font-size:15px;overflow-wrap:anywhere}.apc>small{color:var(--m);font-size:13px;margin-top:-6px}.apc p{margin:0;overflow-wrap:anywhere}.apc dl{margin:0}
+.apc{border:1px solid var(--l);border-radius:12px;background:var(--bg);padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0}.apc .send{font-size:0}/* its label stays as text, for screen readers */.apc>b{font-size:15px;overflow-wrap:anywhere}.apc>small{color:var(--m);font-size:13px;margin-top:-6px}.apc p{margin:0;overflow-wrap:anywhere}.apc dl{margin:0}
 .apd{white-space:pre-wrap;overflow-wrap:anywhere;background:var(--s);border:1px solid var(--l);border-radius:8px;padding:8px 10px;font-size:14px;max-height:40vh;overflow-y:auto}
 .apq .lbl{display:block;margin-bottom:2px}.apq p{font-weight:600}.apr{border:1px solid var(--c);border-left-width:3px;border-radius:8px;padding:8px 10px;font-size:14px}.apr b{color:var(--c)}
-.apt{display:flex;gap:8px;align-items:flex-end}.apj{align-self:flex-start;border:0;background:none;color:var(--c);padding:2px 0;font-size:13.5px}@media(min-width:700px){.apa{grid-template-columns:repeat(auto-fit,minmax(80px,1fr))}}
+.apj{align-self:flex-start;border:0;background:none;color:var(--c);padding:2px 0;font-size:13.5px}@media(min-width:700px){.apa{grid-template-columns:repeat(auto-fit,minmax(80px,1fr))}}
 .avflash{outline:2px solid var(--c);outline-offset:6px;border-radius:4px}/* Show in chat: the message that raised it, for 2 s */
 .aiva :is(#kbt,#clip,#kbar,#slash,#at,#bang,#att,#sug,#tv,#status,#stats,#menu,#login,#sab){display:none!important}/* Aiva's chat: the session chat's box without the terminal, files and status */
 /* SSH: the section in the chat list (fold, +), terminal rows under their host, and the terminal view (no chat box, status or Terminal button) */
@@ -574,11 +574,11 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 .sadd{border:0;background:none;color:var(--c);font:500 20px/1 system-ui,sans-serif;padding:0 4px;margin:-6px -4px -6px 8px;vertical-align:-1px}
 /* aiva-intake:start  Aiva's chat keeps the paperclip and the attachments row; a fold of the team's posts (chief of staff mode) reads as chat, not as tool calls */
 .aiva #clip{display:grid!important}.aiva #att:not([hidden]){display:flex!important}
-.avf>.tgh{font:13px system-ui,sans-serif}.avf:has(>.tgb:not([hidden]))>.tgh span{display:none}#stm button:disabled{opacity:.6}
+.avf>.tgh{font:13px system-ui,sans-serif}.avf:has(>.tgb:not([hidden]))>.tgh span{display:none}
 /* aiva-intake:end */
 .tmi{flex:none;width:34px;text-align:center;font:600 12px ui-monospace,monospace;font-style:normal;color:var(--m)}
 .sshb{display:flex;align-items:center;gap:10px;padding:6px 16px;background:var(--r);border-bottom:1px solid var(--l);font-size:13.5px}.sshb span{flex:1;min-width:0;color:var(--o);font-weight:600}
-.kill.op{color:var(--c)}.rfl{display:flex;flex-direction:column;gap:6px;max-height:min(40vh,320px);overflow:auto;margin-top:6px}.sshb button{flex:none;border:1px solid var(--l);background:var(--s);border-radius:99px;padding:3px 12px;color:var(--c);font-size:13px}
+.kill.op{color:var(--c)}.rfl{display:flex;flex-direction:column;gap:6px;max-height:min(40vh,320px);overflow:auto;margin-top:6px}.sshb button{flex:none;padding:3px 12px;color:var(--c);font-size:13px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important;scroll-behavior:auto!important}}
 </style>
 <header><button class=ic id=mb aria-label=Menu><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round><path d="M4 7h16M4 12h16M4 17h10"/></svg></button><button class=back id=back hidden>&lsaquo; Back</button><h1 id=title tabindex="0" role="button">Session Deck</h1><button class=pr id=prc hidden></button><button class=ic id=turns aria-label="Jump to a message" title="Jump to a message" hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round><path d="M4 6h.01M4 12h.01M4 18h.01M9 6h11M9 12h11M9 18h8"/></svg></button><button class="ic apb" id=apb aria-label=Approvals hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round><rect x=3.5 y=3.5 width=17 height=17 rx=3.5 /><path d="M8 12.3l2.8 2.8L16.2 9.6"/></svg><span>Approvals</span><b class=bdg id=apbn></b></button><button class="ic sab" id=sab aria-label=Subagents title="Subagents" hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round><circle cx=6 cy=6 r=2.5 /><circle cx=6 cy=18 r=2.5 /><circle cx=18 cy=12 r=2.5 /><path d="M8.5 6h2a3 3 0 0 1 3 3v0a3 3 0 0 0 2 2.8M8.5 18h2a3 3 0 0 0 3-3v0a3 3 0 0 1 2-2.8"/></svg><b class=sbn id=sbn hidden></b></button><button class="ic sshx" id=sclip aria-label="Attach a file" title="Attach a file"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button><button class="ic sshx" id=sget aria-label="Get a file from the server" title="Get a file from the server"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M12 4v11M7 10.5l5 5 5-5M5 20h14"/></svg></button><button class=ic id=btb aria-label="Ask a side question" title="Ask a side question" hidden><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round stroke-linejoin=round><path d="M20 15.5a2 2 0 0 1-2 2H8.5L4 21V6.5a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2z"/><path d="M10 9.3a2 2 0 1 1 2.8 1.8c-.5.3-.8.7-.8 1.3M12 14.5h.01"/></svg></button><button class=chip id=tv title="Switch between chat and terminal" hidden>Terminal</button></header>
@@ -588,7 +588,7 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 <div class=jw><button class=jump id=jump hidden></button></div>
 <div class=scrim id=scrim></div>
 <div class=lbx id=lbx hidden><img id=lbi alt=""><small id=lbn></small></div>
-<nav class="drawer rp bp" id=bp aria-label="Side questions"><div class=rph><h3>Side questions</h3><small></small><button class=ic id=bpn title="Start a new side chat" aria-label="New side chat">+</button><button class=ic id=bpx title="Close: also closes them in the terminal" aria-label="Close side questions">✕</button></div><div class=bpt id=bpt></div><div class=dl id=bpl></div><form class="cbox in bpf" id=bpf><textarea id=bpa rows=1 placeholder="Ask a side question" aria-label="Side question" enterkeyhint=send></textarea><button class=send id=bpg aria-label=Ask title=Ask disabled></button></form></nav>
+<nav class="drawer rp bp" id=bp aria-label="Side questions"><div class=rph><h3>Side questions</h3><small></small><button class=ic id=bpn title="Start a new side chat" aria-label="New side chat">+</button><button class=ic id=bpx title="Close: also closes them in the terminal" aria-label="Close side questions">✕</button></div><div class=bpt id=bpt></div><div class=dl id=bpl></div><form class="cbox in bpf" id=bpf><textarea id=bpa rows=1 placeholder="Ask a side question" aria-label="Side question" enterkeyhint=send></textarea><button class=send id=bpg aria-label=Ask title=Ask disabled><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linecap=round stroke-linejoin=round><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></form></nav>
 <nav class="drawer rp" id=rp><div class=rph><h3>Subagents</h3><small id=rps></small><button class=ic id=rpx aria-label=Close>✕</button></div><div class=dl id=rpl></div></nav>
 <nav class=drawer id=drawer aria-label="Chats">
  <div class=brand><button id=overview title="Session overview"><svg class="deck-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M2 20.5 16 27l14-6.5v3.4L16 30.5 2 23.9z" opacity=".46"/><path d="M2 14.5 16 21l14-6.5v3.6L16 24.7 2 18.1z" opacity=".75"/><path d="M1.7 9.7 16 2.9l14.3 6.8v2L16 18.5 1.7 11.7z"/></svg>Session Deck</button></div>
@@ -606,7 +606,7 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 <div class="lock rc" id=rc hidden></div>
 <div class=lock id=lock hidden><div class=empty><svg class="deck-mark" viewBox="0 0 32 32" fill="currentColor" aria-hidden="true"><path d="M2 20.5 16 27l14-6.5v3.4L16 30.5 2 23.9z" opacity=".46"/><path d="M2 14.5 16 21l14-6.5v3.6L16 24.7 2 18.1z" opacity=".75"/><path d="M1.7 9.7 16 2.9l14.3 6.8v2L16 18.5 1.7 11.7z"/></svg><h2>Session Deck</h2><p id=lkm></p><button class=go id=lku>Unlock with Face ID</button>
  <div class=enr id=lke><input id=lkt type=password placeholder="Setup code or deck token" autocomplete=off><input id=lkn type=text placeholder="Name for this passkey" autocomplete=off><button class=go id=lkr>Set up Face ID</button></div>
- <button class=pick id=lks style="text-align:center">Set up Face ID on this device</button></div></div>
+ <button class="pick ctr" id=lks>Set up Face ID on this device</button></div></div>
 <footer class=cbox id=foot hidden>
   <button class=sug id=savedDrafts aria-haspopup=dialog hidden></button>
   <button class=sug id=sug hidden></button>
@@ -620,7 +620,7 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
   <input type=file id=fi multiple hidden accept="image/*,.heic,.pdf,.txt,.csv,.tsv,.json,.md,.log,.xml,.yaml,.yml,.docx,.xlsx,.pptx,.doc,.xls,.pages,.numbers,.key,.zip">
   <div class=in><button class=kbt id=kbt title="Terminal keys" aria-label="Terminal keys"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round><rect x=2.5 y=6 width=19 height=12 rx=2.5 /><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/></svg></button><button class=clip id=clip title="Attach files" aria-label="Attach files"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.4 3.4 0 0 1 4.8 4.8l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/></svg></button><textarea aria-label="Message" id=ta rows=1 placeholder="Message" enterkeyhint=enter></textarea><button id=commands aria-label="Commands" title="Commands"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.8 stroke-linecap=round><path d="m15 4-6 16M7 8l-4 4 4 4m10-8 4 4-4 4"/></svg></button>
     <button id=nextWait hidden></button>
-    <button class=send id=send aria-label=Send title=Send><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=2.25 stroke-linecap=round stroke-linejoin=round><path d="M12 19V5m-6 6 6-6 6 6"/></svg></button></div>
+    <button class=send id=send></button></div>
 </footer>
 <script src="vendor/marked.min.js"></script>
 <script src="vendor/purify.min.js"></script>
@@ -715,12 +715,12 @@ function bpDraw(){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1],las
  const L=v&&v.items[v.items.length-1],act=L&&L.a&&!BT.pend.some(p=>p.id?p.id==v.id:last)?`<div class=bpx><button type=button class=chip data-x=copy title="Copy this answer to this device">Copy</button><button type=button class=chip data-x=send title="Send this question and answer to the chat">Send to chat</button><button type=button class=chip data-x=fork title="A background agent follows this up, with full tools">Fork</button></div>`:'';
  const l=$('bpl'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;l.innerHTML=h?h+act:'<div class=none>Ask about this chat. Claude carries on with its work, and the question shows in the terminal\'s side panel too.</div>';if(end)l.scrollTop=l.scrollHeight}
 async function bpLoad(){if(!bOpen||!btOk())return;const me=cur;BT.t=Date.now();let d;try{d=await api('/api/btw/'+me.session+'?pane='+encodeURIComponent(me.pane)+hq('&'))}catch(e){return}if(cur!==me||!bOpen)return;BT.chats=d.chats||[];BT.panel=d.panel;bpDraw()}
-function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');if(!matchMedia('(min-width:1000px)').matches)$('scrim').classList.add('on');bpLoad();if(!$('bpg').firstChild)$('bpg').innerHTML=SVG(UP);bpIn();setTimeout(()=>$('bpa').focus(),50)}
+function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');if(!matchMedia('(min-width:1000px)').matches)$('scrim').classList.add('on');bpLoad();bpIn();setTimeout(()=>$('bpa').focus(),50)}
 const bpIn=()=>{fit($('bpa'));$('bpg').disabled=!sq($('bpa').value)||!!BT.busy};
 function bpHide(){bOpen=false;$('bp').classList.remove('on');document.body.classList.remove('bpo');if(!rOpen&&!dOpen)$('scrim').classList.remove('on')}
-async function bpAsk(nw){const t=$('bpa').value;if(!sq(t)||BT.busy||!btOk())return;BT.busy=1;bpIn();
- try{await api('/api/btw',{pane:cur.pane,text:t,new:!!nw},3e4);BT.pend.push({q:sq(t),at:Date.now()});BT.view=null;$('bpa').value='';bpDraw();setTimeout(bpLoad,1500)}
- catch(e){toast(e.reason||'The side question wasn\'t sent.')}finally{BT.busy=0;bpIn()}}
+async function bpAsk(nw){const a=$('bpa'),t=a.value,me=cur;if(!sq(t)||BT.busy||!btOk())return;BT.busy=1;a.value='';bpIn();
+ try{await api('/api/btw',{pane:cur.pane,text:t,new:!!nw},3e4);if(cur!==me)return;BT.pend.push({q:sq(t),at:Date.now()});BT.view=null;bpDraw();setTimeout(bpLoad,1500)}
+ catch(e){if(!a.value.trim())a.value=t;toast(e.reason||'The side question wasn\'t sent.')}finally{BT.busy=0;bpIn()}}
 async function bpClose(){if(!btOk())return bpHide();if(!BT.chats.length&&!BT.panel&&!BT.pend.length)return bpHide();$('bpx').disabled=true;
  try{await api('/api/btw/close',{pane:cur.pane,hidden:BT.chats.length>0&&!BT.panel},3e4);Object.assign(BT,{chats:[],pend:[],view:null});bpHide()}
  catch(e){toast(e.reason||'Couldn\'t close the side questions.')}finally{$('bpx').disabled=false}}
@@ -813,7 +813,7 @@ function flowDraw(force){const f=FL,el=f&&$(f.kind=='codex'?'cxf':'ccf');if(!el)
  el.innerHTML=`<div class=flw><b>${esc(head)}</b>`+(d.step=='error'?`<small>${esc(d.text||'The sign-in stopped.')}</small><button class=pick data-fl=cancel>Close</button>`
   :cx?(d.step=='link'?`<a class=go href="${esc(d.url)}" target=_blank rel=noopener>Open sign-in page</a><small>Open the link, sign in to ChatGPT and enter this code</small><div class=dcode><code>${esc(d.code)}</code><button class=chip data-fl=copy>Copy</button></div>`:'<small>Starting…</small>')
   :(d.url?`<a class=go href="${esc(d.url)}" target=_blank rel=noopener>Open sign-in page</a>`:`<small>${d.step=='code'?'The sign-in link didn’t come through. Cancel and try again.':'Starting…'}</small>`)+
-   `<small>${f.kind=='claude-token'?'Sign in as the account you’re adding':'Sign in as the account you use for Claude'}, copy the code it shows, then paste it here.</small><div class=lr><input id=fcode placeholder="Paste the code" autocomplete=off autocapitalize=off autocorrect=off spellcheck=false enterkeyhint=go aria-label="Sign-in code"><button class=go data-fl=code${d.step=='code'?'':' disabled'}>${d.step=='working'&&d.url?'Checking…':'Send'}</button></div>`)+
+   `<small>${f.kind=='claude-token'?'Sign in as the account you’re adding':'Sign in as the account you use for Claude'}, copy the code it shows, then paste it here.</small>${codeRow(`id=fcode><button class=go data-fl=code${d.step=='code'?'':' disabled'}>${d.step=='working'&&d.url?'Checking…':'Send'}</button>`)}`)+
   (d.step=='error'?'':'<button class=pick data-fl=cancel>Cancel</button>')+'</div>';if(t){$('fcode').value=t;$('fcode').focus()}}
 $('sbody').addEventListener('click',async e=>{const b=e.target.closest('[data-cc],[data-fl],#ccadd,#ccset,#cxi,#cxo');if(!b)return;
  if(b.id=='cxi')return flowGo('codex');
@@ -831,7 +831,8 @@ $('sbody').addEventListener('click',async e=>{const b=e.target.closest('[data-cc
  if(f=='cancel'){const k=FL.kind;clearTimeout(FL.t);FL=null;api(`/api/connections/${k}/signin/cancel`,{}).catch(()=>{});return k=='codex'?cxUI():ccDraw()}
  if(f=='code'){const v=$('fcode').value.trim();if(!v)return toast('Paste the code first.');b.disabled=true;b.textContent='Checking…';
   try{await api(`/api/connections/${FL.kind}/signin/code`,{code:v});$('fcode').value='';FL.key='';flowPoll()}catch(x){toast(x.reason||'Couldn’t send the code. Try again.');flowDraw(1);$('fcode').value=v}}});
-$('sbody').addEventListener('keydown',e=>{if(e.key=='Enter'&&e.target.id=='fcode'){e.preventDefault();$('sbody').querySelector('[data-fl=code]')?.click()}});
+document.addEventListener('keydown',e=>{const g=e.target.dataset?.go;if(e.key=='Enter'&&!e.isComposing&&g!=null){e.preventDefault();(g?$(g):e.target.parentNode.querySelector('.go'))?.click()}});// a one-line form's Enter: data-go names its button, or empty for the .go beside it
+const codeRow=b=>`<div class=lr><input placeholder="Paste the code" autocomplete=off autocapitalize=off autocorrect=off spellcheck=false enterkeyhint=go aria-label="Sign-in code" data-go ${b}</div>`;// a sign-in code and its button
 $('sbody').addEventListener('click',e=>{const t=e.target,th=t.closest('#seg [data-t]');if(th){theme(th.dataset.t);const de=document.documentElement,lt=de.dataset.theme=='light'||(!de.dataset.theme&&matchMedia('(prefers-color-scheme: light)').matches);return $('sw')&&$('sw').querySelectorAll('button').forEach(b=>{const x=ACC.find(a=>a[0]==b.dataset.a);b.style.background=lt?x[2]:x[1]})}
  const tm=t.closest('#stm [data-m]');if(tm)return avTmSet(tm.dataset.m);
  const lc=t.closest('#sloc [data-v]');if(lc){locSet(lc.dataset.v=='1');if(lc.dataset.v=='1')locSend(1);return $('sloc').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b===lc))}
@@ -935,8 +936,8 @@ let lpT,lpOn=0,lpAt=0,lpX=0,lpY=0;const rowAt=e=>e.target.closest('#dl :is(.crow
 function rowItem(b){const d=b.dataset;if(d.p)return{type:'project',id:d.p,title:d.p};if(d.pin)return PREFS.pins[+d.pin];
  const s=d.pane?live.find(x=>x.pane==d.pane):hist.find(x=>x.session==d.h)||PREFS.pins.find(x=>x.type=='chat'&&x.id==d.h);return s&&(s.session||s.id||d.pane)?{type:'chat',id:s.session||s.id||'',title:s.title||s.name||'',cwd:s.cwd||''}:null}
 function rowMenu(b){const x=rowItem(b);if(!x||Date.now()-lpAt<700)return;lpAt=Date.now();const lp=x.type=='chat'&&(b.dataset.pane||(live.find(l=>l.session==x.id)||{}).pane),c=x.type=='chat',pr=x.type=='project',a=c?isArc(x.id):pr&&arcP(x.id);
- sb.innerHTML=`<h2>${esc(x.title||x.id)}</h2><small class=sub2>${c?esc(x.cwd?proj(x.cwd):'Chat'):pr?'Project':x.type=='job'?'Schedule':'Artifact'}</small>`+(x.id?`<button class=pick id=apin style="text-align:center">${isPinned(x.type,x.id)?'Unpin':'Pin'}</button>`:'')+
-  ((c||pr)&&x.id?`<button class=pick id=aarc style="text-align:center">${a?'Unarchive':'Archive'}${c&&!a&&live.some(l=>l.session==x.id)?'<small>It stays under Active until it ends</small>':''}</button>`:'')+(c&&(x.id||lp)?'<button class=pick id=arn style="text-align:center">Rename</button>':'')+(lp?wtBtns(lp,(live.find(l=>l.pane==lp)||{}).wt)+'<button class=pick id=endb style="text-align:center;color:#e5484d">End chat</button>':'');showSheet();
+ sb.innerHTML=`<h2>${esc(x.title||x.id)}</h2><small class=sub2>${c?esc(x.cwd?proj(x.cwd):'Chat'):pr?'Project':x.type=='job'?'Schedule':'Artifact'}</small>`+(x.id?`<button class="pick ctr" id=apin>${isPinned(x.type,x.id)?'Unpin':'Pin'}</button>`:'')+
+  ((c||pr)&&x.id?`<button class="pick ctr" id=aarc>${a?'Unarchive':'Archive'}${c&&!a&&live.some(l=>l.session==x.id)?'<small>It stays under Active until it ends</small>':''}</button>`:'')+(c&&(x.id||lp)?'<button class="pick ctr" id=arn>Rename</button>':'')+(lp?wtBtns(lp,(live.find(l=>l.pane==lp)||{}).wt)+'<button class="pick ctr red" id=endb>End chat</button>':'');showSheet();
  if($('arn'))$('arn').onclick=()=>renameStep({id:x.id,pane:lp||'',title:x.title});
  if($('apin'))$('apin').onclick=()=>{hideSheet();pinToggle(x)};if($('aarc'))$('aarc').onclick=()=>{hideSheet();arcSet(x,!a)};if(lp){wtWire(lp);twice($('endb'),'Tap again to end this chat',()=>endChat(lp))}}
 $('dl').addEventListener('contextmenu',e=>{const b=rowAt(e);if(b){e.preventDefault();rowMenu(b)}});
@@ -1136,6 +1137,7 @@ const tok=n=>(n=n||0)>=1e6?(n/1e6).toFixed(1)+'M':n>=1e4?Math.round(n/1e3)+'k':n
 const dur=(a,b)=>{const s=Math.max(0,Math.round(((b?new Date(b):Date.now())-new Date(a))/1000));return s<60?s+'s':s<3600?Math.floor(s/60)+'m '+s%60+'s':s<172800?Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m':Math.round(s/86400)+' days'};
 const when=t=>t?new Date(t).toLocaleString([],{weekday:'short',day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'unknown';
 const mb=b=>b>1048576?(b/1048576).toFixed(1)+' MB':Math.round(b/1024)+' KB';
+const pk=(id,t,c)=>`<button class="pick ctr${c?' '+c:''}" id=${id}>${t}</button>`;// a sheet's action button (c: red)
 const drow=(k,v)=>v==null||v===''?'':`<dt>${k}</dt><dd>${v}</dd>`;
 /* a Workflow run's row (group) isn't an agent, so counts leave it out */
 const kidsOf=(all,pid)=>all.filter(a=>(a.parent||null)==pid).sort((x,y)=>(y.running-x.running)||(y.first||'').localeCompare(x.first||''));
@@ -1160,36 +1162,43 @@ async function showInfo(){if(cur&&cur.ssh)return sshMenu();if(!cur||(!cur.sessio
   drow('Messages',d.prompts!=null?`${d.prompts} from you · ${d.replies} replies · ${d.tools} tool calls`:'')+setupRows(d.setup)+`</dl><div id=agl>${agentsBlock(d.agents||[])}</div>`+setupLog(d.setup)+`
  <details class=more2><summary>More details</summary><dl class=info>`+drow('Started',when(d.first))+drow('Last activity',when(d.last))+drow('Size',d.bytes?mb(d.bytes):'')+
   drow('Engine',esc(cur.engine||''))+drow(cur.engine=='codex'?'Codex':'Claude Code',esc(d.version||''))+drow('Window',esc(d.pane||''))+drow('Session ID',`<code>${esc(d.session)}</code>`)+drow('Transcript',d.file&&`<code>${esc(d.file)}</code>`)+`</dl></details>
- <button class=pick id=chg style="text-align:center">Changes</button><button class=pick id=rnb style="text-align:center">Rename…</button>`+(cur.session&&!RH(cur)?'<div class=two><button class=pick id=ipin style="text-align:center"></button><button class=pick id=iarc style="text-align:center"></button></div>':'');showSheet(-1);
+ <button class="pick ctr" id=chg>Changes</button><button class="pick ctr" id=rnb>Rename…</button>`+(cur.session&&!RH(cur)?'<div class=two><button class="pick ctr" id=ipin></button><button class="pick ctr" id=iarc></button></div>':'');showSheet(-1);
  $('rnb').onclick=renameStep;$('chg').onclick=changesSheet;lifeButtons(d);procsUI();if(!cur.session||RH(cur))return;
  const x={type:'chat',id:cur.session,title:cur.title||cur.name||'',cwd:d.cwd||cur.cwd||''},up=()=>{if(!$('ipin'))return;$('ipin').textContent=isPinned('chat',x.id)?'Unpin':'Pin';$('iarc').textContent=isArc(x.id)?'Unarchive':'Archive'};up();
  $('ipin').onclick=()=>pinToggle(x).then(up);$('iarc').onclick=()=>arcSet(x,!isArc(x.id)).then(up)}
 function lifeButtons(d){const p=cur.pane,id=cur.session,cwd=d.cwd||cur.cwd,t=cur.title,rh=RH(cur);// rh: a fork of a server's chat starts on that server
- sb.insertAdjacentHTML('beforeend',(id?'<button class=pick id=fkb style="text-align:center">Fork into a new chat</button>':'')+(p?wtBtns(p,cur.wt)+'<button class=pick id=endb style="text-align:center;color:#e5484d">End chat</button>':''));
+ sb.insertAdjacentHTML('beforeend',(id?'<button class="pick ctr" id=fkb>Fork into a new chat</button>':'')+(p?wtBtns(p,cur.wt)+'<button class="pick ctr red" id=endb>End chat</button>':''));
  if(id)$('fkb').onclick=async()=>{let E;if(rh)try{E=(await rReady(rh)).engines}catch(e){if($('rcon'))hideSheet();return toast(e.reason||'Couldn\'t reach the server.')}
   sb.innerHTML=`${bk('Chat info',showInfo)}<h2>Fork into a new chat</h2><small class=sub2>A copy of “${esc(t||'this chat')}” with its own session ID, in ${esc(rh?rrel(rh,cwd):rel(cwd))}. The original stays as it is.</small>${engines(E,1)}<button class=go id=fgo>Start the fork</button>`;showSheet(1);
   $('fgo').onclick=()=>launch(cwd,id,{fork:1,...rh&&{host:rh}})};
  if(p){wtWire(p);twice($('endb'),'Tap again to end this chat',()=>endChat(p))}}
 // Merge into the base branch and Done, for a local chat only (a server's chats are not in live)
-const wtBtns=(p,wt)=>live.some(x=>x.pane==p)?(wt?`<button class=pick id=mgb style="text-align:center">Merge into ${esc(wt.base)}</button>`:'')+'<button class=pick id=dnb style="text-align:center">Done</button>':'';
+const wtBtns=(p,wt)=>live.some(x=>x.pane==p)?(wt?`<button class="pick ctr" id=mgb>Merge into ${esc(wt.base)}</button>`:'')+'<button class="pick ctr" id=dnb>Done</button>':'';
 function wtWire(p){
  if($('mgb'))$('mgb').onclick=async()=>{const b=$('mgb');b.onclick=null;b.textContent='Merging…';let r;try{r=await api('/api/merge',{pane:p})}catch(e){hideSheet();return toast(e.reason||'Couldn\'t merge.')}
   hideSheet();list();toast(r.asked?'Asked the chat to rebase and commit. You\'ll get a notification when it\'s merged.':`Merged ${r.merged} commit${r.merged==1?'':'s'} into ${r.base}`)}
- if($('dnb'))twice($('dnb'),'Tap again to finish and archive',async()=>{$('dnb').onclick=null;let r;try{r=await api('/api/done',{pane:p})}catch(e){hideSheet();return toast(e.reason||'Couldn\'t finish the chat.')}
+ if($('dnb'))twice($('dnb'),'Tap again to finish and archive',async()=>{let r;try{r=await api('/api/done',{pane:p})}catch(e){hideSheet();return toast(e.reason||'Couldn\'t finish the chat.')}
   await list();hideSheet();toast('Done'+(r.archived?': archived':'')+(r.kept?'. Worktree kept: '+r.kept.replace(/^The worktree is kept: /,''):r.removed?(r.archived?' and':':')+' worktree removed':''));if(cur&&cur.pane==p)home()})}
-function twice(b,label,fn){const t=b.textContent;b.onclick=()=>{if(b.dataset.armed){delete b.dataset.armed;return fn()}b.dataset.armed=1;b.textContent=label;setTimeout(()=>{if(b.dataset.armed){delete b.dataset.armed;b.textContent=t}},4000)}}
-async function endChat(p){const b=$('endb'),gone=()=>!chatOf(p),done=m=>{hideSheet();toast(m);if(cur&&cur.pane==p)home()};
- b.onclick=null;b.textContent='Ending…';if((await api('/api/end',{pane:p})).gone)return done('Chat already ended');
- for(let i=0;i<8;i++){await new Promise(r=>setTimeout(r,1000));await list();if(gone())return done('Chat ended');
-  const s=chatOf(p);if(s.menu&&i>1){hideSheet();if(!cur||cur.pane!=p)open_(s);return toast('Claude asks before it exits. Answer below.')}}
- b.textContent='Still running: close window';twice(b,'Tap again to close the window',async()=>{b.onclick=null;await api('/api/end',{pane:p,kill:true});await list();done('Window closed')})}
+// a button that does something slow: off (and relabelled, when label is given) until it's done, back on if it fails; msg: what a failure without a reason says.
+// Nested on the same button (a confirmed action that relabels itself) the inner call only relabels; the outer one turns it back on
+async function doing(b,label,f,msg){const top=!b._d;if(top&&b.disabled)return;const t=b.textContent;b._d=b.disabled=true;if(label)b.textContent=label;
+ try{return await f()}catch(e){if(!msg&&!e.reason)throw e;toast(e.reason||msg)}finally{if(label)b.textContent=t;if(top)b._d=b.disabled=false}}
+// are you sure: true on a second tap within 4 s, else the button says l for those 4 s
+const sure=(b,l)=>{const t=b.dataset.armed;if(t!=null){delete b.dataset.armed;b.textContent=t;return true}b.dataset.armed=b.textContent;b.textContent=l;setTimeout(()=>{if(b.dataset.armed!=null){b.textContent=b.dataset.armed;delete b.dataset.armed}},4e3);return false},
+ twice=(b,l,fn)=>b.onclick=()=>sure(b,l)&&doing(b,null,fn);// off while it runs, so a slow one can't run twice
+async function endChat(p){const b=$('endb'),gone=()=>!chatOf(p),done=m=>{hideSheet();toast(m);if(cur&&cur.pane==p)home();return 1};
+ if(await doing(b,'Ending…',async()=>{if((await api('/api/end',{pane:p})).gone)return done('Chat already ended');
+  for(let i=0;i<8;i++){await new Promise(r=>setTimeout(r,1000));await list();if(gone())return done('Chat ended');
+   const s=chatOf(p);if(s.menu&&i>1){hideSheet();if(!cur||cur.pane!=p)open_(s);toast('Claude asks before it exits. Answer below.');return 1}}
+  return 0},'Couldn\'t end the chat.')!==0)return;
+ b.textContent='Still running: close window';twice(b,'Tap again to close the window',async()=>{await api('/api/end',{pane:p,kill:true});await list();done('Window closed')})}
 // t: a chat from the row menu {id, pane, title}; without it, the open chat (from Chat info)
-function renameStep(t){const row=t&&t.id!==undefined;if(!row)t={id:cur.session,pane:cur.pane,title:cur.title};sb.innerHTML=(row?'':bk('Chat info',showInfo))+`<h2>Rename</h2><input id=rn type=text value="${esc(t.title||'')}" autocomplete=off>
+function renameStep(t){const row=t&&t.id!==undefined;if(!row)t={id:cur.session,pane:cur.pane,title:cur.title};sb.innerHTML=(row?'':bk('Chat info',showInfo))+`<h2>Rename</h2><input id=rn data-go=rgo type=text value="${esc(t.title||'')}" autocomplete=off>
  <label class=ck><input type=checkbox id=rcn checked> Claude session name</label>
  <label class=ck><input type=checkbox id=rt ${t.pane?'checked':'disabled'}> tmux window name${t.pane?'':' (only for live chats)'}</label>
  <button class=go id=rgo>Save</button>`;showSheet(1);
- $('rgo').onclick=async()=>{const name=$('rn').value.trim();if(!name)return;let r;try{r=await api('/api/rename',{session:t.id||'',pane:t.pane||'',name,claude:$('rcn').checked,tmux:$('rt').checked})}catch(e){return toast(e.reason||'Couldn\'t rename the chat.')}
-  if(r.done&&r.done.length){if(cur&&(t.id?cur.session==t.id:cur.pane==t.pane)){cur.title=name;$('title').textContent=name}hideSheet();if(row)list()}}}
+ $('rgo').onclick=()=>doing($('rgo'),'Saving…',async()=>{const name=$('rn').value.trim();if(!name)return;const r=await api('/api/rename',{session:t.id||'',pane:t.pane||'',name,claude:$('rcn').checked,tmux:$('rt').checked});
+  if(r.done&&r.done.length){if(cur&&(t.id?cur.session==t.id:cur.pane==t.pane)){cur.title=name;$('title').textContent=name}hideSheet();if(row)list()}},'Couldn\'t rename the chat.')}
 $('title').onclick=()=>cur&&showInfo();
 addEventListener('click',e=>{const c=e.target.closest&&e.target.closest('[data-pr]');if(!c||!/^https:\/\/github\.com\//.test(c.dataset.pr))return;e.preventDefault();e.stopImmediatePropagation();window.open(c.dataset.pr,'_blank','noopener')},true);
 $('title').onkeydown=e=>{if(e.key=='Enter'||e.key==' '){e.preventDefault();$('title').click()}};
@@ -1406,7 +1415,7 @@ const inF=new Set();function tick(f){if(document.hidden||Date.now()<retryAt||inF
 const wake=()=>{if(document.hidden)return;retryAt=0;if(cur){tick(poll);tick(draw)}if(!cur||cur.ro)tick(list)};
 document.addEventListener('visibilitychange',wake);addEventListener('online',wake);
 addEventListener('unhandledrejection',e=>{const x=e.reason;if(x&&(x.reason||x.st!=null))toast(x.reason||(x.st&&x.st<502?'That didn\'t work (error '+x.st+').':'Can\'t reach the Mac right now. Try again in a moment.'))});// a 409's reason too
-$('main').addEventListener('click',async e=>{if(e.target.id=='eo')return openMenu();if(e.target.closest('#en'))return newChat();if(e.target.id=='ov'){e.target.disabled=true;try{const p=(await api('/api/overseer',{},6e4)).pane;await list();visitSession(p)}catch(x){toast('Couldn’t start the overseer.')}e.target.disabled=false;return}if(e.target.classList.contains('now')){e.target.disabled=true;e.target.textContent='Sending…';await api('/api/key',{pane:cur.pane,key:'SendNow'});return setTimeout(draw,800)}if(e.target.id=='more'){cur.n=(cur.n||60)+100;cur.grew=1;return draw()}const sa=e.target.closest('.sub');if(sa)return openAgent(sa.dataset.agent,sa.dataset.desc);const gh=e.target.closest('.tgh');if(gh){const g=gh.parentNode,body=g.lastChild;body.hidden=!body.hidden;cur.og=cur.og||new Set();body.hidden?cur.og.delete(g.dataset.g):cur.og.add(g.dataset.g);if(!body.hidden)body.querySelectorAll('img[data-src]').forEach(loadImg);return}const b=e.target.closest('.t>button:not(.sub)');if(b)b.nextSibling.hidden=!b.nextSibling.hidden});
+$('main').addEventListener('click',async e=>{if(e.target.id=='eo')return openMenu();if(e.target.closest('#en'))return newChat();if(e.target.id=='ov'){e.target.disabled=true;try{const p=(await api('/api/overseer',{},6e4)).pane;await list();visitSession(p)}catch(x){toast('Couldn’t start the overseer.')}e.target.disabled=false;return}if(e.target.classList.contains('now'))return doing(e.target,'Sending…',async()=>{await api('/api/key',{pane:cur.pane,key:'SendNow'});setTimeout(draw,800)},'Couldn\'t send it now.');if(e.target.id=='more'){cur.n=(cur.n||60)+100;cur.grew=1;return draw()}const sa=e.target.closest('.sub');if(sa)return openAgent(sa.dataset.agent,sa.dataset.desc);const gh=e.target.closest('.tgh');if(gh){const g=gh.parentNode,body=g.lastChild;body.hidden=!body.hidden;cur.og=cur.og||new Set();body.hidden?cur.og.delete(g.dataset.g):cur.og.add(g.dataset.g);if(!body.hidden)body.querySelectorAll('img[data-src]').forEach(loadImg);return}const b=e.target.closest('.t>button:not(.sub)');if(b)b.nextSibling.hidden=!b.nextSibling.hidden});
 $('sug').onclick=()=>{$('ta').value=$('sug').dataset.t;grow();$('sug').hidden=true;$('ta').focus()};
 /* images open large on click, tap or Space (like Quick Look); arrows step through the chat's images; Space, Esc or a click closes.
    In a split-view column the outer window shows them, so they fill the screen rather than the column */
@@ -1440,8 +1449,8 @@ const fullDiff={},dlines=(d,f='',gr='')=>{const L=d.split('\n'),H=L.map(l=>l.mat
   return`<span class="${c=='+'?'ln-a':c=='-'?'ln-r':c=='@'?'ln-h':'ln'}${k&&hasRC(f,k,nn)?' dcm':''}"${k?` data-k=${k} data-n=${nn}`:''}>${g}${esc(c=='@'?l.slice(1)||'⋯':l)}</span>`}).join('')+'</span>'};
 const cnt=(a,d)=>a==null?'':`<span class=dn><b>+${a}</b> <i>−${d}</i></span>`;
 function diffItem(x){const d=fullDiff[x.id];return`<div class=t><button class=dfh><span>${esc(x.name)} · ${esc(x.summary.split('/').pop())}</span>${cnt(x.add,x.del)}</button><pre class=dif hidden>${dlines('@'+x.summary+'\n'+(d||x.diff),x.summary)}${x.result?`<span class=ln-e>${esc(x.result)}</span>`:''}${x.more&&!d?`<button class=dfm data-id="${esc(x.id)}">Load full diff (${x.more} lines)</button>`:''}</pre></div>`}
-$('main').addEventListener('click',async e=>{const b=e.target.closest('.dfm');if(!b)return;b.disabled=true;b.textContent='Loading…';const id=b.dataset.id,dx=b.parentNode.querySelector('.dx');
- const d=await api('/api/diff/'+cur.session+(cur.agent?'/'+cur.agent:'')+'/'+id+hq());if(d.diff==null){b.textContent='Not found';return}fullDiff[id]=d.diff;dx.outerHTML=dlines('@'+dx.firstChild.textContent+'\n'+d.diff,dx.dataset.f,dx.dataset.r);b.remove()});
+$('main').addEventListener('click',e=>{const b=e.target.closest('.dfm');if(!b)return;const id=b.dataset.id,dx=b.parentNode.querySelector('.dx');
+ doing(b,'Loading…',async()=>{const d=await api('/api/diff/'+cur.session+(cur.agent?'/'+cur.agent:'')+'/'+id+hq());if(d.diff==null)return toast('That diff isn\'t in the transcript any more.');fullDiff[id]=d.diff;dx.outerHTML=dlines('@'+dx.firstChild.textContent+'\n'+d.diff,dx.dataset.f,dx.dataset.r);b.remove()},'Couldn\'t load the full diff.')});
 /* review comments: tap a diff line to comment on it. The comments wait above the box, per chat, and go out with the next send */
 const reviewDrafts=COL?parent.deck.reviewDrafts:new Map(),rv=()=>reviewDrafts.get(dk())||[],hasRC=(f,k,n)=>rv().some(c=>c.f==f&&c.k==k&&c.n==n);
 const relTo=(f,cwd,root)=>{for(const x of[cwd,root]){const b=(x||'').replace(/\/+$/,'');if(b&&f.startsWith(b+'/'))return f.slice(b.length+1)}return f};
@@ -1519,14 +1528,13 @@ let menuKey='';function renderMenu(mn){const el=$('menu');cur.menu=mn;const k=JS
 // Claude's sign-in screen (/login, or signed out): the link as a button, and a box for the code, which the server types in
 let loginKey='';function renderLogin(lg){const el=$('login');cur.login=lg;const k=JSON.stringify(lg);if(k===loginKey)return;loginKey=k;el.hidden=!lg;if(!lg)return;
  el.innerHTML=`<div class=mq2>${lg.step=='done'?'Signed in.':'Claude needs you to sign in'}</div>`+(lg.step=='code'?(lg.url?`<a class=go href="${esc(lg.url)}" target=_blank rel=noopener>Open sign-in page</a><div class=mq>Sign in, copy the code it shows, then paste it here.</div>`:'<div class=mq>The sign-in link isn\'t on screen. Open the Terminal view to see it.</div>')
-  +'<div class=lr><input id=lcode placeholder="Paste the code" autocomplete=off autocapitalize=off autocorrect=off spellcheck=false enterkeyhint=go><button class=go data-l=code>Sign in</button></div>'
+  +codeRow('id=lcode><button class=go data-l=code>Sign in</button>')
   :lg.step=='error'?`<div class=mq>${esc(lg.text)}</div><button class=go data-l=Enter>Try again</button>`:'<button class=go data-l=Enter>Continue</button>')}
 $('login').onclick=async e=>{const b=e.target.closest('button[data-l]');if(!b||!cur||!cur.login)return;
  if(b.dataset.l=='Enter'){b.disabled=true;if(await tell('/api/key',{pane:cur.pane,key:'Enter'}))setTimeout(poll,700);return}
  const c=$('lcode').value.trim();if(!c)return toast('Paste the code first.');b.disabled=true;b.textContent='Checking…';
  try{await api('/api/login',{pane:cur.pane,code:c});$('lcode').value='';setTimeout(()=>{loginKey='';poll()},2500)}// redrawn even if Claude's screen hasn't moved on, so Sign in works again
  catch(x){toast(x.reason||'Couldn\'t send the code. Try again.');b.disabled=false;b.textContent='Sign in';loginKey='';await poll();const f=$('lcode');if(f&&!f.value)f.value=c}};
-$('login').onkeydown=e=>{if(e.key=='Enter'&&e.target.id=='lcode'){e.preventDefault();$('login').querySelector('[data-l=code]').click()}};
 const shown=()=>({question:cur.menu.question,detail:cur.menu.detail,labels:cur.menu.options.map(o=>o.label)});
 let tt;function toast(m,recovery=false){const t=$('toast');t.classList.toggle('recovery',recovery);t.textContent=m;t.hidden=false;clearTimeout(tt);tt=setTimeout(()=>t.hidden=true,4000)}
 // a 409 means the screen moved on: say why and redraw the menu, keeping the typed text
@@ -1588,7 +1596,7 @@ $('slash').onclick=e=>{const b=e.target.closest('[data-c]');if(!b)return;$('slas
 /* terminal key bar, @ file suggestions, ! shell mode */
 const kbShow=on=>{$('kbar').hidden=!on;$('kbt').setAttribute('aria-pressed',on);try{localStorage.setItem('kbar',on?1:0)}catch(e){}};
 try{kbShow(localStorage.getItem('kbar')=='1')}catch(e){kbShow(false)}$('kbt').onclick=()=>kbShow($('kbar').hidden);
-['kbar','slash','at','send','kbt'].forEach(i=>$(i).addEventListener('mousedown',e=>e.preventDefault()));// keep the phone keyboard up
+['kbar','slash','at','send','kbt','bpg'].forEach(i=>$(i).addEventListener('mousedown',e=>e.preventDefault()));// keep the phone keyboard up
 let ccT;$('kbar').onclick=async e=>{const b=e.target.closest('[data-k]');if(!b||!cur||!cur.pane)return;const k=b.dataset.k;
  if(k=='C-c'){const arm=!b.classList.contains('arm');clearTimeout(ccT);b.classList.toggle('arm',arm);b.textContent=arm?'Tap again':'Ctrl-C';if(arm)return ccT=setTimeout(()=>{b.classList.remove('arm');b.textContent='Ctrl-C'},2500)}// it can interrupt, clear or exit
  await tell('/api/key',{pane:cur.pane,key:k});setTimeout(poll,300)};
@@ -1667,8 +1675,8 @@ const FIA=$('fi').accept;$('clip').onclick=()=>{$('fi').accept=cur&&cur.aiva?'':
 $('att').onclick=e=>{const b=e.target.closest('button'),a=b&&ATT.find(x=>x.id==b.parentNode.dataset.id);if(a)unattach(a)};
 // pasted text goes in as plain text: iOS otherwise pastes text that reads as a URL ("Context: ..." has the scheme context:)
 // as that URL, lowercased and %-encoded. Files paste as attachments
-$('ta').addEventListener('paste',e=>{const d=e.clipboardData;if(!d)return;const fs=[...d.items||[]].filter(i=>i.kind=='file').map(i=>i.getAsFile()).filter(Boolean),s=d.getData('text/plain');if(fs.length)attach(fs);if(!s){if(fs.length)e.preventDefault();return}
- e.preventDefault();const t=e.target;if(!document.execCommand('insertText',false,s)){t.setRangeText(s,t.selectionStart,t.selectionEnd,'end');t.dispatchEvent(new Event('input'))}});
+document.addEventListener('paste',e=>{const d=e.clipboardData,t=e.target;if(!d||!t.matches?.('.cbox textarea'))return;const fs=t.id!='ta'?[]:[...d.items||[]].filter(i=>i.kind=='file').map(i=>i.getAsFile()).filter(Boolean),s=d.getData('text/plain');if(fs.length)attach(fs);if(!s){if(fs.length)e.preventDefault();return}
+ e.preventDefault();if(!document.execCommand('insertText',false,s)){t.setRangeText(s,t.selectionStart,t.selectionEnd,'end');t.dispatchEvent(new Event('input'))}});
 // files dragged in from the computer, dropped on the messages or the box, attach as the paperclip does; a file dropped anywhere else
 // is ignored rather than opened in place of the deck. Drags that start on the page (an image in a reply) are left alone
 let ownDrag=0,dropT;addEventListener('dragstart',()=>ownDrag=1);addEventListener('dragend',()=>ownDrag=0);
@@ -1689,8 +1697,7 @@ if(vv){let ft=[];/* while typing, pin the page to the visible area: newer iOS sh
 {const m=$('main');let h=m.clientHeight,b=m.scrollTop+h;m.addEventListener('scroll',()=>{if(m.clientHeight==h)b=m.scrollTop+h},{passive:true});// a scroll that comes with the resize (the browser clamping) mustn't move the mark
  new ResizeObserver(()=>{const n=m.clientHeight;if(h&&n&&n!=h)m.scrollTop=b-n;h=n;b=m.scrollTop+n}).observe(m)}
 /* iOS scrolls the whole page up to the box as the keyboard opens, animated, so the header slid away and back: the first tap focuses the box without that scroll */
-$('ta').addEventListener('touchend',e=>{const t=$('ta');if(document.activeElement===t||e.touches.length)return;e.preventDefault();t.focus({preventScroll:true});t.setSelectionRange(t.value.length,t.value.length)},{passive:false});
-$('ta').addEventListener('focus',()=>document.body.classList.add('kb'));$('ta').addEventListener('blur',()=>document.body.classList.remove('kb'));
+['ta','bpa'].forEach(i=>$(i).addEventListener('touchend',e=>{const t=e.currentTarget;if(document.activeElement===t||e.touches.length)return;e.preventDefault();t.focus({preventScroll:true});t.setSelectionRange(t.value.length,t.value.length)},{passive:false}));
 /* attention badges, Web Push and home-screen install */
 $('mb').insertAdjacentHTML('beforeend','<b class=bdg id=mbn hidden></b>');
 const rank=s=>s.attn=='needs'?2:s.attn=='done'&&!(cur&&cur.pane==s.pane||OPEN.has(s.pane))?1:0;
@@ -1746,7 +1753,7 @@ $('lks').onclick=()=>{$('lke').hidden=false;$('lks').hidden=true;$('lkm').textCo
 $('lkr').onclick=async()=>{try{await enrol($('lkt').value.trim(),$('lkn').value.trim());unlocked()}catch(e){$('lkm').textContent=why(e)}};
 async function passkeys(dir){let d;try{d=await au('passkeys')}catch(e){return lock()}closeMenu();
  sb.innerHTML=bk('Settings',()=>settings())+'<h2>Passkeys</h2>'+d.passkeys.map(p=>`<div class=pkr><span><b>${esc(p.name)}</b><small>Added ${esc(when(p.made*1000))}${p.used?' · used '+ago(p.used):''}${p.current?' · this session':''}</small></span><button class=chip data-del="${esc(p.id)}">Remove</button></div>`).join('')+
-  `<div class=lbl>Add a passkey on this device</div><input id=pkn value="${esc(devName())}" autocomplete=off><button class=go id=pka>Add passkey</button><button class=pick id=pko style="text-align:center">Sign out</button><small class=sub2 id=pkm></small>`;showSheet(dir)}
+  `<div class=lbl>Add a passkey on this device</div><input id=pkn data-go=pka value="${esc(devName())}" autocomplete=off><button class=go id=pka>Add passkey</button><button class="pick ctr" id=pko>Sign out</button><small class=sub2 id=pkm></small>`;showSheet(dir)}
 sb.addEventListener('click',async e=>{const t=e.target;try{
  if(t.dataset.del){if(!confirm('Remove this passkey? Anything signed in with it is signed out.'))return;await au('passkeys/delete',{id:t.dataset.del});const s=await au('state');return s.signedIn?passkeys():lock(s)}
  if(t.id=='pka'){await enrol('',$('pkn').value.trim());return passkeys()}
@@ -1755,9 +1762,9 @@ let SIRI;async function siri(dir){try{SIRI=await api('/api/siri')}catch(e){retur
  sb.innerHTML=`${bk('Settings',()=>settings())}<h2>Siri</h2><p class=sub2>Say "Hey Siri, ${ask}" on its own, wait for "${n}'s ready", then say what you want. It goes to a chat called ${n} on this Mac, and Siri reads out the reply. Longer jobs carry on here and notify you when they finish.</p>
  <div class=lbl>Name</div><input id=sirn value="${n}" maxlength=30 autocomplete=off autocapitalize=words>
  <div class=lbl>Set it up on your iPhone</div><button class=go data-cp=prompt>Copy AI prompt</button><small class=sub2>In Shortcuts, start a new shortcut with Apple Intelligence and paste this in. It has your address in it. Then check the shortcut matches the steps below.</small>
- <div class=lbl>Or build it by hand (2 minutes)</div><button class=pick data-cp=url style="text-align:center">Copy your address</button>
+ <div class=lbl>Or build it by hand (2 minutes)</div><button class="pick ctr" data-cp=url>Copy your address</button>
  <ol class=sir><li>Open Shortcuts, tap <b>+</b>, and rename the shortcut <b>${ask}</b>. Not "Ask ${n}": Siri hears "Ask" or "Tell" plus a name as messaging a contact.</li><li>Add <b>Ask for Input</b>, keep it on Text, and set the prompt to <b>${n}'s ready. What do you need?</b> Siri says this, then listens.</li><li>Add <b>Get Contents of URL</b>, tap URL and paste your address.</li><li>Tap <b>›</b> on that action: set Method to <b>POST</b>, Request Body to <b>File</b>, then tap File and pick <b>Provided Input</b>.</li><li>Add <b>Show Result</b>. It picks Contents of URL by itself.</li><li>Tap Done, then say "Hey Siri, ${ask}".</li></ol>
- <small class=sub2>Tailscale must be on for the phone to reach this Mac. The address holds a key and works only with your Tailscale login. If the phone is lost, make a new key: the old address stops working, and you paste the new one into the shortcut.</small><button class=pick id=sirinew style="text-align:center">Make a new key</button>`;showSheet(dir)}
+ <small class=sub2>Tailscale must be on for the phone to reach this Mac. The address holds a key and works only with your Tailscale login. If the phone is lost, make a new key: the old address stops working, and you paste the new one into the shortcut.</small><button class="pick ctr" id=sirinew>Make a new key</button>`;showSheet(dir)}
 const siriPrompt=()=>`Create a shortcut named exactly "${SIRI.name}" (not "Ask ${SIRI.name}") with exactly these three actions, in this order, and nothing else:
 1. Ask for Input, input type Text, with the prompt "${SIRI.name}'s ready. What do you need?"
 2. Get Contents of URL. URL: ${SIRI.url} . Method: POST. Request Body: File, with the file set to the Provided Input from action 1. If File isn't available, use JSON with one field, text, set to the Provided Input. No headers.
@@ -2190,8 +2197,8 @@ function avApCard(a){const s=v=>v==null?'':String(v),c=avEl('div','apc'),R=a.rec
  row.append(lk(bt('pick red','Never',()=>ask('never'))),no);
  // redrawn on each sync: the age, and the tier 3 lock (only a passkey sign-in can decide one), set only when it changes so a decision in flight keeps its buttons off
  c._up=()=>{sub.textContent=[s(a.subtitle),avAgo(a.created)].filter(Boolean).join(' · ');const k=+a.tier>=3&&!TS;if(k!==c._k){c._k=k;L.forEach(b=>b.disabled=k);no.hidden=!k}};c._up();
- c.append(row);if(has('answer')){const f=avEl('div','apt'),ta=avEl('textarea');ta.rows=2;ta.maxLength=2000;ta.placeholder='Or tell Aiva what you\'d like instead';ta.setAttribute('aria-label','Your answer');
- f.append(ta,bt('send','Send',()=>{const v=ta.value.trim();return v?avApDo(c,{decision:'answer',text:v},'Sent to Aiva'):ta.focus()}));c.append(f)}
+ c.append(row);if(has('answer')){const f=avEl('div','cbox in'),ta=avEl('textarea'),g=bt('send','Send',()=>{const v=ta.value.trim();return v?avApDo(c,{decision:'answer',text:v},'Sent to Aiva'):ta.focus()});ta.rows=2;ta.maxLength=2000;ta.placeholder='Or tell Aiva what you\'d like instead';ta.setAttribute('aria-label','Your answer');
+ const v=avSv('svg',{viewBox:'0 0 24 24',fill:'none',stroke:'currentColor','stroke-width':1.9,'stroke-linecap':'round','stroke-linejoin':'round'});v.append(avSv('path',{d:'M12 19V5m-6 6 6-6 6 6'}));g.append(v);f.append(ta,g);c.append(f)}
  if(a.message_id&&AV.m.some(x=>x.id==a.message_id))c.append(bt('apj','Show in chat',()=>avApJump(a.message_id)));
  return c}
 // a decision: the card's controls wait for Aiva, then the reload takes the card away; an error gives them back (a locked Yes stays locked).
@@ -2226,7 +2233,7 @@ function avApOpen(){avApSync();const h=avEl('div','aph'),x=avEl('button','ic','�
 let AV={m:[],ap:[],of:{},cf:null,on:null,at:0,ot:0,ob:0,mc:{},pend:'',end:0,down:0};// on: null until Aiva first answers (a Mac without it shows no section), then whether it's running
 const avAgo=t=>(t=typeof t=='number'?t:Date.parse(t)/1e3)?ago(t):'';
 function avSec(){if(AV.on==null)return'';const l=AV.m.findLast(x=>x.role!='ollie'),n=AV.ap.length;
- return`<section><div class=sec>Aiva<span>${n||''}</span></div><div class=card><button class="crow${cur&&cur.aiva?' cur':''}" data-aiva=1>${tile('Aiva')}<span><b>${esc(!AV.on?'Aiva isn\'t running':l?l.text:'No messages yet')}</b><small>${!AV.on?'Messages show once it\'s back':l?avAgo(l.ts)||'Open the chat':'Open the chat'}</small></span>${n?`<em class="ap a2">${n} to approve</em>`:''}</button></div></section>`}
+ return`<section><div class=sec>Aiva<span>${n||''}</span></div><div class=card><button class="crow${cur&&cur.aiva?' cur':''}" data-aiva=1>${tile('Aiva')}<span><b>${esc(!AV.on?'Aiva isn\'t running':l?l.text:'No messages yet')}</b><small>${!AV.on?'Messages show once it\'s back':l?avAgo(l.ts)||'Open the chat':'Open the chat'}</small></span>${n?`<em class=ap>${n} to approve</em>`:''}</button></div></section>`}
 // a message is a block for paint(): "Aiva · Persona:" becomes a label over the reply, an approval's buttons sit under it
 // an offer's four answers sit under its message while it's open; Always and Never make a standing rule, so they ask first. Answered ones say what you said
 const avBtn=(c,x,d)=>{const b=avEl('button',c,x);Object.assign(b.dataset,d);return b},avRow=(c,d,...k)=>{const e=avEl('div',c);Object.assign(e.dataset,d);e.append(...k);return e};
@@ -2390,9 +2397,9 @@ function sshUI(){const b=$('sshb'),c=RH(cur)&&!cur.ro&&(SSH.chats||[]).find(x=>x
  const x=$('xhp');if(x&&sh.classList.contains('on')&&x.dataset.k!=sshK(x.dataset.h))sshHost(x.dataset.h,1)}
 $('sshb').onclick=e=>{if(e.target.id=='sshre')sshRe(cur.pane);if(e.target.id=='sshnt')sshConnect(cur.host)};
 // a password for a password host: the saved one, else nothing when another terminal there is up (its shared connection needs none), else asked for
-function pwAsk(h){return new Promise(ok=>{sb.innerHTML=`<h2>Password</h2><small class=sub2>${esc(h.name)} · ${esc(sshAddr(h))}</small><input id=pwi type=password autocomplete=off placeholder="Password${h.user?' for '+esc(h.user):''}">`+
+function pwAsk(h){return new Promise(ok=>{sb.innerHTML=`<h2>Password</h2><small class=sub2>${esc(h.name)} · ${esc(sshAddr(h))}</small><input id=pwi data-go=pwgo type=password autocomplete=off placeholder="Password${h.user?' for '+esc(h.user):''}">`+
   (h.temp?'':'<label class=ck><input type=checkbox id=pwk checked> Remember on this device</label>')+'<button class=go id=pwgo>Connect</button>';showSheet(1);
- const go=()=>{const v=$('pwi').value;if(!v)return $('pwi').focus();$('pwi').value='';ok({pw:v,keep:!!($('pwk')&&$('pwk').checked)})};$('pwgo').onclick=go;$('pwi').onkeydown=e=>{if(e.key=='Enter')go()};setTimeout(()=>$('pwi')&&$('pwi').focus(),60)})}
+ const go=()=>{const v=$('pwi').value;if(!v)return $('pwi').focus();$('pwi').value='';ok({pw:v,keep:!!($('pwk')&&$('pwk').checked)})};$('pwgo').onclick=go;setTimeout(()=>$('pwi')&&$('pwi').focus(),60)})}
 async function pwFor(h,skip){if(h.auth!='password')return'';const p=!h.temp&&await pwGet(h.id);if(p)return p;if([...SSH.terms,...SSH.chats||[]].some(t=>t.host==h.id&&!t.dead&&!t.dropped&&t.pane!=skip))return'';
  const r=await pwAsk(h);if(r.keep&&!h.temp)await pwSet(h.id,r.pw);return r.pw}
 async function sshGo(b,h,pw){if(pw&&h.auth=='password')b.password=pw;let d;try{d=await api('/api/ssh/connect',b)}catch(e){return toast(e.reason||'Couldn\'t connect.')}
@@ -2402,12 +2409,12 @@ async function sshRe(p){const t=[...SSH.terms,...SSH.chats||[]].find(x=>x.pane==
  try{await api('/api/ssh/reconnect',{pane:p,...pw?{password:pw}:{}})}catch(e){return toast(e.reason||'Couldn\'t reconnect.')}hideSheet();await list().catch(()=>{});if(LT&&cur&&cur.pane==p)LT.focus()}
 async function sshClose(p){try{await api('/api/ssh/close',{pane:p})}catch(e){return toast(e.reason||'Couldn\'t close it.')}if(cur&&cur.pane==p){hideSheet();home();if(!COL)openMenu()}toast('Connection closed');list().catch(()=>{})}
 // + and Edit: a save replaces every field, so the whole form goes. Connect once makes a throwaway host: never saved, its password never kept
-async function sshAdd(h){closeMenu();let cfg=[],au=h?h.auth:'password';try{cfg=(await api('/api/ssh/hosts')).config||[]}catch(e){}const B=(id,t)=>`<button class=pick id=${id} style="text-align:center">${t}</button>`;
+async function sshAdd(h){closeMenu();let cfg=[],au=h?h.auth:'password';try{cfg=(await api('/api/ssh/hosts')).config||[]}catch(e){}
  sb.innerHTML=`<h2>${h?'Edit host':'New SSH host'}</h2><div><div class=lbl>Name</div><input id=xnm type=text maxlength=60 autocomplete=off placeholder="Optional" value="${esc(h?h.name:'')}"></div>
  <div><div class=lbl>Address</div><input id=xad type=text list=xcf autocomplete=off autocapitalize=off autocorrect=off spellcheck=false placeholder="user@host:port or a ~/.ssh/config name" value="${esc(h?sshA(h):'')}"><datalist id=xcf>${cfg.map(n=>`<option value="${esc(n)}">`).join('')}</datalist></div>
  <div><div class=lbl>Sign in</div><div class=seg id=xau>${[['password','Password'],['key','Key'],['config','From ~/.ssh/config']].map(([v,t])=>`<button data-au=${v}>${t}</button>`).join('')}</div></div>
  <div id=xpb><div class=lbl>Password</div><input id=xpw type=password autocomplete=off placeholder="${h&&pwHas(h.id)?'Saved on this device. Type to change it':''}"><label class=ck style="margin-top:8px"><input type=checkbox id=xrm checked> Remember on this device</label></div>
- ${sel('xpm','Claude chats here',PERMO)}<button class=go id=xsc>Save and connect</button><div class=two>${B('xsv','Save')}${h?B('xcn','Cancel'):B('xso','Connect once')}</div>`;showSheet(h?1:-1);
+ ${sel('xpm','Claude chats here',PERMO)}<button class=go id=xsc>Save and connect</button><div class=two>${pk('xsv','Save')}${h?pk('xcn','Cancel'):pk('xso','Connect once')}</div>`;showSheet(h?1:-1);
  const A=v=>{au=v;$('xau').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.au==v));$('xpb').hidden=v!='password'};A(au);$('xpm').value=h?h.perm:'default';
  $('xau').onclick=e=>{const b=e.target.closest('[data-au]');if(b)A(b.dataset.au)};$('xad').oninput=()=>{if(cfg.includes($('xad').value.trim()))A('config')};
  const V=()=>({name:$('xnm').value.trim(),addr:$('xad').value.trim(),auth:au,perm:$('xpm').value}),pw=()=>{const v=au=='password'?$('xpw').value:'';$('xpw').value='';return v},bs=[...sb.querySelectorAll('.go,.pick')];// a typed password leaves the field as soon as it is read
@@ -2443,7 +2450,7 @@ async function rNew(h,p,W){const hid=h.id;let I,F,R={L:[],p:1};toast('Asking '+h
  fd();draw();rHist(hid).then(r=>{R=r;if($('rfw')&&$('rfw').dataset.h==hid)draw()});if($('nw'))$('nw').onchange=()=>newChat($('nw').value?'~':null,$('nw').value);
  $('rfw').onclick=async e=>{const b=e.target.closest('[data-fd]');if(!b)return;const q=b.dataset.fd;try{F=await rFold(hid,q);p=q}catch(x){return toast(x.reason||'Couldn\'t open that folder.')}fd();draw()};
  $('rf').oninput=draw;$('rl').onclick=e=>{const b=e.target.closest('[data-r]');if(b)launch(ab(),b.dataset.r,{...optVals(),host:hid})};$('gof').onclick=()=>launch(ab(),null,{...optVals(),host:hid})}
-function sshHost(hid,re){const h=sshH(hid);if(!h){if(re)hideSheet();return toast('That host has gone.')}closeMenu();const T=sshT(hid),C=sshC(hid),I=RI[hid],R=RHI[hid],P=(R&&R.L||[]).filter(x=>!C.some(c=>c.session==x.session)).slice(0,30),B=(id,t,c)=>`<button class=pick id=${id} style="text-align:center${c?';color:#e5484d':''}">${t}</button>`;
+function sshHost(hid,re){const h=sshH(hid);if(!h){if(re)hideSheet();return toast('That host has gone.')}closeMenu();const T=sshT(hid),C=sshC(hid),I=RI[hid],R=RHI[hid],P=(R&&R.L||[]).filter(x=>!C.some(c=>c.session==x.session)).slice(0,30),B=(id,t,c)=>pk(id,t,c&&'red');
  sb.innerHTML=`<div class=pg id=xhp data-h="${esc(hid)}" data-k="${esc(sshK(hid))}"><div class=ph>${tile(h.name,1)}<span><h3>${esc(h.name)}</h3><small>${esc(sshAddr(h))}${h.temp?' · not saved':''}</small>${I?`<small style="display:block">${I.tmux?'Claude keeps running if the link drops (tmux)':'Claude stops if the link drops; Resume picks it up'}</small>`:''}</span></div>
  <section><div class=sec>Claude chats<span>${C.length||''}</span></div><div class=card>${C.map(c=>rcRow(c,1)).join('')+P.map(x=>`<button class=crow data-rh="${esc(x.session)}" data-c="${esc(x.cwd||'~')}"><span><b>${esc(x.title||x.session.slice(0,8))}</b><small>${x.cwd?esc(rrel(hid,x.cwd))+' · ':''}${ago(x.mtime)}</small></span></button>`).join('')||
   `<div class=none>${h.lost||R&&!R.p?esc(R&&R.err||'No Claude chats yet.'):'Loading…'}</div>`}</div></section>
@@ -2455,7 +2462,7 @@ function sshHost(hid,re){const h=sshH(hid);if(!h){if(re)hideSheet();return toast
  $('xhp').querySelectorAll('[data-rh]').forEach(b=>b.onclick=()=>pickup(b.dataset.rh,b.dataset.c,b.querySelector('b').textContent,hid));
  if(h.lost)return;const rd=()=>{const x=$('xhp');if(x&&x.dataset.h==hid&&sh.classList.contains('on'))sshHost(hid,1)};
  if(!I)api('/api/ssh/rinfo?host='+encodeURIComponent(hid),0,3e4).then(d=>{RI[hid]=d;rd()},()=>{});if(!R||!R.p&&Date.now()-R.at>2e4)rHist(hid).then(rd);
- $('xnt').onclick=()=>sshConnect(hid);if($('xnc'))$('xnc').onclick=()=>newChat('~',hid);twice($('xrk'),'Tap again to remove it',async()=>{let r;try{r=await api('/api/ssh/forgetkey',{host:hid})}catch(e){r={}}sshHost(hid,1);
+ $('xnt').onclick=()=>doing($('xnt'),'Connecting…',()=>sshConnect(hid));if($('xnc'))$('xnc').onclick=()=>newChat('~',hid);twice($('xrk'),'Tap again to remove it',async()=>{let r;try{r=await api('/api/ssh/forgetkey',{host:hid})}catch(e){r={}}sshHost(hid,1);
   toast(r.removed?'Old host key removed. The next connect shows the fingerprint to check.':r.removed===0?'This Mac had no key saved for this host.':'Couldn\'t remove it.')});
  if($('xik'))$('xik').onclick=async()=>{const b=$('xik');b.disabled=true;b.textContent='Installing…';try{await api('/api/ssh/installkey',{host:hid},6e4)}catch(e){b.disabled=false;b.textContent='Install key (sign in without a password)';return toast(e.reason||'Couldn\'t install the key.')}
   pwForget(hid);toast('Key installed. This host now signs in with the Mac\'s key.');await list().catch(()=>{});sshHost(hid,1)};// the saved password is no longer needed
@@ -2474,12 +2481,12 @@ function sshAttach(files){const p=cur.pane;for(const f of files){const name=f.na
 $('sclip').onclick=()=>{$('fi').accept='';$('fi').click()};$('sget').onclick=()=>cur&&cur.ssh&&sshGet();
 // Get file: a path on the server comes back as a file to open or save on this device (the deck's 1 GB limit)
 function sshGet(){const p=cur.pane,h=sshH(cur.host);sb.innerHTML=`<h2>Get a file</h2><small class=sub2>From ${esc(h?h.name:'the server')}, up to 1 GB, to open or save here.</small>
- <input id=gfp type=text autocomplete=off autocapitalize=off autocorrect=off spellcheck=false placeholder="~/notes.txt or /etc/hostname"><div id=gfr></div><button class=go id=gfg>Get file</button>`;showSheet(-1);
+ <input id=gfp data-go=gfg type=text autocomplete=off autocapitalize=off autocorrect=off spellcheck=false placeholder="~/notes.txt or /etc/hostname"><div id=gfr></div><button class=go id=gfg>Get file</button>`;showSheet(-1);
  const go=async()=>{const v=$('gfp').value.trim(),b=$('gfg');if(!v)return $('gfp').focus();b.disabled=true;b.textContent='Getting…';$('gfr').innerHTML='';
   try{$('gfr').innerHTML=outF([await api('/api/ssh/get',{pane:p,path:v},36e5)])}catch(e){toast(e.reason||'Couldn\'t get that file.')}b.disabled=false;b.textContent='Get file'};
- $('gfg').onclick=go;$('gfp').onkeydown=e=>{if(e.key=='Enter')go()};setTimeout(()=>$('gfp')&&$('gfp').focus(),60)}
+ $('gfg').onclick=go;setTimeout(()=>$('gfp')&&$('gfp').focus(),60)}
 // the terminal view's title opens this: Reconnect, Host page, Close connection
-function sshMenu(){const p=cur.pane,t=SSH.terms.find(x=>x.pane==p),h=sshH(cur.host),B=(id,t,c)=>`<button class=${c=='go'?'go':'pick'} id=${id} style="text-align:center${c=='red'?';color:#e5484d':''}">${t}</button>`;
+function sshMenu(){const p=cur.pane,t=SSH.terms.find(x=>x.pane==p),h=sshH(cur.host),B=(id,t,c)=>c=='go'?`<button class=go id=${id}>${t}</button>`:pk(id,t,c);
  sb.innerHTML=`<h2>${esc(cur.title)}</h2><small class=sub2>${h?esc(sshAddr(h)):''}${t&&t.dead?' · disconnected':!t?' · closed':''}</small>`+(t?B('xre','Reconnect',t.dead?'go':''):'')+(h?B('xhg','Host page'):'')+(t?B('xcl','Close connection','red'):'');showSheet(-1);
  if(t){$('xre').onclick=()=>sshRe(p);twice($('xcl'),'Tap again to close it',()=>sshClose(p))}if(h)$('xhg').onclick=()=>sshHost(h.id)}
 </script>
