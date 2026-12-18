@@ -126,6 +126,20 @@ class Hardening(unittest.TestCase):
         pb = server.b64u(b"/tmp/x\0y.pdf"); exp = str(int(time.time()) + 60)
         self.assertEqual(self.req(f"/api/file/{exp}.{pb}.{'A' * 43}/x.pdf?tok={server.TOK}")[0], 404)
 
+    def test_missing_secrets_are_made_and_saved(self):  # a file without the push key used to get a new one each start, never saved
+        d = Path(tp.TMP, "sec"); d.mkdir(exist_ok=True); f = d / "session-deck.json"; f.write_text(json.dumps({"token": "t", "cookie_key": "c", "siri_key": "s"}))
+        old = server.SECRETS, server.SECRET_FILE; server.SECRETS, server.SECRET_FILE = d, f; self.addCleanup(lambda: (setattr(server, "SECRETS", old[0]), setattr(server, "SECRET_FILE", old[1])))
+        got = server.load_secrets(); saved = json.loads(f.read_text())
+        self.assertEqual((got["token"], saved["token"]), ("t", "t")); self.assertTrue(saved["vapid_pem"].startswith("-----BEGIN PRIVATE KEY")); self.assertEqual(got, saved)
+        self.assertEqual(server.load_secrets(), saved)
+
+    def test_push_payload_and_vapid(self):  # the crypto runs with the module's own imports
+        from cryptography.hazmat.primitives.asymmetric import ec
+        ua = ec.generate_private_key(ec.SECP256R1()); pub = ua.public_key().public_bytes(server.serialization.Encoding.X962, server.serialization.PublicFormat.UncompressedPoint)
+        body = server.encrypt(server.b64u(pub), server.b64u(b"0123456789abcdef"), b"hi")
+        self.assertEqual(body[16:21], b"\0\0\x10\0\x41"); self.assertTrue(server.vapid_header("https://web.push.apple.com/x").startswith("vapid t="))
+        self.assertEqual(json.loads(self.req("/api/push/key", hdrs=self.tok())[2])["key"], server.b64u(server.vapid()[1]))
+
     def test_state_files_private(self):
         server.save_subs([]); server.save(); server.put(Path(tp.TMP, "runs.json"), "{}")
         for f in (server.PUSH_FILE, server.STORE, Path(tp.TMP, "runs.json")): self.assertEqual(stat.S_IMODE(os.stat(f).st_mode), 0o600, f)

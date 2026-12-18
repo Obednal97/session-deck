@@ -196,7 +196,7 @@ class AivaProxy(unittest.TestCase):
 
     def test_socket_missing_503(self):
         server.AIVA_SOCK = self.sock + ".gone"
-        for path, body in (("/api/aiva/status", None), ("/api/aiva/messages", {"text": "hi"})):
+        for path, body in (("/api/aiva/approvals", None), ("/api/aiva/messages", {"text": "hi"})):
             h = Stub(path); self.assertTrue(server.aiva_api(h, path, body))
             self.assertEqual(h.out, (503, {"error": "Aiva isn't running"}))
 

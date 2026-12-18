@@ -21,7 +21,7 @@ def repo(branch="feat"):
     if branch: sh(r, "checkout", "-q", "-b", branch)
     return r
 
-# The shape of `gh pr view --json number,url,state,isDraft,mergedAt,statusCheckRollup,reviewDecision`, anonymised.
+# The shape of `gh pr view --json number,url,state,isDraft,mergedAt,statusCheckRollup`, anonymised.
 def run(name, status="COMPLETED", conclusion="SUCCESS"):
     return {"__typename": "CheckRun", "completedAt": "2026-01-01T00:00:10Z", "conclusion": conclusion, "detailsUrl": "https://example.com/runs/1/job/2",
             "name": name, "startedAt": "2026-01-01T00:00:00Z", "status": status, "workflowName": "CI"}

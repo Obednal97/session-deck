@@ -18,18 +18,14 @@ SECRET_FILE = SECRETS / "session-deck.json"  # token, cookie key and VAPID key i
 KEYS = {"Escape", "Enter", "Up", "Down", "Tab", "BTab", "C-c", "C-o", "C-b"} | set("0123456789")
 
 def load_secrets():
-    """{token, cookie_key, vapid_pem}; missing values come from the old one-per-secret files, else are made, then saved once."""
+    """{token, cookie_key, siri_key, vapid_pem}; any missing are made, then saved once."""
     if SECRET_FILE.is_symlink() and not SECRET_FILE.exists(): sys.exit("secrets link is dangling; run secrets-mount")  # let launchd retry
     try: d = json.loads(SECRET_FILE.read_text()) if SECRET_FILE.exists() else {}
     except ValueError: sys.exit(f"{SECRET_FILE} is not valid JSON")
-    old = lambda n: (SECRETS / n).read_text().strip() if (SECRETS / n).exists() else None
-    if not d.get("vapid_pem"):
-        from cryptography.hazmat.primitives.asymmetric import ec
-        from cryptography.hazmat.primitives import serialization as ser
-        d["vapid_pem"] = old("session-deck-vapid.pem") or ec.generate_private_key(ec.SECP256R1()).private_bytes(
-            ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()).decode()
-    new = {k: d.get(k) or (f and old(f)) or secrets.token_urlsafe(24) for k, f in (("token", "session-deck.token"), ("cookie_key", "session-deck-cookie.key"), ("siri_key", None))}
-    if new.keys() - d.keys() or not SECRET_FILE.exists(): d.update(new); save_secrets(d)
+    for k in (miss := [k for k in ("token", "cookie_key", "siri_key", "vapid_pem") if not d.get(k)]):
+        d[k] = secrets.token_urlsafe(24) if k != "vapid_pem" else ec.generate_private_key(ec.SECP256R1()).private_bytes(
+            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()).decode()
+    if miss or not SECRET_FILE.exists(): save_secrets(d)
     return d
 
 def save_secrets(d):
@@ -402,10 +398,6 @@ def perm_detail(L, j):
     d = [re.sub(r"^ ?(?:[│┃] ?)?", "", l.rstrip()) for l in L[top + 1:j + 1]]  # keeps a command's indents
     d = [l for l in d if not set(l.strip()) <= set("╌┄┈-") and not l.startswith("Tip:")] or [""]
     return "\n".join(d[:40]).strip() or None
-    for i, l in enumerate(L):
-        found = re.findall(r"(\d): (\w+)", l)
-        if len(found) >= 3 and i and "?" in L[i - 1]:
-            return {"question": L[i - 1].strip().lstrip("\u25cf ").strip(), "options": [{"label": b, "key": a, "desc": ""} for a, b in found], "mode": "keys"}
 
 def input_box(key, wait=0, typed=False, glyph="❯"):
     """What sits in a chat's input box (the glyph's line between the last two rules: Claude's ❯, Codex's ›), "" when empty, None when no
@@ -2355,7 +2347,7 @@ def pr_fetch(root, branch):
     """(pr, ttl seconds). pr is None for no pull request (cached as well) and False when gh failed (offline, signed out, timeout): the caller keeps what it had."""
     try:
         with _pr_gate:
-            r = subprocess.run([GH, "pr", "view", branch, "--json", "number,url,state,isDraft,mergedAt,statusCheckRollup,reviewDecision"], cwd=root, capture_output=True,
+            r = subprocess.run([GH, "pr", "view", branch, "--json", "number,url,state,isDraft,mergedAt,statusCheckRollup"], cwd=root, capture_output=True,
                                text=True, timeout=30, stdin=subprocess.DEVNULL, env={**os.environ, "GH_PROMPT_DISABLED": "1", "GH_NO_UPDATE_NOTIFIER": "1"})
         if r.returncode: return (None, 300) if "no pull requests found" in r.stderr else (False, 60)
         pr = pr_reduce(json.loads(r.stdout))
@@ -2482,33 +2474,24 @@ b64u = lambda b: base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 unb64u = lambda s: base64.urlsafe_b64decode(s + "=" * (-len(s) % 4))
 _hm = lambda k, m: hmac.new(k, m, hashlib.sha256).digest()
 
-def _ec():
-    from cryptography.hazmat.primitives.asymmetric import ec
-    from cryptography.hazmat.primitives import serialization as ser
-    return ec, ser
-
 _vapid = []
 def vapid():
     """(private key, public key bytes), from the deck's secrets file."""
     if not _vapid:
-        ec, ser = _ec()
-        k = ser.load_pem_private_key(SEC["vapid_pem"].encode(), None)
-        _vapid.append((k, k.public_key().public_bytes(ser.Encoding.X962, ser.PublicFormat.UncompressedPoint)))
+        k = serialization.load_pem_private_key(SEC["vapid_pem"].encode(), None)
+        _vapid.append((k, k.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)))
     return _vapid[0]
 
 def encrypt(p256dh, auth, data, salt=None, sk=None):
-    ec, ser = _ec()
     from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     sk, salt, ua = sk or ec.generate_private_key(ec.SECP256R1()), salt or os.urandom(16), unb64u(p256dh)
-    asp = sk.public_key().public_bytes(ser.Encoding.X962, ser.PublicFormat.UncompressedPoint)
+    asp = sk.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
     ikm = _hm(_hm(unb64u(auth), sk.exchange(ec.ECDH(), ec.EllipticCurvePublicKey.from_encoded_point(ec.SECP256R1(), ua))), b"WebPush: info\0" + ua + asp + b"\1")
     prk = _hm(salt, ikm)
     cek, nonce = _hm(prk, b"Content-Encoding: aes128gcm\0\1")[:16], _hm(prk, b"Content-Encoding: nonce\0\1")[:12]
     return salt + struct.pack(">IB", 4096, len(asp)) + asp + AESGCM(cek).encrypt(nonce, data + b"\2", None)
 
 def vapid_header(endpoint):
-    ec, _ = _ec()
-    from cryptography.hazmat.primitives import hashes
     from cryptography.hazmat.primitives.asymmetric.utils import decode_dss_signature
     k, pub = vapid(); u = urllib.parse.urlsplit(endpoint)
     seg = lambda o: b64u(json.dumps(o, separators=(",", ":")).encode())
@@ -2528,7 +2511,7 @@ def save_subs(subs):
     put(PUSH_FILE, json.dumps({"subs": subs}, indent=1))
 
 def push_one(sub, msg):
-    if not push_ok(sub.get("endpoint")) or not vapid(): return 0
+    if not push_ok(sub.get("endpoint")): return 0
     body = encrypt(sub["keys"]["p256dh"], sub["keys"]["auth"], json.dumps(msg).encode())
     req = urllib.request.Request(sub["endpoint"], data=body, method="POST", headers={
         "TTL": "3600", "Urgency": "high", "Content-Encoding": "aes128gcm", "Content-Type": "application/octet-stream",
@@ -2929,14 +2912,6 @@ def lc(*a):
     r = subprocess.run(["launchctl", *a], capture_output=True, text=True, timeout=10)
     return r.returncode, (r.stdout + r.stderr).strip()
 
-def short_cmd(argv):
-    a = [x.replace(str(HOME), "~") for x in argv]
-    if len(a) > 1 and os.path.basename(a[0]) in {"bash", "sh", "zsh", "env", "python", "python3", "node", "perl", "ruby", "osascript", "uv"}:
-        a = a[1:]  # bash run.sh: the script is what it runs
-        while len(a) > 1 and a[0].startswith("-"): a.pop(0)
-    s = " ".join([os.path.basename(a[0]) if "/" in a[0] and " " not in a[0] else a[0], *a[1:]]) if a else ""
-    return s if len(s) <= 90 else s[:89] + "…"
-
 _jobs = [0, None]
 def jobs(fresh=False):
     """This account's LaunchAgents with launchd's state for each. A deck running for an account that isn't logged in at the
@@ -2966,7 +2941,7 @@ def jobs(fresh=False):
                     re.sub(r"^(sh\.brew|homebrew\.mxcl|local|com|org|net|io|dev|app|uk|me)\.", "", label).replace(".", " ").replace("-", " ").replace("_", " ").capitalize()),
                     "about": str(inf.get("about") or "")[:300] or None,
                     "kind": "sched" if (cal(sci) or si) and not keep else "service", "cal": bool(cal(sci)), "when": when, "next": next_run(sci) if cal(sci) else None,
-                    "cmd": short_cmd(argv), "argv": " ".join(x.replace(str(HOME), "~") for x in argv)[:2000], "plist": str(p).replace(str(HOME), "~"),
+                    "argv": " ".join(x.replace(str(HOME), "~") for x in argv)[:2000], "plist": str(p).replace(str(HOME), "~"),
                     "last": max([os.stat(x).st_mtime for x in logs if os.path.isfile(x)] + [seen] * isinstance(seen, (int, float)), default=None), "loaded": not rc,
                     "running": (g("pid") or "").isdigit(), "runs": int(g("runs")) if (g("runs") or "").isdigit() else None,
                     "exit": int(ex.group()) if ex else None, "paused": dom == DOM and label in off, "self": label.startswith(SELF), "system": dom == "system",
@@ -3095,7 +3070,7 @@ def art_lines(fs):
                     except ValueError: at = 0
                     p = Path(f); sid = o.get("sessionId") or (p.parent.parent.name if p.parent.name == "subagents" else p.stem)
                     hits.setdefault(f, []).append({"url": u.group(), "t": at, "title": str(tr.get("title") or inp.get("title") or Path(str(inp.get("file_path") or "")).stem or "")[:200],
-                                                   "icon": str(tr.get("icon") or inp.get("icon") or "")[:40], "typed": bool(tr.get("type") or inp.get("type_url")),
+                                                   "typed": bool(tr.get("type") or inp.get("type_url")),
                                                    "session": sid if re.fullmatch(r"[0-9a-f-]{36}", str(sid)) else None, "cwd": o.get("cwd")})
     return hits
 
@@ -3117,7 +3092,7 @@ def artifacts():
         except Exception: continue
         if e.get("event") == "shared": shared.add(u)
         elif e.get("event") == "publish":
-            a, t = by.get(u, {"url": u, "t": 0, "icon": "", "typed": False}), e.get("t") if isinstance(e.get("t"), (int, float)) else 0
+            a, t = by.get(u, {"url": u, "t": 0, "typed": False}), e.get("t") if isinstance(e.get("t"), (int, float)) else 0
             fill = {k: e.get(k) for k in ("title", "session", "cwd") if isinstance(e.get(k), str) and (t >= a["t"] or not a.get(k))}
             by[u] = {**a, **fill, "t": max(t, a["t"]), "account": str(e.get("account") or "")[:60] or None, "main": e.get("main") is not False, "share": e.get("share") is not False}
     out = sorted(by.values(), key=lambda a: -a["t"])
@@ -3141,7 +3116,7 @@ def pages_api(h, path, body=None):
     if body is None and path == "/api/scheduled": return h.send(200, scheduled()) or True
     if body is None and path == "/api/scheduled/log":
         r = job_log(q.get("label", [""])[0]); return h.send(200 if r else 404, r or {"error": "That job isn't in the list."}) or True
-    if body is None and path == "/api/artifacts": return h.send(200, {"artifacts": artifacts(), "ledger": LEDGER.exists()}) or True
+    if body is None and path == "/api/artifacts": return h.send(200, {"artifacts": artifacts()}) or True
     if body is not None and path in ("/api/scheduled", "/api/artifacts"):
         r = job_action(body.get("label"), body.get("action")) if path == "/api/scheduled" else mark_shared(body.get("url")) if body.get("shared") is True else {"error": "bad"}
         return h.send(409 if "error" in r else 200, r) or True
@@ -3176,7 +3151,7 @@ def aiva_api(h, path, body=None):
              "files": [{"name": n, "data": base64.b64encode(p.read_bytes()).decode()} for n, p in zip(names, fs)]}
         return aiva_forward(h, "/messages", json.dumps(b).encode())
     # aiva-intake:end
-    if body is None and path in ("/api/aiva/status", "/api/aiva/messages", "/api/aiva/approvals", "/api/aiva/offers", "/api/aiva/qbo-signin"):
+    if body is None and path in ("/api/aiva/messages", "/api/aiva/approvals", "/api/aiva/offers", "/api/aiva/qbo-signin"):
         q = [(k, v) for k, v in urllib.parse.parse_qsl(urllib.parse.urlparse(h.path).query) if k in ("after", "tail")] if path == "/api/aiva/messages" else []
         if any(not re.fullmatch(r"\d{1,12}", v, re.A) for k, v in q): return h.send(400, {"error": "after and tail are whole numbers"}) or True
         if path == "/api/aiva/offers":
@@ -4006,8 +3981,6 @@ class H(BaseHTTPRequestHandler):
         if ck: self.send_header("Set-Cookie", ck)
         self.send_header("Content-Length", str(len(b))); self.send_header("Cache-Control", "no-store"); self.end_headers(); self.wfile.write(b)
     def authed(self, tok=""):
-        host = (self.headers.get("Host") or "").split(":")[0]
-        if host not in HOSTS: return False
         # The Host header is chosen by the client, so it decides nothing. Anything on the Tailscale route needs the owner's login
         # (tailscale serve sets Tailscale-User-Login itself and drops any copy the client sends) plus a passkey session cookie bound
         # to that login. Only direct local requests use the token; one carrying a proxy's headers on the local port is refused.
@@ -4137,7 +4110,7 @@ class H(BaseHTTPRequestHandler):
         if path == "/api/siri":
             return self.send(200, {"url": ORIGIN + CK_PATH + "/api/siri/" + SEC["siri_key"], "name": siri_name()})
         if path == "/api/push/key":
-            v = vapid(); return self.send(200, {"key": b64u(v[1]) if v else None})
+            return self.send(200, {"key": b64u(vapid()[1])})
         if path == "/api/sessions":
             ps_ = proc_summary(); live = [{**s, "attn": attn(s), "procs": ps_.get(s["pane"]), "move": (_catch_read(s["session"]) or {}).get("move") if s.get("session") else None} for s in live_sessions()]
             ssh, rc = ssh_state(), [{**s, "attn": attn(s)} for s in remote_chats()]; ps = {s["pane"] for s in rc}  # a remote chat shows as a chat, not as its terminal
