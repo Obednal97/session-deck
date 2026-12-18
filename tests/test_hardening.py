@@ -97,6 +97,35 @@ class Hardening(unittest.TestCase):
         self.assertEqual(self.req(url, self.ts, hdrs=("Tailscale-User-Login: stranger@example.com",), host="localhost")[0], 404)
         self.assertIn("fUrl=f=>f.url+(TS?'':'&tok='+encodeURIComponent(TOK))", (ROOT / "index.html").read_text())
 
+    def test_session_or_token_alone_no_siri_or_location(self):  # ts.net is a public suffix: another tailnet page is same-site and gets the cookie
+        for sf in ((), ("Sec-Fetch-Site: same-site",)):
+            self.assertEqual(self.req("/api/siri", method="POST", body=b"", hdrs=self.tok() + sf)[0], 401, sf)
+            self.assertEqual(self.req("/api/aiva/location", method="POST", body=b"{}", hdrs=self.tok() + sf)[0], 401, sf)
+        code, _, out = self.req("/api/siri", method="POST", body=b"", hdrs=self.tok() + ("Sec-Fetch-Site: same-origin",))
+        self.assertEqual((code, out), (200, b"I didn't catch anything to send."))
+
+    def test_gets_only_from_the_page(self):
+        self.assertEqual(self.req("/api/prefs", hdrs=self.tok() + ("Sec-Fetch-Site: same-site",))[0], 403)
+        self.assertEqual(self.req("/api/prefs", hdrs=self.tok() + ("Sec-Fetch-Site: cross-site",))[0], 403)
+        for sf in ((), ("Sec-Fetch-Site: same-origin",), ("Sec-Fetch-Site: none",)): self.assertEqual(self.req("/api/prefs", hdrs=self.tok() + sf)[0], 200, sf)
+
+    def test_post_body_must_be_an_object(self):
+        h = self.tok() + ("Sec-Fetch-Site: same-origin", "Content-Type: application/json")
+        for b in (b"[]", b"null", b"1", b'"x"'):
+            for p in ("/api/rename", "/api/new", "/api/merge", "/api/end", "/api/siri/name", "/api/push/subscribe", "/api/send"):
+                self.assertEqual(self.req(p, method="POST", body=b, hdrs=h)[0], 400, (p, b))
+
+    def test_auth_body_lengths(self):  # the passkey routes read the body as the rest do: a bad length is a 400, never a read until the client gives up
+        base = (f"Tailscale-User-Login: {ME}", f"Origin: {server.ORIGIN}", "Sec-Fetch-Site: same-origin", "Content-Type: application/json")
+        for n, want in (("-1", 400), ("abc", 400), ("70000", 413)):
+            h = [f"POST /api/auth/login/begin HTTP/1.1", "Host: localhost", f"Content-Length: {n}", *base]
+            with socket.create_connection(self.ts.server_address, timeout=5) as c:
+                c.sendall(("\r\n".join(h) + "\r\n\r\n").encode() + b"{}"); self.assertEqual(int(c.recv(300).split()[1]), want, n)
+
+    def test_file_link_signature_first(self):  # a forged link is a 404 before its path is touched (a NUL used to raise in resolve())
+        pb = server.b64u(b"/tmp/x\0y.pdf"); exp = str(int(time.time()) + 60)
+        self.assertEqual(self.req(f"/api/file/{exp}.{pb}.{'A' * 43}/x.pdf?tok={server.TOK}")[0], 404)
+
     def test_state_files_private(self):
         server.save_subs([]); server.save(); server.put(Path(tp.TMP, "runs.json"), "{}")
         for f in (server.PUSH_FILE, server.STORE, Path(tp.TMP, "runs.json")): self.assertEqual(stat.S_IMODE(os.stat(f).st_mode), 0o600, f)

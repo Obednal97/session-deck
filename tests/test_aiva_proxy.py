@@ -352,9 +352,10 @@ class Location(unittest.TestCase):
         code, out, _ = self.req(auth=self.basic(self.SECRET)); self.assertEqual((code, json.loads(out)["error"]), (503, "Location isn't set up")); self.assertEqual(GOT, [])
 
     def test_token_path(self):
-        code, out, _ = self.req(b'{"lat":51.5,"lon":-0.1,"acc":20,"ts":1,"device":"laptop"}', token=True)
+        code, out, _ = self.req(b'{"lat":51.5,"lon":-0.1,"acc":20,"ts":1,"device":"laptop"}', token=True, extra=("Sec-Fetch-Site: same-origin",))
         self.assertEqual((code, json.loads(out)), (200, [])); self.assertEqual(GOT[-1]["path"], "/location")
         self.assertEqual(self.req(b'{"lat":1}', token=False)[0], 401)
+        self.assertEqual(self.req(b'{"lat":1}', token=True)[0], 401)  # the token without the page's own origin
 
     def test_body_cap(self):
         code, _, _ = self.req(b"x" * 10, self.basic(self.SECRET), length=65 * 1024); self.assertEqual(code, 413)

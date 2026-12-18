@@ -3277,7 +3277,7 @@ def aiva_location(h):
         except (ValueError, IndexError): pw = None
         who = h.login() if h.via_ts() else h.local()  # the deck's own login check, as the Siri route
         if not who or not sec or pw is None or not hmac.compare_digest(pw, sec): limited(bad, 0, 600); return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE) or True
-    elif not h.authed(): return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE) or True
+    elif not (h.authed() and h.same_origin()): return h.send(401, {"error": "unauthorized"}, hdrs=LOC_CHALLENGE) or True  # the page's own: as /api/siri, a session cookie alone could come from another tailnet page
     data = read_body(h, LOC_MAX)
     if isinstance(data, int): return h.send(data, {"error": "too big" if data == 413 else "bad"}) or True
     if not data: return h.send(400, {"error": "bad"}) or True
@@ -4059,11 +4059,11 @@ class H(BaseHTTPRequestHandler):
             return self.send(200, {"passkeys": [{"id": c["id"], "name": c["name"], "made": c["made"], "used": c.get("used"), "current": c["id"] == sc} for c in u["creds"]]})
         if not post: return self.send(401, {"error": "Sign in first."})
         if self.headers.get("Origin") != ORIGIN: return self.send(403, {"error": "Wrong origin."})
-        n = int(self.headers.get("Content-Length") or 0)
-        if n > 65536: self.close_connection = True; return self.send(413, {"error": "Too big."})
+        b = read_body(self, 65536)  # a negative or malformed length is a 400, not a read until the client closes
+        if isinstance(b, int): return self.send(b, {"error": "Too big." if b == 413 else "bad"})
         if limited(login, 40, 300): return self.send(429, {"error": "Too many tries. Wait a few minutes."})
         try:
-            b, now = json.loads(self.rfile.read(n) or b"{}"), time.time()
+            b, now = json.loads(b or b"{}"), time.time()
             if path == "/api/auth/login/begin":
                 if not u["creds"]: return self.send(404, {"error": "No passkeys yet. Set one up first."})
                 return self.send(200, {"challenge": challenge(login, "get"), "rpId": RP_ID, "allow": allow(u)})
@@ -4130,6 +4130,7 @@ class H(BaseHTTPRequestHandler):
             if ws_handshake(self): term_bridge(self, m.group(1), n("cols", 80), n("rows", 24))
             return
         if not self.authed(): return self.send(401, {"error": "token"})
+        if self.headers.get("Sec-Fetch-Site", "same-origin") not in ("same-origin", "none"): return self.send(403, {"error": "Wrong origin."})  # a few GETs act (a signed look at Aiva, a chat marked seen): only the deck's own page
         if pages_api(self, path) or aiva_api(self, path): return
         if path == "/api/siri":
             return self.send(200, {"url": ORIGIN + CK_PATH + "/api/siri/" + SEC["siri_key"], "name": siri_name()})
@@ -4236,10 +4237,10 @@ class H(BaseHTTPRequestHandler):
         on the Mac can reach that. Shown in the browser when it can't run script, else downloaded."""
         exp, pb, mac = m.groups()
         ok = self.login() if self.via_ts() else self.authed((urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query).get("tok") or [""])[0])
-        try: p = ub64(pb).decode()
+        try: p = ub64(pb).decode() if ok and hmac.compare_digest(mac.encode(), sign(exp + "." + pb).encode()) and int(exp) >= time.time() else ""  # the signature before anything touches the path
         except Exception: p = ""
         ext, fs = os.path.splitext(p)[1][1:].lower(), bool(p) and Path(p).resolve().is_relative_to((UPL / "from-ssh").resolve())  # Get file's: any type, but only shown if in OUT_SHOW
-        if not ok or not hmac.compare_digest(mac.encode(), sign(exp + "." + pb).encode()) or int(exp) < time.time() or ext not in OUT_EXT and not fs or not os.path.isfile(p):
+        if not p or ext not in OUT_EXT and not fs or not os.path.isfile(p):
             return self.send(404, b"This link has expired or the file has gone. Open the chat again for a new one.", "text/plain; charset=utf-8")
         size = os.path.getsize(p); a, b = 0, size - 1
         r = re.fullmatch(r"bytes=(\d*)-(\d*)", self.headers.get("Range", ""))  # iPhones only play video served in ranges
@@ -4316,7 +4317,7 @@ class H(BaseHTTPRequestHandler):
         if sum(now - t < 600 for t in HITS.get(bad, ())) >= 10: return say(429, "Too many wrong Siri keys. Try again in ten minutes.")
         given = self.path.split("?")[0][len("/api/siri/"):] or self.headers.get("X-Siri-Key", "")
         key = secrets.compare_digest(given.encode("utf8", "replace"), SEC["siri_key"].encode())
-        if not (self.authed() or key and (self.login() if self.via_ts() else self.local())):
+        if not (self.authed() and self.same_origin() or key and (self.login() if self.via_ts() else self.local())):  # a session alone isn't enough: ts.net is a public suffix, so another tailnet page is same-site and gets the cookie
             limited(bad, 0, 600); return say(401, "Session Deck didn't accept the Siri key. Copy it again from Settings.")
         raw = read_body(self, 20000)  # chunked too, in case Shortcuts streams the body
         if isinstance(raw, int): return say(raw, "That was too long for Siri." if raw == 413 else "Session Deck couldn't read that request.")
@@ -4376,6 +4377,7 @@ class H(BaseHTTPRequestHandler):
         if isinstance(raw, int): return self.send(raw, {"error": "That request is too big." if raw == 413 else "bad"})
         try: body = json.loads(raw or b"{}")
         except ValueError: return self.send(400, {"error": "bad"})
+        if not isinstance(body, dict): return self.send(400, {"error": "bad"})  # every route reads it with .get
         if self.path == "/api/rename":
             name = re.sub(r"\s+", " ", str(body.get("name", ""))).strip()[:80]
             sid = str(body.get("session", "")); f = find_file(sid)
@@ -4428,15 +4430,14 @@ class H(BaseHTTPRequestHandler):
         if not self.conn_ok(self.path): return
         m = FLOW_PATH.fullmatch(self.path)
         if m:
-            (k, act), b = m.groups(), body if isinstance(body, dict) else {}
+            k, act = m.groups()
             if act == "cancel": flow_cancel(k); return self.send(200, {"ok": True})
             if not act and limited(("auth-flow",), 10, 600): return self.send(429, {"error": "Too many sign-ins started. Wait ten minutes."})
-            code, err = flow_code(k, b.get("code")) if act else flow_start(k, b)
+            code, err = flow_code(k, body.get("code")) if act else flow_start(k, body)
             return self.send(code or 200, {"error": err} if err else {"ok": True})
         if self.path == "/api/connections/claude/setup": code, err = claude_setup(); return self.send(code, {"error": err} if err else {"ok": True})
         if self.path in ("/api/connections/claude/order", "/api/connections/claude/remove"):
-            b = body if isinstance(body, dict) else {}
-            code, err = claude_order(b.get("names")) if self.path.endswith("/order") else claude_remove(b.get("name"))
+            code, err = claude_order(body.get("names")) if self.path.endswith("/order") else claude_remove(body.get("name"))
             return self.send(code, {"error": err} if err else {"ok": True})
         if self.path == "/api/connections/codex/logout": return self.send(200, {"ok": True}) if codex_logout() else self.send(409, {"error": "Codex didn't sign out. Try again."})
         if self.path == "/api/openrouter/start": return self.send(200, {"url": openrouter_start()})
@@ -4468,14 +4469,14 @@ class H(BaseHTTPRequestHandler):
             with _push_lock: save_subs([s for s in push_subs() if s["endpoint"] != body.get("endpoint") and not (body.get("dev") and s.get("dev") == body.get("dev"))])
             return self.send(200, {"ok": True})
         if self.path == "/api/prefs":
-            d, err = prefs_change(body) if isinstance(body, dict) else (None, "bad")
+            d, err = prefs_change(body)
             return self.send(400, {"error": err}) if err else self.send(200, d)
         if self.path == "/api/ssh/hosts":
-            if isinstance(body, dict) and isinstance(body.get("delete"), str): return ssh_host_delete(body["delete"]) or self.send(200, {"ok": True})
-            h, err = ssh_host_save(body["save"]) if isinstance(body, dict) and isinstance(body.get("save"), dict) else (None, "Nothing to save.")
+            if isinstance(body.get("delete"), str): return ssh_host_delete(body["delete"]) or self.send(200, {"ok": True})
+            h, err = ssh_host_save(body["save"]) if isinstance(body.get("save"), dict) else (None, "Nothing to save.")
             return self.send(400, {"error": err}) if err else self.send(200, {"host": h})
         if self.path == "/api/ssh/rnew":
-            b = body if isinstance(body, dict) else {}
+            b = body
             p, err = rstart(b.get("host"), b.get("cwd"), b.get("engine"), b.get("resume"), bool(b.get("fork")), b.get("perm"), b.get("model"), b.get("effort"), b.get("name"))
             return self.send(400, {"error": err}) if err else self.send(200, {"pane": p})
         if self.path in ("/api/ssh/connect", "/api/ssh/close", "/api/ssh/reconnect"):  # SSH terminals: valid_term, never valid_pane
