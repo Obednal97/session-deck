@@ -19,6 +19,13 @@ FOCUSED = "  esc to go back · ctrl+x c/f/s to copy/fork/send · ctrl+x x to clo
 ANSWERING = "  esc to stop · ctrl+x c/f/s to copy/fork/send · ctrl+x x to close"
 AWAY = "  ctrl+x tab to type here · /btw to hide"
 
+def chorded(t, a):
+    """ctrl+x and its key as the deck sends them, one after the other, joined back into one chord."""
+    if a[0] != "send-keys": return a
+    if a[-1] == "C-x" and len(a) == 4: t.cx = True; return None
+    if getattr(t, "cx", False): t.cx = False; return a[:3] + ("C-x",) + a[3:]
+    return a
+
 class SideTerm(Term):
     """Term with a side question panel open: typing and Enter go to the panel while it has the keyboard."""
     def __init__(self, focused=True, keys=FOCUSED, chat=("  a reply",), stuck=False, **kw):
@@ -30,6 +37,8 @@ class SideTerm(Term):
         left = list(self.chat) + main[:k]; left = [""] * (len(panel) - len(left)) + left
         return "\n".join([l.ljust(W) + "│" + p for l, p in zip(left, panel)] + main[k:])
     def __call__(self, key, *a, ok=False, inp=None):
+        a = chorded(self, a)
+        if a is None: return True if ok else ""
         if a[0] == "send-keys" and a[-2:] == ("C-x", "Tab"):
             self.keys.append("C-x Tab"); self.focused = self.focused if self.stuck else not self.focused; return True if ok else ""
         if self.focused and a[0] == "paste-buffer": self.sbox += self.buf; return True if ok else ""
@@ -84,7 +93,7 @@ class BtwTerm(Term):
     or shows the panel."""
     def __init__(self, tabs=(), sel=None, focused=False, hidden=False, **kw):
         super().__init__(**kw); self.tabs = [[q] for q in tabs]; self.sel = len(self.tabs) - 1 if sel is None else sel
-        self.focused, self.hidden, self.sbox, self.entry = focused, hidden, "", self.sel
+        self.focused, self.hidden, self.sbox, self.entry, self.forks = focused, hidden, "", self.sel, []
     def screen(self):
         main = super().screen().split("\n"); k = next(i for i, l in enumerate(main) if "─" * 50 in l)
         if not self.tabs or self.hidden: return "\n".join(main)
@@ -96,6 +105,13 @@ class BtwTerm(Term):
         return "\n".join([l.ljust(W) + "\x1b[48;5;235m│\x1b[39m" + p for l, p in zip(left, panel)] + main[k:])
     def __call__(self, key, *a, ok=False, inp=None):
         r = True if ok else ""
+        a = chorded(self, a)
+        if a is None: return r
+        if a[0] == "send-keys" and a[-2:] in (("C-x", "s"), ("C-x", "f")) and self.focused:
+            q = self.tabs[self.sel][-1]
+            if a[-1] == "f": self.forks.append(self.sel)
+            elif not self.box: self.box = f"From a side chat. The question:\n> {q}\n\nClaude's answer:\n> An answer."
+            return r
         if a[0] == "send-keys" and a[-2:] == ("C-x", "Tab"):
             self.keys.append("C-x Tab")
             if not self.tabs or self.hidden: return r
@@ -171,6 +187,24 @@ class Btw(unittest.TestCase):
     def test_close_shows_a_hidden_panel_first(self):
         t = self.use(BtwTerm(tabs=["rivers"], hidden=True))
         self.assertIsNone(server.btw_close("t.1", hidden=True)); self.assertEqual(t.tabs, [])
+
+    def test_send_puts_a_side_chats_last_answer_in_the_chat_and_sends_it(self):
+        t = self.use(BtwTerm(tabs=["rivers", "lakes"])); t.tabs[0].append("how long?")
+        self.assertIsNone(server.btw_act("t.1", "send", 0, 2))
+        self.assertEqual(len(t.sent), 1); self.assertTrue(t.sent[0].startswith("From a side chat. The question:\n> how long?"))
+        self.assertEqual((t.box, t.focused, t.tabs), ("", False, [["rivers", "how long?"], ["lakes"]]))
+
+    def test_send_waits_for_an_empty_message_box(self):
+        t = self.use(BtwTerm(tabs=["rivers"], box="half a thought"))
+        self.assertIn("message box", server.btw_act("t.1", "send", 0, 1)); self.assertEqual((t.sent, t.box), ([], "half a thought"))
+
+    def test_fork_starts_one_on_the_chosen_side_chat(self):
+        t = self.use(BtwTerm(tabs=["rivers", "lakes", "hills"]))
+        self.assertIsNone(server.btw_act("t.1", "fork", 1, 3)); self.assertEqual((t.forks, t.focused, t.sent), ([1], False, []))
+
+    def test_side_chats_that_dont_match_the_terminals_tabs_do_nothing(self):  # a tab whose first answer isn't saved yet
+        t = self.use(BtwTerm(tabs=["rivers", "lakes"]))
+        self.assertIn("match", server.btw_act("t.1", "fork", 0, 1)); self.assertEqual((t.forks, t.focused), ([], False))
 
 class BtwChats(unittest.TestCase):
     def row(self, i, v): return json.dumps({"type": "system", "subtype": "informational", "content": "", "timestamp": "2026-12-18T14:26:59.731Z",

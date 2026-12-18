@@ -328,6 +328,7 @@ pre a,.cmdout a{color:var(--c)}
 .drawer.rp{left:auto;right:0;border-right:0;border-left:1px solid var(--l);transform:translateX(102%)}.drawer.rp.on{transform:none;box-shadow:-8px 0 30px rgba(0,0,0,.3)}
 .rph{display:flex;align-items:baseline;gap:8px;padding:14px 14px 4px}.rph h3{margin:0;font-size:18px}.rph small{flex:1;color:var(--m);font-size:12.5px}.rph .ic{align-self:center;font-size:15px;color:var(--m)}
 .bp .dl{flex:1;overflow:auto;padding:6px 14px 12px;display:flex;flex-direction:column;gap:10px}.bp .u{max-width:92%}.bp .a{font-size:15px}.bpw{color:var(--m);font-style:italic}
+.bpx{display:flex;gap:6px;margin-top:-4px}.bpx .chip{font-size:12.5px;padding:4px 10px}.bpx .chip:disabled{opacity:.5}
 .bpt{display:flex;gap:6px;overflow-x:auto;padding:4px 14px 6px}.bpt:empty{display:none}.bpt .chip{flex:none;max-width:180px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12.5px;padding:4px 10px}.bpt .chip.on{background:var(--l);color:var(--fg)}
 .bpf{display:flex;gap:8px;align-items:flex-end;padding:10px 12px calc(10px + env(safe-area-inset-bottom));border-top:1px solid var(--l)}.bpf textarea{flex:1;min-width:0;resize:none;max-height:30vh;background:var(--r);color:var(--fg);border:1px solid var(--l);border-radius:14px;padding:9px 12px;font:inherit;font-size:16px}.bpf button{flex:none}
 @media(min-width:1000px){body.bpo{padding-right:380px}.drawer.bp{width:380px;box-shadow:none!important}}
@@ -716,12 +717,13 @@ let bOpen=false;const BT={s:null,chats:[],pend:[],view:null,t:0,busy:0};
 const btOk=()=>!!(cur&&cur.session&&cur.pane&&!cur.agent&&!cur.aiva&&!cur.ro&&!cur.ssh&&cur.engine!='codex');
 const sq=t=>t.replace(/\s+/g,' ').trim();
 function bpDraw(){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1],last=v===C[C.length-1];
- BT.pend=BT.pend.filter(p=>Date.now()-p.at<6e5&&!C.some(c=>c.items.some(i=>sq(i.q)==p.q)));// shown until its answer is in the transcript
+ BT.pend=BT.pend.filter(p=>Date.now()-p.at<18e5&&!C.some(c=>c.items.some(i=>sq(i.q)==p.q)));// shown until its answer is in the transcript
  $('bpt').innerHTML=C.length>1?C.map(c=>`<button type=button class="chip${c===v?' on':''}" data-b="${esc(c.id)}">${esc(c.items[0]?.q||'Side chat')}</button>`).join(''):'';
  const qa=(q,a)=>`<div class=u>${esc(q)}</div>`+a;
  const h=(v?v.items.map(i=>qa(i.q,`<div class=a>${i.a?md(i.a):'<span class=bpw>No answer. Ask again, or look in the terminal.</span>'}</div>`)).join(''):'')+
-  (last?BT.pend.map(p=>qa(p.q,`<div class="a bpw">${Date.now()-p.at>18e4?'No answer yet. Check the terminal.':'Answering…'}</div>`)).join(''):'');
- const l=$('bpl'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;l.innerHTML=h||'<div class=none>Ask about this chat. Claude carries on with its work, and the question shows in the terminal\'s side panel too.</div>';if(end)l.scrollTop=l.scrollHeight}
+  BT.pend.filter(p=>p.id?p.id==v?.id:last).map(p=>qa(p.q,`<div class="a bpw">${Date.now()-p.at>(p.id?9e5:18e4)?'No answer yet. Check the terminal.':p.id?'Working in the background… Subagents shows its progress.':'Answering…'}</div>`)).join('');
+ const L=v&&v.items[v.items.length-1],act=L&&L.a&&!BT.pend.some(p=>p.id?p.id==v.id:last)?`<div class=bpx><button type=button class=chip data-x=send title="Send this question and answer to the chat">Send to chat</button><button type=button class=chip data-x=fork title="A background agent follows this up, with full tools">Fork</button></div>`:'';
+ const l=$('bpl'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;l.innerHTML=h?h+act:'<div class=none>Ask about this chat. Claude carries on with its work, and the question shows in the terminal\'s side panel too.</div>';if(end)l.scrollTop=l.scrollHeight}
 async function bpLoad(){if(!bOpen||!btOk())return;const me=cur;BT.t=Date.now();let d;try{d=await api('/api/btw/'+me.session+'?pane='+encodeURIComponent(me.pane)+hq('&'))}catch(e){return}if(cur!==me||!bOpen)return;BT.chats=d.chats||[];BT.panel=d.panel;bpDraw()}
 function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');if(!matchMedia('(min-width:1000px)').matches)$('scrim').classList.add('on');bpLoad();setTimeout(()=>$('bpa').focus(),50)}
 function bpHide(){bOpen=false;$('bp').classList.remove('on');document.body.classList.remove('bpo');if(!rOpen&&!dOpen)$('scrim').classList.remove('on')}
@@ -733,6 +735,11 @@ async function bpClose(){if(!btOk())return bpHide();if(!BT.chats.length&&!BT.pan
  catch(e){toast(e.reason||'Couldn\'t close the side questions.')}finally{$('bpx').disabled=false}}
 $('btb').onclick=()=>bOpen?bpHide():bpShow();$('bpx').onclick=bpClose;$('bpn').onclick=()=>sq($('bpa').value)?bpAsk(1):($('bpa').focus(),toast('Type the question, then tap + to start a new side chat.'));
 $('bpf').onsubmit=e=>{e.preventDefault();bpAsk()};$('bpa').onkeydown=e=>{if(e.key=='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();bpAsk()}};
+async function bpAct(x,b){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1];if(!v||!btOk()||BT.busy)return;BT.busy=1;b.disabled=true;
+ try{await api('/api/btw/act',{pane:cur.pane,action:x,idx:C.indexOf(v),n:C.length},3e4);
+  if(x=='fork')BT.pend.push({q:'Fork: '+sq(v.items[v.items.length-1].q),at:Date.now(),id:v.id});toast(x=='fork'?'Forked into a background agent':'Sent to the chat');bpDraw()}
+ catch(e){toast(e.reason||'That didn\'t work.');b.disabled=false}finally{BT.busy=0}}
+$('bpl').onclick=e=>{const b=e.target.closest('[data-x]');if(b)bpAct(b.dataset.x,b)};
 $('bpt').onclick=e=>{const b=e.target.closest('[data-b]');if(b){BT.view=b.dataset.b;bpDraw()}};
 setInterval(()=>{const ok=btOk();$('btb').hidden=!ok;if(bOpen&&(!ok||cur.session!==BT.s))return bpHide();if(bOpen&&!document.hidden&&Date.now()-BT.t>2500)bpLoad()},1e3);
 /* subagents of the open chat: a right-hand panel (swipe in from the right edge, or the header button), running first */
