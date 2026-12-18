@@ -172,7 +172,7 @@ header .ic{color:var(--m)}header .ic svg{width:20px;height:20px}
 .ck{display:flex;gap:10px;align-items:center;font-size:14px}.ck input{width:18px;height:18px}
 .cyc{background:none;padding:1px 9px;font:11px ui-monospace,monospace;margin-left:6px;color:var(--c)}
 .ic{border:0;background:none;color:var(--fg);padding:6px;margin:-6px;display:grid;place-items:center;border-radius:10px;flex:none}.ic svg{width:22px;height:22px}
-.scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:3;opacity:0;pointer-events:none}.scrim.on{opacity:1;pointer-events:auto}
+.scrim{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:3;opacity:0;pointer-events:none}body:has(.drawer.on) .scrim{opacity:1;pointer-events:auto}/* any open drawer: the three share it */
 .drawer{position:fixed;top:0;bottom:0;left:0;width:min(86vw,340px);z-index:4;background:var(--bg);border-right:1px solid var(--l);display:flex;flex-direction:column;padding-top:env(safe-area-inset-top);visibility:hidden}
 .drawer.on{transform:none;visibility:visible}
 /* The list belongs to the window, even when the chats are in separate frames. */
@@ -707,8 +707,8 @@ function reflow(was){if(!was.size||matchMedia('(prefers-reduced-motion: reduce)'
   r.style.zIndex=1;r.animate([{transform:`translateY(${o-y}px)`},{transform:'none'}],{duration:380,easing:'cubic-bezier(.32,.72,0,1)'}).onfinish=()=>r.style.zIndex=''})}
 async function list(){if(Date.now()-pfAt>3e4)prefs();loadUsage();const d=await api('/api/sessions');sessionsReady=true;live=d.live;hist=d.history;SSH=d.ssh||SSH;PN={};[...hist,...live].sort((a,b)=>a.mtime-b.mtime).forEach(x=>{const p=proj0(x.cwd);PN[pnk(p)]=p});attnUI();if(dOpen)drawMenu();sshUI();rAuto()}
 const setQ=()=>{$('q').value='';$('q').placeholder=nav.v=='root'?'Search all chats':'Filter '+nav.p+' chats';$('dl').scrollTop=0};
-function openMenu(){dOpen=true;$('drawer').classList.add('on');$('scrim').classList.add('on');drawMenu(1);list()}
-function closeMenu(){dOpen=false;$('drawer').classList.remove('on');$('scrim').classList.remove('on');$('q').blur()}
+function openMenu(){dOpen=true;$('drawer').classList.add('on');drawMenu(1);list()}
+function closeMenu(){dOpen=false;$('drawer').classList.remove('on');$('q').blur()}
 $('mb').onclick=openMenu;$('scrim').onclick=()=>bOpen?bpHide():rOpen?closeRP():closeMenu();document.addEventListener('keydown',e=>{if(e.key=='Escape'){if(bOpen)bpHide();else if(rOpen)closeRP();else if(dOpen)closeMenu()}});
 /* side questions (/btw) in the open chat: a right-hand panel, docked beside the chat on a wide screen. Asked and closed in the chat's
    terminal, so the terminal's side panel shows them too; answers come from the transcript once each finishes */
@@ -724,9 +724,9 @@ function bpDraw(){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1],las
  const L=v&&v.items[v.items.length-1],act=L&&L.a&&!BT.pend.some(p=>p.id?p.id==v.id:last)?`<div class=bpx><button type=button class=chip data-x=copy title="Copy this answer to this device">Copy</button><button type=button class=chip data-x=send title="Send this question and answer to the chat">Send to chat</button><button type=button class=chip data-x=fork title="A background agent follows this up, with full tools">Fork</button></div>`:'';
  const l=$('bpl'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;if(put(l,h?h+act:'<div class=none>Ask about this chat. Claude carries on with its work, and the question shows in the terminal\'s side panel too.</div>')&&end)l.scrollTop=l.scrollHeight}
 async function bpLoad(){if(!bOpen||!btOk())return;const me=cur;BT.t=Date.now();let d;try{d=await api('/api/btw/'+me.session+'?pane='+encodeURIComponent(me.pane)+hq('&'))}catch(e){return}if(cur!==me||!bOpen)return;BT.chats=d.chats||[];BT.panel=d.panel;bpDraw()}
-function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');if(!matchMedia('(min-width:1000px)').matches)$('scrim').classList.add('on');bpLoad();bpIn();setTimeout(()=>$('bpa').focus(),50)}
+function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');bpLoad();bpIn();setTimeout(()=>$('bpa').focus(),50)}
 const bpIn=()=>{fit($('bpa'));$('bpg').disabled=!sq($('bpa').value)||!!BT.busy};
-function bpHide(){bOpen=false;$('bp').classList.remove('on');document.body.classList.remove('bpo');if(!rOpen&&!dOpen)$('scrim').classList.remove('on')}
+function bpHide(){bOpen=false;$('bp').classList.remove('on');document.body.classList.remove('bpo')}
 async function bpAsk(nw){const a=$('bpa'),t=a.value,me=cur;if(!sq(t)||BT.busy||!btOk())return;BT.busy=1;a.value='';bpIn();
  try{await api('/api/btw',{pane:cur.pane,text:t,new:!!nw},3e4);if(cur!==me)return;BT.pend.push({q:sq(t),at:Date.now()});BT.view=null;bpDraw();setTimeout(bpLoad,1500)}
  catch(e){if(!a.value.trim())a.value=t;toast(e.reason||'The side question wasn\'t sent.')}finally{BT.busy=0;bpIn()}}
@@ -750,8 +750,8 @@ function rpDraw(){const top=kidsOf(rpAll,null),R=top.filter(a=>a.running),F=top.
 async function rpLoad(){if(!cur||!cur.session)return;const me=cur;let d;try{d=await api('/api/info/'+cur.session+hq())}catch(e){return}if(cur!==me)return;rpS=me.session;rpAll=d.agents||[];rpBadge();if(rOpen)rpDraw()}
 function rpBadge(){const n=rpAll.filter(a=>a.running&&!a.group).length,b=$('sbn');$('sab').hidden=!cur||!cur.session||cur.agent||!rpAll.length;b.hidden=!n;b.textContent=n}
 const rpReset=()=>{const r=$('rp'),c=$('scrim');r.classList.remove('drag');c.classList.remove('drag');r.style.transform=c.style.opacity=''};// never leave a half-finished drag behind
-function openRP(){if(!cur||!cur.session)return;if(bOpen)bpHide();rpReset();rOpen=true;rpDraw();$('rp').classList.add('on');$('scrim').classList.add('on');rpLoad()}
-function closeRP(){rpReset();rOpen=false;$('rp').classList.remove('on');$('scrim').classList.remove('on')}
+function openRP(){if(!cur||!cur.session)return;if(bOpen)bpHide();rpReset();rOpen=true;rpDraw();$('rp').classList.add('on');rpLoad()}
+function closeRP(){rpReset();rOpen=false;$('rp').classList.remove('on')}
 $('sab').onclick=openRP;$('rpx').onclick=closeRP;
 $('rpl').addEventListener('click',e=>agTap(e,rpDraw));
 setInterval(()=>{if(!cur||!cur.session){$('sab').hidden=true;return}if(cur.session!==rpS){rpS=cur.session;rpAll=[];rpT=0}if(!document.hidden&&(rOpen?Date.now()-rpT>3e3:Date.now()-rpT>15e3)){rpT=Date.now();tick(rpLoad)}rpBadge()},1e3);
@@ -1833,7 +1833,7 @@ const dEnd=open=>{const was=DR.classList.contains('drag');DR.classList.remove('d
 drag(DR,(dx,dy)=>dOpen&&Math.abs(dx)>Math.abs(dy)*1.2,dx=>{if(dx<0)dSet(dx);else if(DR.classList.contains('drag'))dSet(0)},
  (dx,dy,vx)=>{if(DR.classList.contains('drag'))return dEnd(!(dx<-dw()*.3||vx<-.35));const b=dx>60&&nav.v=='proj'&&$('dl').querySelector('.dback');if(b)b.click()});
 let edgeBack=false;
-drag(document,(dx,dy,x)=>{if(x>24||dx<=0||dx<Math.abs(dy)*1.2||dOpen||!sh.hidden||!$('lock').hidden)return false;edgeBack=!$('back').hidden;if(!edgeBack&&$('mb').hidden)return false;if(!edgeBack)drawMenu(1);return true},
+drag(document,(dx,dy,x)=>{if(x>24||dx<=0||dx<Math.abs(dy)*1.2||dOpen||rOpen||bOpen&&!WIDE.matches||!sh.hidden||!$('lock').hidden)return false;edgeBack=!$('back').hidden;if(!edgeBack&&$('mb').hidden)return false;if(!edgeBack)drawMenu(1);return true},
  dx=>{if(!edgeBack)dSet(Math.min(0,dx-dw()))},(dx,dy,vx)=>{if(edgeBack){if(dx>70||vx>.4)$('back').click()}else dEnd(dx>dw()*.35||vx>.35)});
 // subagents panel: pull it in from the right edge, drag it back out to close
 const RP=$('rp'),rw=()=>RP.offsetWidth;
