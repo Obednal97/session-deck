@@ -1620,7 +1620,7 @@ function sendBtn(){
   btn.title=label;btn.setAttribute('aria-label',label);
   btn.innerHTML=SVG(sending?'<path d="M4 12h.1M12 12h.1M20 12h.1"/>':stop?'<rect x=6 y=6 width=12 height=12 rx=2 fill=currentColor />':UP)
  }
- btn.classList.toggle('stop',stop&&!sending);btn.disabled=!!sending||ATT.some(a=>!a.path)||empty&&!stop
+ btn.classList.toggle('stop',!!stop&&!sending);btn.disabled=!!sending||ATT.some(a=>!a.path)||empty&&!stop
 }
 /* attachments: each file uploads as soon as it is picked or pasted; Send waits for all of them */
 // Own uploads in the top-level Deck page. Column iframes can unload during a resize.
