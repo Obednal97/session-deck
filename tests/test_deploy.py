@@ -74,6 +74,28 @@ class Deploy(Base):
     def test_fails_without_the_kit(self):
         r = self.deploy(DECK_KIT=str(self.tmp / "nowhere")); self.assertNotEqual(r.returncode, 0); self.assertFalse((self.tmp / "live").exists())
 
+    def restarts(self):  # a stand-in launchctl: one deck (a label with an "_"), running only while the live server.py isn't marked broken
+        st = self.tmp / "lc"; st.mkdir(exist_ok=True); lc = self.tmp / "launchctl"; live = self.tmp / "live"
+        lc.write_text(f"""#!/bin/sh
+case "$1 $2" in "print system") echo '  0 - local.session-deck.john_smith';; "print gui/"*) exit 1;;
+  print*) [ -e {st}/up ] && echo 'state = running' || echo 'state = waiting';;
+  kickstart*) echo "$3" >> {st}/kicks; if grep -q broken {live}/server.py; then rm -f {st}/up; else touch {st}/up; fi;; esac
+"""); lc.chmod(0o755)
+        return {"DECK_LAUNCHCTL": str(lc), "DECK_WAIT": "0"}, st
+
+    def test_restart_checked_and_rolled_back(self):  # a failed restart used to print "deployed", with the old code already gone
+        env, st = self.restarts()
+        r = self.deploy(**env); self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertIn("restarted system/local.session-deck.john_smith", r.stdout)
+        (self.src / "server.py").write_text("print('broken')\n"); git(self.src, "commit", "-qam", "starts but dies")
+        r = self.deploy(**env); self.assertEqual(r.returncode, 1, r.stdout); self.assertIn("put the previous code", r.stdout)
+        self.assertEqual((self.tmp / "live/server.py").read_text(), FILES["server.py"]); self.assertTrue((st / "up").exists())  # the old code, running again
+        self.assertFalse((self.tmp / "live.old").exists()); self.assertEqual((st / "kicks").read_text().split(), ["system/local.session-deck.john_smith"] * 3)
+        self.assertNotIn("already matches", self.deploy(**env).stdout)  # a re-run tries again
+
+    def test_dry_run_changes_nothing(self):
+        r = self.deploy(DECK_DRY_RUN="1"); self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertIn("would install", r.stdout)
+        self.assertFalse((self.tmp / "live").exists())
+
     def test_scratch_paths_must_be_absolute(self):
         r = self.deploy(DECK_LIVE="live"); self.assertNotEqual(r.returncode, 0); self.assertIn("absolute", r.stdout + r.stderr)
 
@@ -101,6 +123,14 @@ class InstallerCode(Base):
         conf.write_text(f"DECK_HOST=mac.example.ts.net\nDECK_KIT={moved}\n{os.environ.get('USER') or 'nobody'} you@example.com launch=agent\n")
         r = subprocess.run([str(self.src / "install-multiuser.sh"), "--dry-run", "--conf", str(conf)], cwd=self.cwd, env=e, capture_output=True, text=True, timeout=60)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_takes_what_is_committed_and_routes_every_login(self):  # it copied the working tree; a comma in DECK_TS_USER routed only the last login
+        (self.src / "server.py").write_text("uncommitted\n")
+        conf = self.tmp / "mu.conf"; conf.write_text(f"DECK_HOST=mac.example.ts.net\n{os.environ.get('USER') or 'nobody'} a@example.com,b@example.com\n")
+        e = {"HOME": os.environ["HOME"], "PATH": os.environ["PATH"], "DECK_SYSROOT": str(self.tmp / "root")}
+        r = subprocess.run([str(self.src / "install-multiuser.sh"), "--dry-run", "--conf", str(conf)], cwd=self.cwd, env=e, capture_output=True, text=True, timeout=60)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr); self.assertIn("would install main@", r.stdout)
+        self.assertRegex(r.stdout, r"a@example\.com=[^,<]+deck\.sock,b@example\.com=[^,<]+deck\.sock")
 
     def test_fails_loudly_without_the_kit(self):
         shutil.rmtree(self.kit); r = self.install()

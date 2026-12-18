@@ -1,15 +1,12 @@
 """Edit and resend: Claude Code puts a prompt stopped before any reply back in its input box, so the deck must clear it
 (and only it) before typing, stop a running reply first, and show the stopped prompt as replaced, not as another message."""
-import base64, http.client, json, os, re, sys, tempfile, threading, time, unittest
+import base64, http.client, json, re, sys, tempfile, threading, time, unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, serve
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_TMUX_SOCKET="deckedittest", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude", DECK_FOLDERS=TMP)
-for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
-server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
+server = boot(TMP, "deckedittest")
 
 RULE = "\x1b[38;5;244m" + "─" * 110
 TEA = "Write a 1500 word essay on the history of tea. Do not use any tools."
@@ -140,8 +137,8 @@ class Deliver(unittest.TestCase):
         old, f = {k: getattr(server, k) for k in names}, Path(TMP, "rename.jsonl"); f.write_text("")
         server.valid_pane, server.remote_chats, server.chats, server.TOK = lambda p: True, lambda: [], lambda: [{"pane": "t.1"}], "rename-test"
         server.find_file = lambda sid: f
-        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H); srv.daemon_threads = True
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        srv = serve()
+        
         def post():
             c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=15)
             c.request("POST", "/api/rename", json.dumps({"pane": "t.1", "session": "0" * 36, "name": "Tea", "claude": True}),
@@ -234,8 +231,8 @@ class Retry(unittest.TestCase):
         server.pane_screen, server.view_agent, server.TOK = lambda p: {"menu": None, "login": None, "working": True}, lambda p, ag=None: None, "edit-test"
         server.stop_reply = lambda p, expect=False: time.sleep(0.4)
         server.deliver = lambda pane, text, imgs=(), known=lambda: (): sent.append(text)
-        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H); srv.daemon_threads = True
-        threading.Thread(target=srv.serve_forever, daemon=True).start(); out = []
+        srv = serve()
+        out = []
         def post():
             c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=15)
             c.request("POST", "/api/send", json.dumps({"pane": "t.1", "text": "Just say hi.", "edit": 1, "id": "retry1"}),

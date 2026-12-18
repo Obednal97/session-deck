@@ -1,24 +1,14 @@
 """The /api/aiva/* proxy: a fake Aiva on a temp Unix socket records what the deck forwards."""
-import base64, hashlib, hmac, json, os, re, socket, socketserver, subprocess, sys, tempfile, threading, time, unittest
-from http.server import ThreadingHTTPServer
+import base64, hashlib, hmac, json, os, re, socket, socketserver, sys, tempfile, threading, time, unittest
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, sandbox, serve
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_TMUX_SOCKET="deckaivatest", DECK_SHOW_TEST="1", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude",
-                  DECK_AIVA_SOCKET=f"{TMP}/no-aiva.sock", DECK_AIVA_KEY=f"{TMP}/no-deck.key", DECK_AIVA_LOCATION_SECRET_FILE=f"{TMP}/no-location.secret",
-                  DECK_FOLDERS=TMP, DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json")
-for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
-# Never the real tmux servers or the real Aiva, even if another module imported server first: a chat a test starts (a Siri key that
-# passed, /api/new) is `cat` in a throwaway tmux server under TMP, started from here, never through launchd.
-server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
-from tests.pins import pinned
-setUpModule, tearDownModule = pinned(server, dict(TMUX_SOCKS=["deckaivatest"], TMUXDIR=Path(TMP) / f"tmux-{os.getuid()}", launchd_run=lambda *a, **k: None,
-    AIVA_SOCK=os.environ["DECK_AIVA_SOCKET"], AIVA_KEY=Path(os.environ["DECK_AIVA_KEY"]), AIVA_LOC_SECRET=Path(os.environ["DECK_AIVA_LOCATION_SECRET_FILE"]),
-    UPL=Path(TMP, "uploads"), PUSH_FILE=Path(TMP, "push.json"), RMIR=Path(TMP, "remote"), FOLDERS=Path(TMP)), after=lambda: subprocess.run(["tmux", "-L", "deckaivatest", "kill-server"], capture_output=True))
+# Never the real tmux servers or the real Aiva, even if another module imported server first
+server = boot(TMP, "deckaivatest", DECK_AIVA_SOCKET=f"{TMP}/no-aiva.sock", DECK_AIVA_KEY=f"{TMP}/no-deck.key", DECK_AIVA_LOCATION_SECRET_FILE=f"{TMP}/no-location.secret")
+setUpModule, tearDownModule = sandbox(server, TMP, "deckaivatest", AIVA_SOCK=os.environ["DECK_AIVA_SOCKET"], AIVA_KEY=Path(os.environ["DECK_AIVA_KEY"]), AIVA_LOC_SECRET=Path(os.environ["DECK_AIVA_LOCATION_SECRET_FILE"]), FOLDERS=Path(TMP))
 
 KEY = "ab" * 32
 GOT = []
@@ -103,7 +93,7 @@ class AivaProxy(unittest.TestCase):
         self.assertFalse(server.aiva_api(Stub("/api/aiva/approvals/ap_\u00e9"), "/api/aiva/approvals/ap_\u00e9", {"decision": "approve"}))
 
     def test_non_ascii_approval_id_gets_an_answer(self):  # through the real handler: an answer, not a dropped connection
-        srv = ThreadingHTTPServer(("127.0.0.1", 0), server.H); threading.Thread(target=srv.serve_forever, daemon=True).start()
+        srv = serve()
         try:
             with socket.create_connection(srv.server_address, timeout=5) as c:
                 c.sendall(b"POST /api/aiva/approvals/ap_\xe9 HTTP/1.1\r\nHost: 127.0.0.1\r\nSec-Fetch-Site: same-origin\r\nX-Deck-Token: " + server.TOK.encode() +
@@ -206,7 +196,7 @@ class SameOrigin(unittest.TestCase):  # H12: through the real handler, a POST th
     @classmethod
     def setUpClass(cls):
         AivaProxy.setUpClass.__func__(cls)
-        cls.http = ThreadingHTTPServer(("127.0.0.1", 0), server.H); threading.Thread(target=cls.http.serve_forever, daemon=True).start()
+        cls.http = serve()
     @classmethod
     def tearDownClass(cls): cls.http.shutdown(); cls.http.server_close(); cls.srv.shutdown(); cls.srv.server_close()
     def setUp(self): GOT.clear(); server.AIVA_SOCK = self.sock; server.HITS.clear()  # other files leave wrong-key counts behind
@@ -268,7 +258,7 @@ class Location(unittest.TestCase):
         AivaProxy.setUpClass.__func__(cls)
         cls.sec = Path(tempfile.mkdtemp(), "location.secret"); cls.sec.write_text(cls.SECRET + "\n")
         server.AIVA_LOC_SECRET = cls.sec
-        cls.http = ThreadingHTTPServer(("127.0.0.1", 0), server.H); threading.Thread(target=cls.http.serve_forever, daemon=True).start()
+        cls.http = serve()
     @classmethod
     def tearDownClass(cls): cls.http.shutdown(); cls.http.server_close(); cls.srv.shutdown(); cls.srv.server_close()
     def setUp(self): GOT.clear(); server.AIVA_SOCK = self.sock; server.AIVA_LOC_SECRET = self.sec; [server.HITS.pop(k, None) for k in (("loc-bad",), ("loc-bad", "local"))]
@@ -376,7 +366,7 @@ class AivaIntake(unittest.TestCase):
     def setUpClass(cls):
         AivaProxy.setUpClass.__func__(cls)
         cls.upl, cls.old_upl = Path(tempfile.mkdtemp()).resolve(), server.UPL
-        cls.http = ThreadingHTTPServer(("127.0.0.1", 0), server.H); threading.Thread(target=cls.http.serve_forever, daemon=True).start()
+        cls.http = serve()
     @classmethod
     def tearDownClass(cls): server.UPL = cls.old_upl; cls.http.shutdown(); cls.http.server_close(); cls.srv.shutdown(); cls.srv.server_close()
     def setUp(self): GOT.clear(); server.AIVA_SOCK = self.sock; server.UPL = self.upl

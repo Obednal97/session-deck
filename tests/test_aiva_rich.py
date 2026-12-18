@@ -1,13 +1,12 @@
 """Aiva's rich chat: the page draws Aiva's messages without parsing HTML, and the proxy passes `parts` through untouched."""
-import hashlib, json, os, re, shutil, socketserver, subprocess, sys, tempfile, threading, unittest
+import hashlib, json, re, shutil, socketserver, subprocess, sys, tempfile, threading, unittest
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import ROOT, boot
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com")
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-import server
+server = boot(TMP, "deckrichtest")
 
 AP0 = {"id": "ap_1a2b3c4d", "task_id": "t_1", "persona": "household", "action": "Send an email", "kind": "aiva_mail.send", "tier": 2, "created": 1763600000.0, "reversible": True,
        "title": "Email to quotes@insurer.example", "subtitle": "Household · Personal · Tier 2", "context": "You asked for three home insurance quotes.",

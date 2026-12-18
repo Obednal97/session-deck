@@ -1,30 +1,15 @@
 """The OpenRouter engine: its models list, claude_args, engine detection, Connect OpenRouter (OAuth PKCE), usage and bin/claude-openrouter.
 Every OpenRouter call goes through server.or_http, which these tests replace: nothing reaches openrouter.ai."""
-import base64, hashlib, json, os, re, socket, stat, subprocess, sys, tempfile, threading, time, unittest, urllib.parse
-from http.server import ThreadingHTTPServer
+import base64, hashlib, json, os, socket, stat, subprocess, sys, tempfile, time, unittest, urllib.parse
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, sandbox, serve
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_TMUX_SOCKET="deckaivatest", DECK_SHOW_TEST="1", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude",
-                  DECK_AIVA_SOCKET=f"{TMP}/no-aiva.sock", DECK_AIVA_KEY=f"{TMP}/no-deck.key", DECK_AIVA_LOCATION_SECRET_FILE=f"{TMP}/no-location.secret",
-                  DECK_FOLDERS=TMP, DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json")
-for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
 ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-import server
-# Never the real tmux servers or the real Aiva, even if another module imported server first: a chat a test starts (a Siri key that
-# passed, /api/new) is `cat` in a throwaway tmux server under TMP, started from here, never through launchd. Set while this module runs
-# and put back after, so other test modules loaded in the same run keep their own.
-server.UPL, server.PUSH_FILE, server.RMIR, server.FOLDERS = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote"), Path(TMP)
-_SAVED = {}
-def setUpModule():
-    o = {"TMUX_SOCKS": ["deckaivatest"], "TMUXDIR": Path(TMP) / f"tmux-{os.getuid()}", "launchd_run": lambda *a, **k: None,
-         "AIVA_SOCK": os.environ["DECK_AIVA_SOCKET"], "AIVA_KEY": Path(os.environ["DECK_AIVA_KEY"]), "AIVA_LOC_SECRET": Path(os.environ["DECK_AIVA_LOCATION_SECRET_FILE"]),
-         "UPL": Path(TMP, "uploads"), "PUSH_FILE": Path(TMP, "push.json"), "RMIR": Path(TMP, "remote"), "FOLDERS": Path(TMP)}
-    _SAVED.update({k: getattr(server, k) for k in o}); [setattr(server, k, v) for k, v in o.items()]
-def tearDownModule():
-    subprocess.run(["tmux", "-L", "deckaivatest", "kill-server"], capture_output=True); [setattr(server, k, v) for k, v in _SAVED.items()]
+server = boot(TMP, "deckaivatest", DECK_AIVA_SOCKET=f"{TMP}/no-aiva.sock", DECK_AIVA_KEY=f"{TMP}/no-deck.key", DECK_AIVA_LOCATION_SECRET_FILE=f"{TMP}/no-location.secret")
+setUpModule, tearDownModule = sandbox(server, TMP, "deckaivatest", AIVA_SOCK=os.environ["DECK_AIVA_SOCKET"], AIVA_KEY=Path(os.environ["DECK_AIVA_KEY"]), AIVA_LOC_SECRET=Path(os.environ["DECK_AIVA_LOCATION_SECRET_FILE"]), FOLDERS=Path(TMP))
+server.FOLDERS = Path(TMP)
 
 ME, KEY = "me@example.com", "sk-or-v1-" + "a1" * 32
 M = lambda i, name, p="0.000001", c="0.000002", ctx=128000: {"id": i, "name": name, "context_length": ctx, "pricing": {"prompt": p, "completion": c}}
@@ -38,9 +23,6 @@ class Fake:
     def __call__(self, method, url, body=None, key=None):
         self.calls.append((method, url, body, key))
         return next((v for (m, u), v in self.routes.items() if m == method and url.startswith(u)), (0, None))
-
-def serve(ts=False):
-    s = ThreadingHTTPServer(("127.0.0.1", 0), server.H); s.ts = ts; threading.Thread(target=s.serve_forever, daemon=True).start(); return s
 
 class OpenRouter(unittest.TestCase):
     @classmethod

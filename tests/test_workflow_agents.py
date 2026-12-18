@@ -2,14 +2,10 @@
 import json, os, sys, tempfile, time, unittest, uuid
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, pinned
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_TMUX_SOCKET="deckwftest", DECK_SHOW_TEST="1", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude",
-                  DECK_FOLDERS=TMP, DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json")
-for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
-from tests.pins import pinned
+server = boot(TMP, "deckwftest")
 setUpModule, tearDownModule = pinned(server, dict(PROJ=Path(TMP, "projects"), UPL=Path(TMP, "uploads"), PUSH_FILE=Path(TMP, "push.json"), RMIR=Path(TMP, "remote")))
 
 def reply(ts, tools=1):

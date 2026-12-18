@@ -1,17 +1,12 @@
 """bin/deck against server.H on a free port, with a temp DECK_SECRETS; the chat list is patched, nothing starts."""
 import json, os, socket, subprocess, sys, tempfile, threading, time, unittest
-from http.server import ThreadingHTTPServer
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import ROOT, boot, serve
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_DRYRUN="1", DECK_FOLDERS=TMP,
-                  DECK_TMUX_SOCKET="deckclitest", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude", DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json")
-for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-import server
+server = boot(TMP, "deckclitest")
 DECK = str(ROOT / "bin" / "deck")
-server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
 
 def chat(pane, title, **kw):
     return {"pane": pane, "session": kw.pop("session", "00000000-0000-0000-0000-00000000000" + pane[-1]), "title": title, "name": "", "cwd": "/tmp/proj", "engine": "claude",
@@ -26,7 +21,7 @@ class DeckCli(unittest.TestCase):
         names = ("TMUX_SOCKS", "TMUXDIR", "launchd_run", "PORT", "TOK", "live_sessions", "remote_chats", "proc_summary", "deliver", "ssh_state", "siri_pane", "start", "pane_screen")
         saved = {n: getattr(server, n) for n in names}
         def restore(): [setattr(server, n, v) for n, v in saved.items()]; cls.http.shutdown(); cls.http.server_close()
-        cls.http = ThreadingHTTPServer(("127.0.0.1", 0), server.H); threading.Thread(target=cls.http.serve_forever, daemon=True).start()
+        cls.http = serve()
         cls.addClassCleanup(restore)
         server.TMUX_SOCKS, server.TMUXDIR, server.launchd_run = ["deckclitest"], Path(TMP) / f"tmux-{os.getuid()}", lambda *a, **k: None
         cls.port = server.PORT = cls.http.server_address[1]  # own_origins() names the port

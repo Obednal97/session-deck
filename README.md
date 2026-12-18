@@ -98,7 +98,7 @@ A deck that runs as a LaunchDaemon can't use its account's login keychain, so:
 
 A deck with `launch=agent` (an account logged in at the Mac, usually the owner) keeps its own `rclaude` and the Keychain.
 
-To update the live code from `main` without the installer: `sudo ./setup-deploy.sh [--kit <folder>]` once, which installs `deploy.sh` as `/usr/local/libexec/session-deck-deploy` and lets you run it without a password, then `sudo -n /usr/local/libexec/session-deck-deploy` after each change. It copies what is committed on `main` in both repos, refuses symlinks, checks the Python compiles and restarts every deck. Run `deploy.sh` straight from the repo with `DECK_LIVE=<folder>` (and `DECK_KIT=<folder>` if the kit isn't next to it; both absolute) to try it on a scratch folder: as you, with nothing restarted.
+To update the live code from `main` without the installer: `sudo ./setup-deploy.sh [--kit <folder>]` once, which installs `deploy.sh` as `/usr/local/libexec/session-deck-deploy` and lets you run it without a password, then `sudo -n /usr/local/libexec/session-deck-deploy` after each change. It copies what is committed on `main` in both repos, refuses symlinks, checks the Python compiles (as you, not root) and restarts every deck; if a deck isn't running 3 seconds later, it puts the previous code back, restarts again and exits with an error. The installer's code step runs the same script. Run `deploy.sh` straight from the repo with `DECK_LIVE=<folder>` (and `DECK_KIT=<folder>` if the kit isn't next to it; both absolute) to try it on a scratch folder: as you, with nothing restarted; `DECK_DRY_RUN=1` only checks the code and says what would change.
 
 `sudo ./install-multiuser.sh --uninstall` removes it all.
 

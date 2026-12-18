@@ -1,17 +1,14 @@
 """Web hardening (M13 and the deck's Low items): image types, nosniff and sandbox CSP, the page's script nonce, chat HTML without style,
 Tailscale's headers believed only on the Tailscale route, file links needing the token on the local port, and private state files."""
-import base64, json, os, re, socket, stat, sys, threading, time, unittest
-from http.server import ThreadingHTTPServer
+import base64, json, os, re, socket, stat, sys, time, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import serve
 import test_aiva_proxy as tp  # its settings keep these tests off the real tmux servers, Aiva and the owner's files
 from test_aiva_proxy import server
 
 ROOT, ME = Path(__file__).resolve().parent.parent, "me@example.com"
-
-def serve(ts=False):
-    s = ThreadingHTTPServer(("127.0.0.1", 0), server.H); s.ts = ts; threading.Thread(target=s.serve_forever, daemon=True).start(); return s
 
 class Hardening(unittest.TestCase):
     @classmethod

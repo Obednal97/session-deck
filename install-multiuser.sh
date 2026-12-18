@@ -1,7 +1,7 @@
 #!/bin/bash
 # Session Deck for several accounts: one deck per macOS account, running as that account, behind one router at /deck.
 #
-#   sudo ./install-multiuser.sh [--conf FILE] [--kit DIR]   install or update: copy the code, (re)write the services, restart them all
+#   sudo ./install-multiuser.sh [--conf FILE] [--kit DIR]   install or update: copy the code committed on main, (re)write the services, restart them all
 #        ./install-multiuser.sh --dry-run          show what would change; needs no sudo and changes nothing
 #   sudo ./install-multiuser.sh --uninstall [--dry-run]
 #   sudo ./install-multiuser.sh --code ACCOUNT [HOURS]   one-time Face ID setup code for that account (default 24 h)
@@ -22,7 +22,6 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 R="${DECK_SYSROOT:-}"   # tests only: install under a scratch root
 CODE="$R/usr/local/libexec/session-deck" RUN="$R/usr/local/var/session-deck" LD="$R/Library/LaunchDaemons"
 PY="${DECK_PYTHON:-/opt/homebrew/bin/python3}" SVC=_sessiondeck
-FILES="server.py router.py index.html sw.js manifest.webmanifest icons vendor bin"
 CONF="$HERE/multiuser.conf" DRY=0 MODE=install HOURS=24 KIT=""
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -173,23 +172,9 @@ else
 fi
 
 say "== 2. Code in $CODE"
-stage="$(mktemp -d)"; (cd "$HERE" && cp -R $FILES "$stage/") || die "can't copy the code from $HERE"
-# Claude Rotate for the decks that don't have their own: rclaude as committed on the kit's main, as deploy.sh takes it
-owner_git() { if [ "$(id -u)" = 0 ]; then sudo -u "$OWNER" git "$@"; else git "$@"; fi; }
-kt="$(mktemp)"
-owner_git -C "$KIT" archive --format=tar main -- rotate/rclaude rotate/claude_rotate > "$kt" 2>/dev/null && tar -x -C "$stage" -f "$kt" \
-  && [ -f "$stage/rotate/rclaude" ] || { rm -rf "$stage" "$kt"; die "no claude-statusline-kit with rotate/rclaude on main at $KIT: pass --kit DIR or put DECK_KIT=DIR in $CONF"; }
-rm -f "$kt"
-[ -z "$(find "$stage" -type l)" ] || { rm -rf "$stage"; die "refusing: symlinks in the code to install"; }
-"$PY" -I -m py_compile "$stage/server.py" "$stage/router.py" "$stage/rotate/rclaude" "$stage"/rotate/claude_rotate/*.py || { rm -rf "$stage"; die "the code doesn't compile"; }
-find "$stage" -name __pycache__ -prune -exec rm -rf {} +
-if [ -d "$CODE" ] && diff -rq "$stage" "$CODE" >/dev/null 2>&1; then say "  unchanged"
-else
-  say "  $( [ -d "$CODE" ] && echo "update: $(diff -rq "$stage" "$CODE" 2>/dev/null | wc -l | tr -d ' ') file(s) differ" || echo new)"
-  run mkdir -p "$(dirname "$CODE")"; run rm -rf "$CODE.new"; run cp -R "$stage" "$CODE.new"
-  run chown -R root:wheel "$CODE.new"; run chmod -R u=rwX,go=rX "$CODE.new"; run rm -rf "$CODE"; run mv "$CODE.new" "$CODE"
-fi
-rm -rf "$stage"
+# deploy.sh, as the owner's deploys run it: what is committed on main in this repo and the kit, checked, swapped in whole; the decks restart below
+out="$(DECK_LIVE="$CODE" DECK_KIT="$KIT" DECK_NO_RESTART=1 DECK_DRY_RUN="$( [ $DRY = 1 ] && echo 1)" "$HERE/deploy.sh" 2>&1)" || die "the code step failed: $out"
+say "  $out"
 
 say "== 3. Socket folders in $RUN"
 mkd "$R/usr/local/var" root:wheel 755; mkd "$RUN" root:wheel 755; mkd "$RUN/router" "$SVC:$SVC" 700
@@ -199,7 +184,7 @@ say "== 4. Decks"
 ROUTES=""
 for u in $ACCOUNTS; do
   h="$(home_of "$u")"; login="$(merged_env "$u" | sed -n 's/^DECK_TS_USER=//p')"
-  ROUTES="$ROUTES${ROUTES:+,}$login=$RUN/$u/deck.sock"
+  for l in $(echo "$login" | tr ',' ' '); do ROUTES="$ROUTES${ROUTES:+,}$l=$RUN/$u/deck.sock"; done  # DECK_TS_USER may name several logins
   if [ "$(launch_of "$u")" = agent ]; then
     p="$h/Library/LaunchAgents/local.session-deck.plist"
     say " $u ($login): LaunchAgent in their login session"

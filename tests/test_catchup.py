@@ -1,18 +1,12 @@
 """Catch-up: a fake `claude -p` (a shell script) stands in for Haiku."""
-import json, os, subprocess, sys, tempfile, unittest, uuid
+import json, subprocess, sys, tempfile, unittest, uuid
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, sandbox
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_TMUX_SOCKET="deckcatchtest", DECK_SHOW_TEST="1", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude",
-                  DECK_FOLDERS=TMP, DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json")
-for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
-server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
-from tests.pins import pinned
-setUpModule, tearDownModule = pinned(server, dict(TMUX_SOCKS=["deckcatchtest"], TMUXDIR=Path(TMP) / f"tmux-{os.getuid()}", launchd_run=lambda *a, **k: None,
-    PROJ=Path(TMP, "projects"), CATCHUP_DIR=Path(TMP, "catchup"), UPL=Path(TMP, "uploads"), PUSH_FILE=Path(TMP, "push.json"), RMIR=Path(TMP, "remote")), after=lambda: subprocess.run(["tmux", "-L", "deckcatchtest", "kill-server"], capture_output=True))
+server = boot(TMP, "deckcatchtest")
+setUpModule, tearDownModule = sandbox(server, TMP, "deckcatchtest", PROJ=Path(TMP, "projects"), CATCHUP_DIR=Path(TMP, "catchup"))
 
 def line(role, text):
     return json.dumps({"type": role, "cwd": "/root", "timestamp": "2026-11-18T10:00:00Z", "message": {"role": role, "content": [{"type": "text", "text": text}]}}) + "\n"

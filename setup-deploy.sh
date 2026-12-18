@@ -14,5 +14,6 @@ mkdir -p /usr/local/libexec
 tmp=$(mktemp); sed -e "s|@SRC@|$here|" -e "s|@KIT@|$kit|" -e "s|@OWNER@|$OWNER|" "$here/deploy.sh" > "$tmp"
 install -o root -g wheel -m 755 "$tmp" "$BIN"; rm -f "$tmp"
 tmp=$(mktemp); echo "$OWNER ALL=(root) NOPASSWD: $BIN \"\"" > "$tmp"
-visudo -cf "$tmp" >/dev/null && install -o root -g wheel -m 440 "$tmp" "$RULE"; rm -f "$tmp"
+visudo -cf "$tmp" >/dev/null || { rm -f "$tmp"; echo "visudo refused the rule; $BIN is installed but has no sudoers rule"; exit 1; }
+install -o root -g wheel -m 440 "$tmp" "$RULE"; rm -f "$tmp"
 echo "installed $BIN and $RULE; deploy with: sudo -n $BIN"

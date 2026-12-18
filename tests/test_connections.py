@@ -1,18 +1,12 @@
 """Settings › Connections: rclaude's accounts (merge, order, remove, add a token), the headless sign-in runner (a real tmux on a test socket
 running fake `claude` and `codex` scripts) and the Codex card. Nothing here reaches the real rclaude, claude, codex, Keychain or tmux servers."""
-import json, os, re, socket, subprocess, sys, tempfile, threading, time, unittest
-from http.server import ThreadingHTTPServer
+import json, os, socket, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, pinned, serve
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_TMUX_SOCKET="deckconntest", DECK_SHOW_TEST="1", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude",
-                  DECK_AIVA_SOCKET=f"{TMP}/no-aiva.sock", DECK_AIVA_KEY=f"{TMP}/no-deck.key", DECK_AIVA_LOCATION_SECRET_FILE=f"{TMP}/no-location.secret",
-                  DECK_FOLDERS=TMP, DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json")
-for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
-server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
+server = boot(TMP, "deckconntest", DECK_AIVA_SOCKET=f"{TMP}/no-aiva.sock", DECK_AIVA_KEY=f"{TMP}/no-deck.key", DECK_AIVA_LOCATION_SECRET_FILE=f"{TMP}/no-location.secret")
 
 BIN, LOG = Path(TMP, "bin"), Path(TMP, "log")
 TOKEN = "sk-ant-oat01-" + "Ab3_-" * 12 + "Zz9" * 12  # printed across two lines by the fake setup-token
@@ -82,20 +76,11 @@ def accounts_json(cfg):
             {"name": "spare", "auth": "token", "email": "spare@example.com", "config_dir": None, "token": True},
             {"name": "work", "auth": "token", "email": None, "config_dir": None, "token": False}]
 
-def serve():
-    s = ThreadingHTTPServer(("127.0.0.1", 0), server.H); threading.Thread(target=s.serve_forever, daemon=True).start(); return s
-
-_SAVED = {}
-def setUpModule():
-    BIN.mkdir(); LOG.mkdir()
-    o = {"TMUX_SOCKS": ["deckconntest"], "TMUXDIR": Path(TMP) / f"tmux-{os.getuid()}", "launchd_run": lambda *a, **k: None, "AUTH_SOCK": SOCK, "AUTH_TICK": 0.1,
-         "AIVA_SOCK": os.environ["DECK_AIVA_SOCKET"], "AIVA_KEY": Path(os.environ["DECK_AIVA_KEY"]), "AIVA_LOC_SECRET": Path(os.environ["DECK_AIVA_LOCATION_SECRET_FILE"]),
-         "UPL": Path(TMP, "uploads"), "PUSH_FILE": Path(TMP, "push.json"), "RMIR": Path(TMP, "remote"), "FOLDERS": Path(TMP),
-         "ENGINES": {"claude": (script("claude", CLAUDE), "Claude", ""), "rotate": (script("rclaude", RCLAUDE), "Claude Rotate", ""), "codex": (script("codex", CODEX), "Codex", "")}}
-    _SAVED.update({k: getattr(server, k) for k in o}); [setattr(server, k, v) for k, v in o.items()]
-def tearDownModule():
-    for s in (SOCK, "deckconntest"): subprocess.run(["tmux", "-L", s, "kill-server"], capture_output=True)
-    [setattr(server, k, v) for k, v in _SAVED.items()]
+BIN.mkdir(); LOG.mkdir(); AUTH_SOCK0 = server.AUTH_SOCK  # the fake engines are written there now; the deck's own sign-in server name
+setUpModule, tearDownModule = pinned(server, dict(TMUX_SOCKS=["deckconntest"], TMUXDIR=Path(TMP) / f"tmux-{os.getuid()}", launchd_run=lambda *a, **k: None, AUTH_SOCK=SOCK, AUTH_TICK=0.1,
+    AIVA_SOCK=os.environ["DECK_AIVA_SOCKET"], AIVA_KEY=Path(os.environ["DECK_AIVA_KEY"]), AIVA_LOC_SECRET=Path(os.environ["DECK_AIVA_LOCATION_SECRET_FILE"]), UPL=Path(TMP, "uploads"), PUSH_FILE=Path(TMP, "push.json"), RMIR=Path(TMP, "remote"), FOLDERS=Path(TMP),
+    ENGINES={"claude": (script("claude", CLAUDE), "Claude", ""), "rotate": (script("rclaude", RCLAUDE), "Claude Rotate", ""), "codex": (script("codex", CODEX), "Codex", "")}),
+    after=lambda: [subprocess.run(["tmux", "-L", s, "kill-server"], capture_output=True) for s in (SOCK, "deckconntest")])
 
 class Base(unittest.TestCase):
     @classmethod
@@ -320,7 +305,7 @@ class Runner(Base):
         self.assertNotIn(SOCK, server.sockets())
         subprocess.run(["tmux", "-L", "deck-auth-9999", "new-session", "-d", "sleep 30"]); self.addCleanup(subprocess.run, ["tmux", "-L", "deck-auth-9999", "kill-server"])
         self.assertNotIn("deck-auth-9999", server.sockets())  # another deck's sign-ins neither
-        self.assertRegex(_SAVED["AUTH_SOCK"], r"^deck-auth-\d+$")  # one per deck, so one deck's start-up can't kill another's
+        self.assertRegex(AUTH_SOCK0, r"^deck-auth-\d+$")  # one per deck, so one deck's start-up can't kill another's
         self.assertFalse(any(s["engine"] == "codex" for s in server._live_sessions()))
 
 class Codex(Base):

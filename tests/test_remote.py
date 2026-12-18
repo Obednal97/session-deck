@@ -3,16 +3,13 @@ import http.client, json, os, shlex, subprocess, sys, tempfile, threading, time,
 from unittest import mock
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, pinned, until, serve
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json", DECK_TMUX_SOCKET="decktest", DECK_SHOW_TEST="1", DECK_SSH_CM=f"{TMP}/cm",
-                  DECK_SSH_BIN=str(Path(__file__).resolve().parent / "fake_ssh_run.sh"))
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
+server = boot(TMP, "decktest", DECK_SSH_CM=f"{TMP}/cm", DECK_SSH_BIN=str(Path(__file__).resolve().parent / "fake_ssh_run.sh"))
 # another test module may have imported server first, with its own settings: never let these tests reach the real tmux servers, ssh or ~/.claude
 PINS = dict(TMUX_SOCKS=["decktest"], SSH_BIN=os.environ["DECK_SSH_BIN"], SSH_CM=Path(os.environ["DECK_SSH_CM"]), SSH_HOSTS=Path(os.environ["DECK_SSH_HOSTS"]),
             RMIR=Path(TMP) / "remote", PROJ=Path(TMP) / "projects", UPL=Path(TMP) / "uploads")
-from tests.pins import pinned
 setUpModule, tearDownModule = pinned(server, PINS)
 
 def guard():  # a real check, not assert (python -O drops those): never run against the real tmux servers or ssh
@@ -232,13 +229,6 @@ class Mirror(unittest.TestCase):
         server.ssh_host_delete(self.hid)
         self.assertFalse((server.RMIR / self.hid).exists())
 
-def until(fn, secs=5):
-    end = time.time() + secs
-    while time.time() < end:
-        v = fn()
-        if v: return v
-        time.sleep(0.1)
-    return fn()
 
 TMUX_SHIM = """#!/bin/sh
 for a in "$@"; do printf '%s\\n' "$a"; done >> "$HOME/tmux.log"; echo >> "$HOME/tmux.log"
@@ -261,8 +251,8 @@ class Chats(unittest.TestCase):
         server.sockets = lambda: ["decktest"]  # tmux options are written here: never on the real servers' sessions
         os.environ.pop("CLAUDE_CONFIG_DIR", None)
         T("kill-server")
-        cls.srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H); cls.srv.daemon_threads = True
-        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.srv = serve()
+        
     @classmethod
     def tearDownClass(cls):
         cls.srv.shutdown(); cls.srv.server_close()

@@ -2,14 +2,11 @@
 import http.client, json, os, signal, subprocess, sys, tempfile, threading, time, unittest, urllib.parse
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, pinned, until, serve
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json", DECK_TMUX_SOCKET="decktest", DECK_SHOW_TEST="1", DECK_SSH_CM=f"{TMP}/cm",
-                  DECK_SSH_BIN=str(Path(__file__).resolve().parent / "fake_ssh.sh"), FAKE_SSH_MASTER=f"{TMP}/master", FAKE_SSH_JUMP=f"{TMP}/jump")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
+server = boot(TMP, "decktest", DECK_SSH_CM=f"{TMP}/cm", DECK_SSH_BIN=str(Path(__file__).resolve().parent / "fake_ssh.sh"), FAKE_SSH_MASTER=f"{TMP}/master", FAKE_SSH_JUMP=f"{TMP}/jump")
 # another test module may have imported server first, with its own settings: never let these tests reach the real tmux servers or ssh
-from tests.pins import pinned
 setUpModule, tearDownModule = pinned(server, dict(TMUX_SOCKS=["decktest"], SSH_BIN=os.environ["DECK_SSH_BIN"], SSH_CM=Path(os.environ["DECK_SSH_CM"]), SSH_HOSTS=Path(os.environ["DECK_SSH_HOSTS"]),
     sockets=lambda: ["decktest"]))  # remote chats write tmux options on SSH terminals: only ever this test server's
 
@@ -120,13 +117,6 @@ class Vault(unittest.TestCase):
         k = server.vault_key(L()); self.assertEqual(len(k), 43); self.assertEqual(k, server.vault_key(L()))
         self.assertEqual(server.SEC["ssh_vk"], k)
 
-def until(fn, secs=5):
-    end = time.time() + secs
-    while time.time() < end:
-        v = fn()
-        if v: return v
-        time.sleep(0.1)
-    return fn()
 
 class Conns(unittest.TestCase):
     @classmethod
@@ -134,8 +124,8 @@ class Conns(unittest.TestCase):
         guard()
         subprocess.run(["tmux", "-L", "decktest", "kill-server"], capture_output=True)
         server._socks.pop("decktest", None)
-        cls.srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H); cls.srv.daemon_threads = True
-        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.srv = serve()
+        
     @classmethod
     def tearDownClass(cls):
         cls.srv.shutdown(); cls.srv.server_close()
@@ -316,8 +306,8 @@ class Remote(unittest.TestCase):
         cls.home = Path(tempfile.mkdtemp()); os.environ.update(FAKE_SSH_HOME=str(cls.home), FAKE_SSH_DOWN=f"{TMP}/down", FAKE_SSH_NOKEY=f"{TMP}/nokey")
         server.SSH_BIN, server.SSH_KEY, server.KNOWN_HOSTS = str(Path(__file__).resolve().parent / "fake_ssh_run.sh"), Path(TMP) / "mackey" / "id_ed25519", Path(TMP) / "known_hosts"
         subprocess.run(["tmux", "-L", "decktest", "kill-server"], capture_output=True); server._socks.pop("decktest", None)
-        cls.srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H); cls.srv.daemon_threads = True
-        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.srv = serve()
+        
     @classmethod
     def tearDownClass(cls):
         cls.srv.shutdown(); cls.srv.server_close()

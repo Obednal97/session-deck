@@ -1,24 +1,12 @@
 """codex_usage(): Codex's rate limits from its newest rollout file."""
-import json, os, shutil, subprocess, sys, tempfile, time, unittest
-from http.server import ThreadingHTTPServer
-from http.server import BaseHTTPRequestHandler
+import json, os, shutil, sys, tempfile, time, unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, sandbox
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_TMUX_SOCKET="deckaivatest", DECK_SHOW_TEST="1", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude",
-                  DECK_AIVA_SOCKET=f"{TMP}/no-aiva.sock", DECK_AIVA_KEY=f"{TMP}/no-deck.key", DECK_AIVA_LOCATION_SECRET_FILE=f"{TMP}/no-location.secret",
-                  DECK_FOLDERS=TMP, DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json")
-for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
-# Never the real tmux servers or the real Aiva, even if another module imported server first: a chat a test starts (a Siri key that
-# passed, /api/new) is `cat` in a throwaway tmux server under TMP, started from here, never through launchd.
-server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
-from tests.pins import pinned
-setUpModule, tearDownModule = pinned(server, dict(TMUX_SOCKS=["deckaivatest"], TMUXDIR=Path(TMP) / f"tmux-{os.getuid()}", launchd_run=lambda *a, **k: None,
-    AIVA_SOCK=os.environ["DECK_AIVA_SOCKET"], AIVA_KEY=Path(os.environ["DECK_AIVA_KEY"]), AIVA_LOC_SECRET=Path(os.environ["DECK_AIVA_LOCATION_SECRET_FILE"]),
-    UPL=Path(TMP, "uploads"), PUSH_FILE=Path(TMP, "push.json"), RMIR=Path(TMP, "remote"), FOLDERS=Path(TMP)), after=lambda: subprocess.run(["tmux", "-L", "deckaivatest", "kill-server"], capture_output=True))
+server = boot(TMP, "deckaivatest", DECK_AIVA_SOCKET=f"{TMP}/no-aiva.sock", DECK_AIVA_KEY=f"{TMP}/no-deck.key", DECK_AIVA_LOCATION_SECRET_FILE=f"{TMP}/no-location.secret")
+setUpModule, tearDownModule = sandbox(server, TMP, "deckaivatest", AIVA_SOCK=os.environ["DECK_AIVA_SOCKET"], AIVA_KEY=Path(os.environ["DECK_AIVA_KEY"]), AIVA_LOC_SECRET=Path(os.environ["DECK_AIVA_LOCATION_SECRET_FILE"]), FOLDERS=Path(TMP))
 
 
 def rollout(day, primary, secondary, p_reset=None, mtime=None):

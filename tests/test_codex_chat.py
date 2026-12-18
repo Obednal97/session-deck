@@ -1,19 +1,13 @@
 """Codex chats in the chat view: items from Codex's rollout files, the pane's own rollout, and its approval menus read off the screen."""
-import json, os, subprocess, sys, tempfile, time, unittest
+import json, os, sys, tempfile, time, unittest
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, sandbox, serve
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_TMUX_SOCKET="deckcodextest", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude", DECK_FOLDERS=TMP)
-for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
-server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
-from tests.pins import pinned
-setUpModule, tearDownModule = pinned(server, dict(TMUX_SOCKS=["deckcodextest"], TMUXDIR=Path(TMP) / f"tmux-{os.getuid()}", launchd_run=lambda *a, **k: None,
-    PROJ=Path(TMP, "projects"), CATCHUP_DIR=Path(TMP, "catchup"), UPL=Path(TMP, "uploads"), PUSH_FILE=Path(TMP, "push.json"), RMIR=Path(TMP, "remote")),
-    after=lambda: subprocess.run(["tmux", "-L", "deckcodextest", "kill-server"], capture_output=True))
+server = boot(TMP, "deckcodextest")
+setUpModule, tearDownModule = sandbox(server, TMP, "deckcodextest", PROJ=Path(TMP, "projects"), CATCHUP_DIR=Path(TMP, "catchup"))
 
 CH = Path(TMP, "codex")
 SID = "01a20000-0000-7000-8000-000000000001"
@@ -331,14 +325,14 @@ class Menus(unittest.TestCase):
 
 class Choose(unittest.TestCase):
     def test_the_detail_must_match_and_an_approval_gets_its_own_key(self):
-        import http.client, threading
+        import http.client
         names = ("valid_pane", "remote_chats", "screen", "tm", "TOK")
         old, sent = {k: getattr(server, k) for k in names}, []
         m = server.codex_menu(APPROVE)
         server.valid_pane, server.remote_chats, server.screen, server.TOK = lambda p: True, lambda: [], lambda p: {"menu": m}, "cx-test"
         server.tm = lambda *a, **k: sent.append(a[-1]) or ""
-        srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H); srv.daemon_threads = True
-        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        srv = serve()
+        
         def post(**b):
             c = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=15)
             c.request("POST", "/api/choose", json.dumps({"pane": "t.1", "question": m["question"], "labels": [o["label"] for o in m["options"]], **b}),

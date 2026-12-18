@@ -3,10 +3,11 @@ lacks Full Disk Access, and a privacy prompt nobody sees can freeze one. Runs a 
 import os, plistlib, subprocess, sys, tempfile, time, unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import helpers  # noqa: F401 -- drops the settings a deck chat inherits, before the setdefault below
 TMP = tempfile.mkdtemp()
 for _k, _v in dict(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
                   DECK_TMUX_SOCKET="deckfdatest", DECK_SHOW_TEST="1").items(): os.environ.setdefault(_k, _v)  # never over another test module's settings
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import server
 
 SOCK, TCC = "deckfdatest", "/Library/Application Support/com.apple.TCC/TCC.db"

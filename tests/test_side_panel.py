@@ -2,16 +2,13 @@
 while it was open went into the panel as another side question: never saved to the transcript, so the deck showed the
 message as queued for good while Claude answered it in the panel. The deck now hands the keyboard back to the main prompt
 first (ctrl+x tab), leaving the panel and its answers open."""
-import json, os, sys, tempfile, unittest
+import json, sys, tempfile, unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_TMUX_SOCKET="decksidetest", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude", DECK_FOLDERS=TMP)
-for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
-server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")
+server = boot(TMP, "decksidetest")
 from test_edit_resend import Term
 
 W = 88  # the chat's column; the panel is drawn to its right after a │ (Claude Code 2.1.352)

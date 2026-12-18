@@ -3,26 +3,16 @@ import base64, io, json, os, resource, socket, struct, subprocess, sys, tempfile
 from pathlib import Path
 from unittest import mock
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, pinned, until, serve
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_SSH_HOSTS=f"{TMP}/ssh-hosts.json", DECK_TMUX_SOCKET="decktest", DECK_SHOW_TEST="1", DECK_SSH_CM=f"{TMP}/cm",
-                  DECK_SSH_BIN=str(Path(__file__).resolve().parent / "fake_ssh.sh"), FAKE_SSH_MASTER=f"{TMP}/master")
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
+server = boot(TMP, "decktest", DECK_SSH_CM=f"{TMP}/cm", DECK_SSH_BIN=str(Path(__file__).resolve().parent / "fake_ssh.sh"), FAKE_SSH_MASTER=f"{TMP}/master")
 # another test module may have imported server first, with its own settings: never let these tests reach the real tmux servers or ssh
-from tests.pins import pinned
 setUpModule, tearDownModule = pinned(server, dict(TMUX_SOCKS=["decktest"], SSH_BIN=os.environ["DECK_SSH_BIN"], SSH_CM=Path(os.environ["DECK_SSH_CM"]), SSH_HOSTS=Path(os.environ["DECK_SSH_HOSTS"]),
     sockets=lambda: ["decktest"]))  # remote chats write tmux options on SSH terminals: only ever this test server's
 
 def T(*a): return subprocess.run(["tmux", "-L", "decktest", *a], capture_output=True, text=True).stdout.strip()
 
-def until(fn, wait=5):
-    end = time.time() + wait
-    while time.time() < end:
-        v = fn()
-        if v: return v
-        time.sleep(0.05)
-    return fn()
 
 def frame(op, data, fin=True):
     """A client frame: always masked."""
@@ -68,8 +58,8 @@ class Bridge(unittest.TestCase):
         T("kill-server"); server._socks.pop("decktest", None)
         T("new-session", "-d", "-s", "ssh-zz-1", "-x", "80", "-y", "24", "cat", ";", "set-option", "-t", "=ssh-zz-1:", "@deck_ssh", "zz", ";", "set-option", "-t", "=ssh-zz-1:", "status", "off")
         cls.pane = "decktest." + T("display", "-p", "-t", "=ssh-zz-1:", "#{pane_id}")[1:]
-        cls.srv = server.ThreadingHTTPServer(("127.0.0.1", 0), server.H); cls.srv.daemon_threads = True
-        threading.Thread(target=cls.srv.serve_forever, daemon=True).start()
+        cls.srv = serve()
+        
     @classmethod
     def tearDownClass(cls):
         cls.srv.shutdown(); cls.srv.server_close()

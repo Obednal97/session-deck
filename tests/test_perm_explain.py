@@ -1,14 +1,11 @@
 """Permission prompts: the technical detail is read off the screen, and Haiku (a fake `claude -p` here) explains it in plain English."""
-import json, os, sys, tempfile, time, unittest
+import json, sys, tempfile, time, unittest
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from helpers import boot, until
 TMP = tempfile.mkdtemp()
-os.environ.update(DECK_SECRETS=TMP, DECK_STORE=f"{TMP}/passkeys.json", DECK_PREFS=f"{TMP}/prefs.json", DECK_RP_ID="localhost", DECK_TS_USER="me@example.com",
-                  DECK_TMUX_SOCKET="deckpermtest", DECK_DRYRUN="1", TMUX_TMPDIR=TMP, CLAUDE_CONFIG_DIR=f"{TMP}/claude", DECK_FOLDERS=TMP)
-for _k in ("TMUX", "TMUX_PANE"): os.environ.pop(_k, None)
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-import server
-server.UPL, server.PUSH_FILE, server.RMIR = Path(TMP, "uploads"), Path(TMP, "push.json"), Path(TMP, "remote")  # never the live deck's
+server = boot(TMP, "deckpermtest")
 
 RULE, DASH = "─" * 80, "╌" * 80
 SCREEN = f"""⏺ Deleting the old folder and setting up git
@@ -57,7 +54,7 @@ class PermExplain(unittest.TestCase):
     def test_bad_answer_or_wrong_count_is_dropped(self):
         server.CATCHUP_CMD = ["/bin/sh", "-c", "cat >/dev/null; printf '%s' '{\"what\": \"x\", \"options\": [\"only one\"]}'"]
         m = server.parse_menu(SCREEN); server.perm_plain(m)
-        for _ in range(30): time.sleep(0.1)
+        self.assertTrue(until(lambda: any(isinstance(v, float) for v in server.PERM_PLAIN.values())))  # dropped (a retry time), not still running
         self.assertIsNone(server.perm_plain(m))
 
     def test_never_waits_on_the_catch_up(self):
