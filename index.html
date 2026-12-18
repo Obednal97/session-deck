@@ -722,7 +722,7 @@ function bpDraw(){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1],las
  const qa=(q,a)=>`<div class=u>${esc(q)}</div>`+a;
  const h=(v?v.items.map(i=>qa(i.q,`<div class=a>${i.a?md(i.a):'<span class=bpw>No answer. Ask again, or look in the terminal.</span>'}</div>`)).join(''):'')+
   BT.pend.filter(p=>p.id?p.id==v?.id:last).map(p=>qa(p.q,`<div class="a bpw">${Date.now()-p.at>(p.id?9e5:18e4)?'No answer yet. Check the terminal.':p.id?'Working in the background… Subagents shows its progress.':'Answering…'}</div>`)).join('');
- const L=v&&v.items[v.items.length-1],act=L&&L.a&&!BT.pend.some(p=>p.id?p.id==v.id:last)?`<div class=bpx><button type=button class=chip data-x=send title="Send this question and answer to the chat">Send to chat</button><button type=button class=chip data-x=fork title="A background agent follows this up, with full tools">Fork</button></div>`:'';
+ const L=v&&v.items[v.items.length-1],act=L&&L.a&&!BT.pend.some(p=>p.id?p.id==v.id:last)?`<div class=bpx><button type=button class=chip data-x=copy title="Copy this answer to this device">Copy</button><button type=button class=chip data-x=send title="Send this question and answer to the chat">Send to chat</button><button type=button class=chip data-x=fork title="A background agent follows this up, with full tools">Fork</button></div>`:'';
  const l=$('bpl'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;l.innerHTML=h?h+act:'<div class=none>Ask about this chat. Claude carries on with its work, and the question shows in the terminal\'s side panel too.</div>';if(end)l.scrollTop=l.scrollHeight}
 async function bpLoad(){if(!bOpen||!btOk())return;const me=cur;BT.t=Date.now();let d;try{d=await api('/api/btw/'+me.session+'?pane='+encodeURIComponent(me.pane)+hq('&'))}catch(e){return}if(cur!==me||!bOpen)return;BT.chats=d.chats||[];BT.panel=d.panel;bpDraw()}
 function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');if(!matchMedia('(min-width:1000px)').matches)$('scrim').classList.add('on');bpLoad();setTimeout(()=>$('bpa').focus(),50)}
@@ -735,7 +735,7 @@ async function bpClose(){if(!btOk())return bpHide();if(!BT.chats.length&&!BT.pan
  catch(e){toast(e.reason||'Couldn\'t close the side questions.')}finally{$('bpx').disabled=false}}
 $('btb').onclick=()=>bOpen?bpHide():bpShow();$('bpx').onclick=bpClose;$('bpn').onclick=()=>sq($('bpa').value)?bpAsk(1):($('bpa').focus(),toast('Type the question, then tap + to start a new side chat.'));
 $('bpf').onsubmit=e=>{e.preventDefault();bpAsk()};$('bpa').onkeydown=e=>{if(e.key=='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();bpAsk()}};
-async function bpAct(x,b){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1];if(!v||!btOk()||BT.busy)return;BT.busy=1;b.disabled=true;
+async function bpAct(x,b){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1];if(v&&x=='copy')return copyText(v.items[v.items.length-1].a||'');if(!v||!btOk()||BT.busy)return;BT.busy=1;b.disabled=true;
  try{await api('/api/btw/act',{pane:cur.pane,action:x,idx:C.indexOf(v),n:C.length},3e4);
   if(x=='fork')BT.pend.push({q:'Fork: '+sq(v.items[v.items.length-1].q),at:Date.now(),id:v.id});toast(x=='fork'?'Forked into a background agent':'Sent to the chat');bpDraw()}
  catch(e){toast(e.reason||'That didn\'t work.');b.disabled=false}finally{BT.busy=0}}
