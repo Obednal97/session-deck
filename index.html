@@ -59,7 +59,7 @@ textarea{flex:1;min-width:0;resize:none;background:var(--r);border:0;color:var(-
 .grp{padding:10px 16px 6px;display:flex;align-items:center;gap:8px;color:var(--m);font:600 11px ui-monospace,monospace;text-transform:uppercase;letter-spacing:.05em;background:var(--bg);position:sticky;top:0;border:0;width:100%;text-align:left}
 .grp span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .sheet input,.sheet select{width:100%;background:var(--r);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px;font:inherit}
-.sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;z-index:5}
+.sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;z-index:50}/* sheets, toast, viewer and lock sit over the split view's layers (29 to 40) */
 .sheet[hidden]{display:none}
 #sbody>*{flex-shrink:0}/* a long sheet scrolls; without this its fields get squashed to fit instead */
 .sheet>div{background:var(--s);width:100%;max-height:88%;overflow:hidden;border-radius:18px 18px 0 0;padding:16px 16px 0;display:flex;flex-direction:column;gap:12px}
@@ -141,10 +141,9 @@ body{position:fixed;left:0;right:0;top:0;height:100%;overscroll-behavior:none}
 
 .tgh{display:block;width:100%;text-align:left;border:0;background:none;padding:9px 12px;font:12px ui-monospace,monospace;color:var(--m)}
 .tgh b{color:var(--fg);font-weight:600}.tgh span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
-.tgh::before{content:"\25B8  ";color:var(--m)}.tg:has(.tgb:not([hidden])) .tgh::before{content:"\25BE  "}
 .tgb{display:flex;flex-direction:column;gap:6px;padding:0 8px 8px}
 /* tool calls hidden (Settings): each run of calls is one thin centred line; tap it to show them */
-.tgx{border:0;background:none;border-radius:8px}.tgx>.tgh{padding:8px 0;border-radius:8px}.tgx>.tgh::before{content:""!important;display:block;width:94%;margin:0 auto;height:1px;background:var(--l)}.tgx>.tgb{padding:4px 0 0}
+.tgx{border:0;background:none;border-radius:8px}.tgx>.tgh{padding:8px 0;border-radius:8px}.tgx>.tgh::before{content:"";display:block;width:94%;margin:0 auto;height:1px;background:var(--l)}.tgx>.tgb{padding:4px 0 0}
 .chat>.sub{width:auto;align-self:flex-start;border:1px solid var(--l);border-radius:10px}
 html{overscroll-behavior:none;height:100%;overflow:hidden}header{touch-action:none}
 .status{width:100%;box-sizing:border-box;min-width:0;border:0;background:var(--bg);text-align:left;color:var(--m)}.status.on{color:var(--o)}
@@ -264,7 +263,7 @@ small .tl{display:inline-grid;vertical-align:-3px;width:16px;height:16px;border-
 .sfail{color:#e5484d}.wlog{margin:6px 0 0;padding:8px 10px;border-radius:8px;background:var(--r);font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:40vh;overflow:auto}.pr[hidden]{display:none}small>.pr{margin-right:7px;vertical-align:1px}.pr.pending{--pc:light-dark(#a35008,#f0b25e)}.pr.failing{--pc:light-dark(#d23a3f,#ff7a7f)}.pr.passing{--pc:var(--g)}.pr.merged{--pc:light-dark(#7a52d6,#b79bff)}.pr.closed,.pr.draft{--pc:var(--m)}
 .lvp{flex:none;font:600 11.5px system-ui,sans-serif;font-style:normal;padding:3px 9px;border-radius:99px;background:color-mix(in srgb,var(--g) 18%,transparent);color:var(--g)}
 .crow .pill{margin:0 6px 0 0;padding:0 6px;font-size:10px}
-.dback{border:0;background:none;color:var(--c);padding:6px 4px;font-size:15px}
+.dback{border:0;background:none;color:var(--c);padding:6px 4px;font-size:15px}.sheet .dback{padding:0;text-align:left}
 .ph{display:flex;align-items:center;gap:12px;padding:4px 4px 2px}.ph h3{margin:0;font-size:20px}.ph small{color:var(--m);font-size:12.5px}
 .none{padding:12px;color:var(--m);font-size:13.5px}
 .pnew{display:block;margin:14px 0 4px;border:0;background:color-mix(in srgb,var(--c) 14%,transparent);border-radius:12px;padding:11px 12px;color:var(--c);font-weight:600;width:100%;text-align:center}
@@ -283,7 +282,7 @@ main.lt{-webkit-mask-image:none;mask-image:none;overflow:hidden;display:flex;fle
 .agw{grid-column:1/-1;font:14px system-ui,sans-serif}.sub2{color:var(--m);margin-top:-8px}.more2 summary{color:var(--c);cursor:pointer;margin-bottom:8px}
 .u{white-space:normal}.u p{margin:.35em 0}.u>:first-child{margin-top:0}.u>:last-child{margin-bottom:0}.u code{font:13px ui-monospace,monospace;background:rgba(0,0,0,.15);border-radius:4px;padding:1px 4px}.u pre{white-space:pre;overflow-x:auto;background:rgba(0,0,0,.15);border-radius:8px;padding:6px 8px}.u pre code{background:none;padding:0}.u a{color:inherit}.u ul,.u ol{padding-left:20px;margin:.35em 0}.u h1,.u h2,.u h3{font-size:15px;margin:.4em 0}
 pre a,.cmdout a{color:var(--c)}
-.toast{position:fixed;left:16px;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:6;background:var(--fg);color:var(--bg);border-radius:12px;padding:10px 14px;font-size:14px;text-align:center}
+.toast{position:fixed;left:16px;right:16px;bottom:calc(84px + env(safe-area-inset-bottom));z-index:55;background:var(--fg);color:var(--bg);border-radius:12px;padding:10px 14px;font-size:14px;text-align:center}
 .toast.recovery{top:calc(64px + env(safe-area-inset-top));bottom:auto;pointer-events:none}
 .art{display:flex!important;align-items:center;gap:12px;margin:6px 0;padding:10px 12px;border:1px solid var(--l);border-radius:14px;background:var(--s);color:var(--fg)!important;text-decoration:none;max-width:420px}.art span{flex:1;min-width:0}.art b{display:block;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.art small{display:block;color:var(--m);font-size:12.5px}.art em{font-style:normal;font-size:13px;font-weight:600;color:var(--c);padding:5px 12px;border-radius:99px;background:var(--r)}.arti{flex:none;width:36px;height:36px;border-radius:10px;display:grid;place-items:center;background:color-mix(in srgb,var(--c) 18%,transparent);color:var(--c)}.arti svg{width:20px;height:20px}
 .kbar{display:flex;gap:6px;overflow-x:auto;margin-bottom:8px;scrollbar-width:none}.kbar::-webkit-scrollbar{display:none}
@@ -335,7 +334,7 @@ pre a,.cmdout a{color:var(--c)}
 @media(min-width:1000px){body.bpo{padding-right:380px}.drawer.bp{width:380px;box-shadow:none!important}}
 .agc2{padding:4px 8px}.agc2 .agr{border-bottom:0}
 .sab{position:relative;margin-right:2px}.sbn{position:absolute;top:-3px;right:-7px;min-width:16px;height:16px;padding:0 4px;border-radius:8px;background:var(--g);color:#0e1118;font:700 10.5px/16px system-ui,sans-serif;text-align:center}
-.lbx{position:fixed;inset:0;z-index:20;background:rgba(0,0,0,.82);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;opacity:0;transition:opacity .18s;cursor:zoom-out;padding:24px}.lbx.on{opacity:1}.avfile{background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
+.lbx{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.82);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;opacity:0;transition:opacity .18s;cursor:zoom-out;padding:24px}.lbx.on{opacity:1}.avfile{background:none;border:0;padding:0;font:inherit;color:inherit;text-decoration:underline;cursor:pointer}
 .lbx img{max-width:100%;max-height:calc(100% - 30px);object-fit:contain;border-radius:8px;box-shadow:0 10px 40px rgba(0,0,0,.5);transform:scale(.96);transition:transform .22s var(--ez,ease)}.lbx.on img{transform:none}.lbx small{color:#ddd;font-size:13px}
 #main img{cursor:zoom-in}
 .empty{height:100%;display:flex;flex-direction:column;justify-content:center;gap:10px;padding:24px;max-width:360px;margin:auto;text-align:center;color:var(--m)}
@@ -446,7 +445,7 @@ body.drop::after{content:'Drop to attach';position:fixed;inset:8px;z-index:60;di
 .fch{display:flex;gap:8px;align-items:center;background:rgba(0,0,0,.15);border-radius:10px;padding:6px 10px;margin-top:6px;font-size:13px}.fch svg{width:18px;height:18px;flex:none}.fch b{font-weight:600;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fch small{opacity:.75;flex:none}
 .chat>img.user{align-self:flex-end;max-width:75%}
 .fch.out{background:var(--s);border:1px solid var(--l);max-width:420px;margin:6px 0}.fch.out b{flex:1}.fch.out a{flex:none;font-weight:600;text-decoration:none;color:var(--c);padding:4px 11px;border-radius:99px;background:var(--r)}.fch.out+.fch.out{margin-top:0}
-.lock{position:fixed;inset:0;z-index:7;background:var(--bg);display:flex;padding-top:env(safe-area-inset-top)}.lock h2{color:var(--fg);margin:0}
+.lock{position:fixed;inset:0;z-index:70;background:var(--bg);display:flex;padding-top:env(safe-area-inset-top)}.lock h2{color:var(--fg);margin:0}
 .lock input{width:100%;background:var(--r);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px;font:inherit}.lock .enr{display:flex;flex-direction:column;gap:10px}
 .pkr{display:flex;align-items:center;gap:10px;border-bottom:1px solid var(--l);padding:8px 0}.pkr span{flex:1;min-width:0}.pkr b{display:block;font-weight:500}.pkr small{color:var(--m);font-size:12.5px}
 .bgp{display:flex;flex-direction:column;gap:6px}.bgp .sub2{margin:-4px 0 0;font-size:12.5px}.bgp .pick small{white-space:normal}
@@ -555,7 +554,7 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 .a>.who{display:block;font-size:12px;font-weight:600;color:var(--m);margin-bottom:2px}.chat>.pga{align-self:flex-start;width:min(100%,320px);margin-top:-4px}.chat>.avn{align-self:flex-start;margin-top:-4px}.chat>.pgo{align-self:flex-start;width:min(100%,320px);margin-top:-4px}.pgo{display:grid;grid-template-columns:1fr 1fr;gap:8px}.pgo>small{grid-column:1/-1;color:var(--m);font-size:12.5px}.pgo .pick{text-align:center}
 .a :is(h4,h5,h6){font-size:15px;margin:.8em 0 .3em}.a h6{color:var(--m)}.a blockquote{margin:.6em 0;padding:0 0 0 12px;border-left:3px solid var(--l);color:var(--m)}.a hr{border:0;border-top:1px solid var(--l);margin:1em 0}.a h3{font-size:16px}.sr{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}.a table.sr{overflow:hidden}/* not a scroller like .a table: Chrome gives a scroller a Tab stop */
 /* the QuickBooks robot check (#qbo-signin): over the Aiva chat, under the lock; outline, not border, so a tap's fractions are of the picture itself */
-.rc{z-index:5;flex-direction:column;gap:10px;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px);overflow-y:auto}.rc>*{width:100%;max-width:560px;margin:0 auto}
+.rc{z-index:50;flex-direction:column;gap:10px;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px);overflow-y:auto}.rc>*{width:100%;max-width:560px;margin:0 auto}
 .rch{display:flex;align-items:center;gap:10px}.rch h2{flex:1;font-size:17px}.rch .pick{width:auto;flex:none}.rc small{color:var(--m)}.rcm{font-weight:600}.rcm:empty{display:none}.rc p{margin:0}.rcw{display:flex;flex-direction:column;gap:10px}
 .rc img{display:block;width:100%;height:auto;border-radius:10px;outline:1px solid var(--l);cursor:crosshair;touch-action:manipulation}.rc img:not([src]){aspect-ratio:4/3;background:var(--r)}
 .rcr{display:flex;gap:8px}.rcr input{flex:1;min-width:0;background:var(--r);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px;font:inherit;font-size:16px}.rcr .pick{flex:1;text-align:center;width:auto}.rcr .go{padding:9px 16px}.rc a.go{display:block;text-align:center;text-decoration:none}
@@ -655,7 +654,8 @@ const ago=t=>{const m=Math.round((Date.now()/1000-t)/60);return m<2?'now':m<90?m
 const DEV=(()=>{const r=()=>Math.random().toString(36).slice(2,12)+Math.random().toString(36).slice(2,12);try{let d=localStorage.getItem('dev');if(!d)localStorage.setItem('dev',d=r());return d}catch(e){return r()}})();
 const DNAME=(()=>{const u=navigator.userAgent,os=/iPhone/.test(u)?'iPhone':/iPad/.test(u)?'iPad':/Android/.test(u)?'Android':/Mac/.test(u)?'Mac':/Windows/.test(u)?'Windows':'Linux',
  b=/Edg\//.test(u)?'Edge':/Firefox\//.test(u)?'Firefox':/Chrome\//.test(u)?'Chrome':'Safari',app=matchMedia('(display-mode: standalone)').matches||navigator.standalone;return os+' ('+b+(app?' app':'')+')'})();
-let CFG={home:'~',root:'~',engines:[]};// replaced by /api/config
+let CFG={home:'~',root:'~',engines:[]};// replaced by /api/config, which is asked again every 5 s until it answers
+const loadCfg=()=>api('/api/config').then(d=>{CFG=d},e=>{if(e.st!=null)setTimeout(loadCfg,5e3)});
 const rel=c=>c.replace(CFG.home+'/projects/','~/projects/').replace(CFG.home+'/','~/');
 let hist=[],nav={v:'root'},dOpen=false,dKey='';
 const proj0=c=>{const e=c.match(/^-Users-[^-]+-(?:projects|development)(?:-0-archive)?(?:-(.+))?$/);if(e)return e[1]||'projects';const m=c.match(/^\/Users\/[^/]+\/(?:projects|development)\/(?:0\.archive\/)?([^/]+)/);if(m)return m[1];if(/^\/Users\/[^/]+\/(projects|development)\/?$/.test(c))return'projects';return'Other'};  // home, /tmp and deleted tool worktrees are not projects
@@ -1179,8 +1179,8 @@ async function showInfo(){if(cur&&cur.ssh)return sshMenu();if(!cur||(!cur.sessio
 function lifeButtons(d){const p=cur.pane,id=cur.session,cwd=d.cwd||cur.cwd,t=cur.title,rh=RH(cur);// rh: a fork of a server's chat starts on that server
  sb.insertAdjacentHTML('beforeend',(id?'<button class=pick id=fkb style="text-align:center">Fork into a new chat</button>':'')+(p?wtBtns(p,cur.wt)+'<button class=pick id=endb style="text-align:center;color:#e5484d">End chat</button>':''));
  if(id)$('fkb').onclick=async()=>{let E;if(rh)try{E=(await rReady(rh)).engines}catch(e){if($('rcon'))hideSheet();return toast(e.reason||'Couldn\'t reach the server.')}
-  sb.innerHTML=`<button class=dback id=fback style="padding:0;text-align:left">‹ Chat info</button><h2>Fork into a new chat</h2><small class=sub2>A copy of “${esc(t||'this chat')}” with its own session ID, in ${esc(rh?rrel(rh,cwd):rel(cwd))}. The original stays as it is.</small>${engines(E,1)}<button class=go id=fgo>Start the fork</button>`;showSheet(1);
-  $('fback').onclick=showInfo;$('fgo').onclick=()=>launch(cwd,id,{fork:1,...rh&&{host:rh}})};
+  sb.innerHTML=`${bk('Chat info',showInfo)}<h2>Fork into a new chat</h2><small class=sub2>A copy of “${esc(t||'this chat')}” with its own session ID, in ${esc(rh?rrel(rh,cwd):rel(cwd))}. The original stays as it is.</small>${engines(E,1)}<button class=go id=fgo>Start the fork</button>`;showSheet(1);
+  $('fgo').onclick=()=>launch(cwd,id,{fork:1,...rh&&{host:rh}})};
  if(p){wtWire(p);twice($('endb'),'Tap again to end this chat',()=>endChat(p))}}
 // Merge into the base branch and Done, for a local chat only (a server's chats are not in live)
 const wtBtns=(p,wt)=>live.some(x=>x.pane==p)?(wt?`<button class=pick id=mgb style="text-align:center">Merge into ${esc(wt.base)}</button>`:'')+'<button class=pick id=dnb style="text-align:center">Done</button>':'';
@@ -1196,10 +1196,10 @@ async function endChat(p){const b=$('endb'),gone=()=>!chatOf(p),done=m=>{hideShe
   const s=chatOf(p);if(s.menu&&i>1){hideSheet();if(!cur||cur.pane!=p)open_(s);return toast('Claude asks before it exits. Answer below.')}}
  b.textContent='Still running: close window';twice(b,'Tap again to close the window',async()=>{b.onclick=null;await api('/api/end',{pane:p,kill:true});await list();done('Window closed')})}
 // t: a chat from the row menu {id, pane, title}; without it, the open chat (from Chat info)
-function renameStep(t){const row=t&&t.id!==undefined;if(!row)t={id:cur.session,pane:cur.pane,title:cur.title};sb.innerHTML=(row?'':'<button class=dback id=rback style="padding:0;text-align:left">‹ Chat info</button>')+`<h2>Rename</h2><input id=rn type=text value="${esc(t.title||'')}" autocomplete=off>
+function renameStep(t){const row=t&&t.id!==undefined;if(!row)t={id:cur.session,pane:cur.pane,title:cur.title};sb.innerHTML=(row?'':bk('Chat info',showInfo))+`<h2>Rename</h2><input id=rn type=text value="${esc(t.title||'')}" autocomplete=off>
  <label class=ck><input type=checkbox id=rcn checked> Claude session name</label>
  <label class=ck><input type=checkbox id=rt ${t.pane?'checked':'disabled'}> tmux window name${t.pane?'':' (only for live chats)'}</label>
- <button class=go id=rgo>Save</button>`;showSheet(1);if(!row)$('rback').onclick=showInfo;
+ <button class=go id=rgo>Save</button>`;showSheet(1);
  $('rgo').onclick=async()=>{const name=$('rn').value.trim();if(!name)return;let r;try{r=await api('/api/rename',{session:t.id||'',pane:t.pane||'',name,claude:$('rcn').checked,tmux:$('rt').checked})}catch(e){return toast(e.reason||'Couldn\'t rename the chat.')}
   if(r.done&&r.done.length){if(cur&&(t.id?cur.session==t.id:cur.pane==t.pane)){cur.title=name;$('title').textContent=name}hideSheet();if(row)list()}}}
 $('title').onclick=()=>cur&&showInfo();
@@ -1283,7 +1283,7 @@ function firstMessage(m){
 async function draw(){if(!cur)return;if(cur.aiva)return avPaint();const me=cur;
  if(term)return;if(!cur.session&&!cur.pend){firstMessage($('main'));if(!cur.ro)await list2()}
  else{const d=cur.session?await api(cur.agent?'/api/agent/'+cur.session+'/'+cur.agent+hq():'/api/session/'+cur.session+'?n='+(cur.n||60)+hq('&')).catch(e=>{if(e.st==404&&RH(me))return{items:[],none:1};throw e}):{items:[]},m=$('main'),atEnd=m.scrollHeight-m.scrollTop-m.clientHeight<80;// a new chat has no transcript until Claude saves the first message; show it meanwhile
-  if(cur!==me)return;if((d.none||!d.items?.length)&&!cur.pend&&!cur.agent){firstMessage(m);cur.key='';jumpUI();if(!cur.ro)await list2();return}/* a server's chat knows its session id before the transcript exists */if(cur.pend&&!cur.pend.s){const p=cur.pend.t.trim();if(Date.now()-cur.pend.at>6e5||(d.items||[]).slice(-15).some(x=>x.role=='user'&&(x.text||'').trim()==p))cur.pend=null}const key=JSON.stringify(d.items)+(cur.pend?cur.pend.t+cur.pend.s:'');if(key===cur.key&&cur.box&&m.contains(cur.box)){if(!cur.ro)await list2();return}
+  if(cur!==me||term)return;if((d.none||!d.items?.length)&&!cur.pend&&!cur.agent){firstMessage(m);cur.key='';jumpUI();if(!cur.ro)await list2();return}/* a server's chat knows its session id before the transcript exists */if(cur.pend&&!cur.pend.s){const p=cur.pend.t.trim();if(Date.now()-cur.pend.at>6e5||(d.items||[]).slice(-15).some(x=>x.role=='user'&&(x.text||'').trim()==p))cur.pend=null}const key=JSON.stringify(d.items)+(cur.pend?cur.pend.t+cur.pend.s:'');if(key===cur.key&&cur.box&&m.contains(cur.box)){if(!cur.ro)await list2();return}
   if(paint(m,render((d.items||[]).concat(cur.pend?[{kind:'pend',role:'user',text:cur.pend.t,s:cur.pend.s}]:[]),1),(d.items||[]).length>=(cur.n||60)&&!cur.agent,atEnd))cur.key=key;jumpUI()}
  if(cur===me&&!cur.ro&&!cur.agent){await list2()}}
 async function list2(){await list();if(!cur)return;const s=chatOf(cur.pane);if(!s)return;if(s.session&&s.session!==cur.session){cur.session=s.session;cur.key='';cur.n=0};if(!!s.unmatched!==!!cur.unmatched){cur.unmatched=s.unmatched;if(!cur.session&&!term)firstMessage($('main'))}
@@ -1417,7 +1417,7 @@ function recoverDraft(key,text,chat,reason){
 const inF=new Set();function tick(f){if(document.hidden||Date.now()<retryAt||inF.has(f))return;inF.add(f);Promise.resolve().then(f).catch(()=>{}).finally(()=>inF.delete(f))}
 const wake=()=>{if(document.hidden)return;retryAt=0;if(cur){tick(poll);tick(draw)}if(!cur||cur.ro)tick(list)};
 document.addEventListener('visibilitychange',wake);addEventListener('online',wake);
-addEventListener('unhandledrejection',e=>{const x=e.reason;if(x&&x.st!=null)toast(x.st&&x.st<502?'That didn\'t work (error '+x.st+').':'Can\'t reach the Mac right now. Try again in a moment.')});
+addEventListener('unhandledrejection',e=>{const x=e.reason;if(x&&(x.reason||x.st!=null))toast(x.reason||(x.st&&x.st<502?'That didn\'t work (error '+x.st+').':'Can\'t reach the Mac right now. Try again in a moment.'))});// a 409's reason too
 $('main').addEventListener('click',async e=>{if(e.target.id=='eo')return openMenu();if(e.target.closest('#en'))return newChat();if(e.target.id=='ov'){e.target.disabled=true;try{const p=(await api('/api/overseer',{},6e4)).pane;await list();visitSession(p)}catch(x){toast('Couldn’t start the overseer.')}e.target.disabled=false;return}if(e.target.classList.contains('now')){e.target.disabled=true;e.target.textContent='Sending…';await api('/api/key',{pane:cur.pane,key:'SendNow'});return setTimeout(draw,800)}if(e.target.id=='more'){cur.n=(cur.n||60)+100;cur.grew=1;return draw()}const sa=e.target.closest('.sub');if(sa)return openAgent(sa.dataset.agent,sa.dataset.desc);const gh=e.target.closest('.tgh');if(gh){const g=gh.parentNode,body=g.lastChild;body.hidden=!body.hidden;cur.og=cur.og||new Set();body.hidden?cur.og.delete(g.dataset.g):cur.og.add(g.dataset.g);if(!body.hidden)body.querySelectorAll('img[data-src]').forEach(loadImg);return}const b=e.target.closest('.t>button:not(.sub)');if(b)b.nextSibling.hidden=!b.nextSibling.hidden});
 $('sug').onclick=()=>{$('ta').value=$('sug').dataset.t;grow();$('sug').hidden=true;$('ta').focus()};
 /* images open large on click, tap or Space (like Quick Look); arrows step through the chat's images; Space, Esc or a click closes.
@@ -1441,7 +1441,7 @@ $('lbx').onclick=lbHide;
 window.lbKey=e=>{if($('lbx').hidden)return false;if(e.key=='Escape'||e.key==' '){e.preventDefault();e.stopPropagation();lbHide()}else if(e.key=='ArrowRight'||e.key=='ArrowLeft'){e.preventDefault();lbShow(lbL,lbI+(e.key=='ArrowRight'?1:-1))}return true};
 document.addEventListener('keydown',e=>{if(COL&&parent.lbKey?parent.lbKey(e):lbKey(e))return;// keys typed in a column reach the viewer in the outer window
  if(e.key==' '&&hovImg&&hovImg.src&&!/^(TEXTAREA|INPUT|SELECT)$/.test(document.activeElement.tagName)){e.preventDefault();lbFrom(hovImg)}},true);
-const imgCache={};async function loadImg(im){const u=im.dataset.src;if(!/^api\/img\//.test(u))return;if(!imgCache[u])imgCache[u]=fetch(u,{headers:{'X-Deck-Token':TOK}}).then(r=>r.ok?r.blob():null).then(b=>b&&URL.createObjectURL(b));const o=await imgCache[u];if(o)im.src=o}
+const imgCache={};async function loadImg(im){const u=im.dataset.src;if(!/^api\/img\//.test(u))return;const p=imgCache[u]??=fetch(u,{headers:{'X-Deck-Token':TOK}}).then(r=>r.ok?r.blob():null).then(b=>b&&URL.createObjectURL(b),()=>null),o=await p;if(o)im.src=o;else if(imgCache[u]===p)delete imgCache[u]}// a failed load is tried again next time
 /* diffs: lines start with ' ', '+', '-' or '@' (a note or a gap); '@@@ -a,b +c,d @@' starts a hunk and turns on the line number gutter */
 const HK=/^@@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
 const fullDiff={},dlines=(d,f='',gr='')=>{const L=d.split('\n'),H=L.map(l=>l.match(HK)),w=Math.max(0,...H.map(h=>h?String(Math.max(+h[1]+(+h[2]||0),+h[3]+(+h[4]||0))).length:0));let o=0,n=0,hk=0;
@@ -1476,12 +1476,13 @@ document.addEventListener('click',e=>{
  l.insertAdjacentHTML('afterend','<span class=rbox><textarea rows=2 placeholder="Comment on this line" aria-label="Comment on this line"></textarea><span><button class=rcan>Cancel</button><button class="rok go">Add</button></span></span>');
  l.nextElementSibling.querySelector('textarea').focus()});
 const ST={M:'modified',A:'added',D:'deleted',R:'renamed',C:'copied',U:'conflict',T:'type changed','?':'new, untracked'},stName=s=>(ST[(s.trim()||'?')[0]]||s)+(s[0]!=' '&&s[0]!='?'?', staged':'');
-const bk=t=>`<button class=dback id=cback style="padding:0;text-align:left">‹ ${t}</button>`;
-async function changesSheet(dir){const me=cur;sb.innerHTML=bk('Chat info')+'<h2>Changes</h2><div id=chw class=lbl>Loading…</div>';showSheet(dir==-1?-1:1);$('cback').onclick=showInfo;
+// a sub-page's back link: it may sit in the sheet's header (shHead moves it there), so one listener on the panel takes it
+let BK;const bk=(t,f)=>(BK=f,`<button class=dback>‹ ${t}</button>`);sp.addEventListener('click',e=>{if(e.target.closest('.dback')&&BK)BK()});
+async function changesSheet(dir){const me=cur;sb.innerHTML=bk('Chat info',showInfo)+'<h2>Changes</h2><div id=chw class=lbl>Loading…</div>';showSheet(dir==-1?-1:1);
  const d=await api('/api/changes/'+(cur.pane||cur.session));if(cur!==me||!$('chw'))return;
  $('chw').outerHTML=d.error?`<small class=sub2>${esc(d.error)}</small>`:`<small class=sub2>${esc(rel(d.root))}${d.branch?' · '+esc(d.branch):''}</small><div class=chl>`+
   (d.files.map(f=>{const i=f.path.lastIndexOf('/');return`<button class="pick chf" data-f="${esc(f.path)}"><span class=dfh><span>${esc(f.path.slice(i+1))}</span>${cnt(f.add,f.del)}</span><small>${esc(stName(f.st)+(f.from?' from '+f.from:'')+(i>0?' · '+f.path.slice(0,i):''))}</small></button>`}).join('')||'<small>No uncommitted changes.</small>')+(d.more?`<small>And ${d.more} more files</small>`:'')+'</div>'}
-async function changeFile(p){const me=cur;sb.innerHTML=bk('Changes')+`<h2>${esc(p.split('/').pop())}</h2>${p.includes('/')?`<small class=sub2>${esc(p)}</small>`:''}<div id=chw class=lbl>Loading…</div>`;showSheet(1);$('cback').onclick=()=>changesSheet(-1);
+async function changeFile(p){const me=cur;sb.innerHTML=bk('Changes',()=>changesSheet(-1))+`<h2>${esc(p.split('/').pop())}</h2>${p.includes('/')?`<small class=sub2>${esc(p)}</small>`:''}<div id=chw class=lbl>Loading…</div>`;showSheet(1);
  const d=await api('/api/changes/'+(cur.pane||cur.session)+'?file='+encodeURIComponent(p));if(cur!==me||!$('chw'))return;
  $('chw').outerHTML=d.error?`<small>${esc(d.error)}</small>`:(cur.pane?'<button class=go id=cask>Ask about this</button>':'')+`<pre class=dif>${dlines(d.diff||'@no text changes',d.root+'/'+p,d.root)}${d.cut?'<span class=ln-e>Cut short: this diff is too long to show in full.</span>':''}</pre>`;
  if($('cask'))$('cask').onclick=()=>{hideSheet();const t=$('ta');t.value=(t.value.trim()?t.value.trimEnd()+'\n':'')+'In '+p+': ';t.dispatchEvent(new Event('input'));t.focus();t.setSelectionRange(t.value.length,t.value.length)}}
@@ -1758,14 +1759,14 @@ $('lku').onclick=async()=>{try{await unlock();unlocked()}catch(e){$('lkm').textC
 $('lks').onclick=()=>{$('lke').hidden=false;$('lks').hidden=true;$('lkm').textContent='Paste the deck token once to add a passkey on this device.'};
 $('lkr').onclick=async()=>{try{await enrol($('lkt').value.trim(),$('lkn').value.trim());unlocked()}catch(e){$('lkm').textContent=why(e)}};
 async function passkeys(dir){let d;try{d=await au('passkeys')}catch(e){return lock()}closeMenu();
- sb.innerHTML='<button class=dback id=pkb style="padding:0;text-align:left">‹ Settings</button><h2>Passkeys</h2>'+d.passkeys.map(p=>`<div class=pkr><span><b>${esc(p.name)}</b><small>Added ${esc(when(p.made*1000))}${p.used?' · used '+ago(p.used):''}${p.current?' · this session':''}</small></span><button class=chip data-del="${esc(p.id)}">Remove</button></div>`).join('')+
+ sb.innerHTML=bk('Settings',()=>settings())+'<h2>Passkeys</h2>'+d.passkeys.map(p=>`<div class=pkr><span><b>${esc(p.name)}</b><small>Added ${esc(when(p.made*1000))}${p.used?' · used '+ago(p.used):''}${p.current?' · this session':''}</small></span><button class=chip data-del="${esc(p.id)}">Remove</button></div>`).join('')+
   `<div class=lbl>Add a passkey on this device</div><input id=pkn value="${esc(devName())}" autocomplete=off><button class=go id=pka>Add passkey</button><button class=pick id=pko style="text-align:center">Sign out</button><small class=sub2 id=pkm></small>`;showSheet(dir)}
 sb.addEventListener('click',async e=>{const t=e.target;try{
  if(t.dataset.del){if(!confirm('Remove this passkey? Anything signed in with it is signed out.'))return;await au('passkeys/delete',{id:t.dataset.del});const s=await au('state');return s.signedIn?passkeys():lock(s)}
  if(t.id=='pka'){await enrol('',$('pkn').value.trim());return passkeys()}
  if(t.id=='pko'){await au('logout',{});lock(await au('state'))}}catch(x){if($('pkm'))$('pkm').textContent=why(x)}});
 let SIRI;async function siri(dir){try{SIRI=await api('/api/siri')}catch(e){return toast('Could not load the Siri settings.')}closeMenu();const n=esc(SIRI.name),ask=n;
- sb.innerHTML=`<button class=dback id=pkb style="padding:0;text-align:left">‹ Settings</button><h2>Siri</h2><p class=sub2>Say "Hey Siri, ${ask}" on its own, wait for "${n}'s ready", then say what you want. It goes to a chat called ${n} on this Mac, and Siri reads out the reply. Longer jobs carry on here and notify you when they finish.</p>
+ sb.innerHTML=`${bk('Settings',()=>settings())}<h2>Siri</h2><p class=sub2>Say "Hey Siri, ${ask}" on its own, wait for "${n}'s ready", then say what you want. It goes to a chat called ${n} on this Mac, and Siri reads out the reply. Longer jobs carry on here and notify you when they finish.</p>
  <div class=lbl>Name</div><input id=sirn value="${n}" maxlength=30 autocomplete=off autocapitalize=words>
  <div class=lbl>Set it up on your iPhone</div><button class=go data-cp=prompt>Copy AI prompt</button><small class=sub2>In Shortcuts, start a new shortcut with Apple Intelligence and paste this in. It has your address in it. Then check the shortcut matches the steps below.</small>
  <div class=lbl>Or build it by hand (2 minutes)</div><button class=pick data-cp=url style="text-align:center">Copy your address</button>
@@ -1778,8 +1779,10 @@ const siriPrompt=()=>`Create a shortcut named exactly "${SIRI.name}" (not "Ask $
 sb.addEventListener('click',async e=>{const c=e.target.closest('[data-cp]');if(c&&SIRI)return copyText(c.dataset.cp=='prompt'?siriPrompt():SIRI[c.dataset.cp]);
  if(e.target.id=='sirinew'&&confirm('Make a new key? The shortcut stops working until you paste the new address into it.')){const d=await tell('/api/siri/key',{});if(d&&d.url){SIRI.url=d.url;copyText(d.url)}}});
 sb.addEventListener('change',async e=>{if(e.target.id!='sirn')return;const d=await tell('/api/siri/name',{name:e.target.value});if(d&&d.name){SIRI.name=d.name;siri(0)}});
-async function start(){try{CFG=await api('/api/config')}catch(e){}home();list().then(async()=>{if(avHash())return;const l=(!COL&&await navPending())||localStorage.getItem('last'),s=chatOf(l);if(!COL)setTimeout(()=>navPending().then(p=>p&&goPane(p)),1500);if(s)open_(s);else if(SSH.terms.some(t=>t.pane==l))sshOpen(l);else drawHub()},()=>avHash())}
-async function boot(){const r=await fetch('api/auth/state'),s=await r.json().catch(()=>({}));TS=!!s.ts||r.status==403;
+async function start(){await loadCfg();home();list().then(async()=>{if(avHash())return;const l=(!COL&&await navPending())||localStorage.getItem('last'),s=chatOf(l);if(!COL)setTimeout(()=>navPending().then(p=>p&&goPane(p)),1500);if(s)open_(s);else if(SSH.terms.some(t=>t.pane==l))sshOpen(l);else drawHub()},()=>avHash())}
+async function boot(){let r,s;try{r=await fetch('api/auth/state');s=r.status<500&&await r.json().catch(()=>({}))}catch(e){}
+ if(!s){net(0);return setTimeout(boot,3e3)}// no network yet, or the deck restarting: only a real answer says token or passkeys
+ TS=!!s.ts||r.status==403;
  if(!TS){if(!TOK){TOK=clean(prompt('Token'));localStorage.setItem('deck',TOK)}started=true;return start()}
  try{localStorage.removeItem('deck')}catch(e){}TOK='';
  if(r.status==403){lock(s);$('lkm').textContent=s.error;return['lku','lke','lks'].forEach(i=>$(i).hidden=true)}
@@ -1802,7 +1805,6 @@ let shT,shA,shH=0,shAt=0;
 function shHead(rs){const p=sb.querySelector(':scope>.pg')||sb,h=[];
  for(let n=p.firstElementChild,l;n&&n.matches(!l?'.dback,h2':l.tagName=='H2'?'small.sub2':l.matches('.dback')?'h2':':not(*)');n=n.nextElementSibling)h.push(l=n);
  if(h.length||rs.some(x=>x.removedNodes.length)){sd.replaceChildren(...h);shMO.takeRecords()}}// not our own move
-sd.addEventListener('click',e=>{if(e.target.closest('#pkb'))settings()});// a sub-page's back link sits in the header, not the body
 const shMO=new MutationObserver(shHead);shMO.observe(sb,{childList:true});
 let dialogOpener;
 function showSheet(dir){if(!sh.classList.contains('on'))dialogOpener=document.activeElement;shHead(shMO.takeRecords());clearTimeout(shT);if(sh.hidden||!sh.classList.contains('on')){sh.hidden=false;sb.scrollTop=0;sh.offsetWidth;sh.classList.add('on');shH=sp.offsetHeight;shAt=performance.now();return}
@@ -1982,7 +1984,7 @@ if(!COL){
   saw:(id,st)=>{const c=COLS[cix(id)];if(!c||!c.ready)return;const x=st.x&&JSON.parse(JSON.stringify(st.x)),ch=JSON.stringify(x)!=JSON.stringify(c.x);if(!ch&&c.t==st.t)return;c.x=x;c.t=st.t;if(ch)colSave();colUI()},
   close:id=>id=='agp'?agpClose():colClose(cix(id)),split:id=>id!='agp'&&colSplit(cix(id)),lock:s=>lock(s),newChat:(c,h)=>newChat(c,h),openMenu:()=>{if(s0)side();$('q').focus()}};
  const list0=list,open2=open_,start2=start;list=()=>{lsAt=Date.now();return lsP=list0()};open_=s=>inSplit?colOpen(s):open2(s);
- start=async()=>{if(!SPLIT.matches)return start2();try{CFG=await api('/api/config')}catch(e){}dock();home();await list().catch(()=>{});mode();avHash()};
+ start=async()=>{if(!SPLIT.matches)return start2();await loadCfg();dock();home();await list().catch(()=>{});mode();avHash()};
  SPLIT.addEventListener('change',mode);let rz=0;addEventListener('resize',()=>{if(inSplit&&!rz)rz=requestAnimationFrame(()=>{rz=0;layout()})});
  $('overview').insertAdjacentHTML('afterend','<button class=ic id=sct aria-label="Hide the chat list" title="Hide the chat list"><svg viewBox="0 0 24 24" fill=none stroke=currentColor stroke-width=1.9 stroke-linejoin=round><rect x=3 y=4 width=18 height=16 rx=2.5 /><path d="M9 4v16"/></svg></button>');$('sct').onclick=side}
 /* desktop split view: a subagent opens in a panel over the right side of the window (the right-hand chat), not in place of the chat */
@@ -1995,7 +1997,7 @@ addEventListener('keydown',e=>{if(e.key=='Escape'&&agpOn()&&!sh.classList.contai
 if(COL){const P=parent.deck,me=COL,o=open_,h=home,l2=list2,p1=poll;let pAt=0;
  list=async f=>{const d=await P.shared(f);sessionsReady=true;live=d.live.map(x=>({...x}));hist=d.hist;PN=d.PN;SSH=d.SSH||SSH;attnUI();sshUI()};
  lock=s=>{if(!started)window.colWait=1;P.lock(s)};openMenu=()=>P.openMenu();newChat=(c,h)=>P.newChat(c,h);$('mb').onclick=openMenu;
- start=async()=>{try{CFG=await api('/api/config')}catch(e){}P.ready(me);if(me=='agp'){const q=new URLSearchParams(location.search),[ss,a]=(q.get('ag')||'').split('/');await list();const v=q.get('agv')||undefined,h=q.get('agh');open_({session:ss,agent:a,title:'Subagent: '+(q.get('agd')||''),ro:v?0:1,via:v,...h&&{host:h}})}};
+ start=async()=>{await loadCfg();P.ready(me);if(me=='agp'){const q=new URLSearchParams(location.search),[ss,a]=(q.get('ag')||'').split('/');await list();const v=q.get('agv')||undefined,h=q.get('agh');open_({session:ss,agent:a,title:'Subagent: '+(q.get('agd')||''),ro:v?0:1,via:v,...h&&{host:h}})}};
  const st=()=>{const b=stack[0]||cur;return{x:b&&(b.aiva?{aiva:1,title:'Aiva'}:b.ssh?{ssh:1,pane:b.pane}:b.pane?{pane:b.pane}:b.session?{session:b.session,title:b.title,ro:1,cwd:b.cwd,...RH(b)&&{host:b.host}}:null),t:$('title').textContent.replace(/●/g,'').trim()}};
  const head=()=>{const b=stack[0]||cur,s=b&&b.pane&&chatOf(b.pane),c=b&&(b.cwd||s&&s.cwd);$('cdot').hidden=!s;if(s)$('cdot').className='sc '+stc(s);
   $('ptag').innerHTML=c?tile(proj(c))+`<span>${esc(proj(c))}</span>`:'';P.saw(me,st())};
@@ -2021,6 +2023,7 @@ function pgOpen(k,o,head){if(COL&&parent.deck)return false;closeMenu();PG={k,...
 window.openScheduled=id=>pgOpen('sched',{tab:'s',det:id||null},'<h2>Schedule</h2><div class=none>Loading…</div>')||parent.openScheduled(id);
 window.openArtifacts=id=>pgOpen('art',{tab:'all',q:'',hi:id||null},'<h2>Artifacts</h2><div class=seg id=pgtab></div><input id=pgq type=search placeholder="Search artifacts" autocomplete=off><div id=pgl><div class=none>Loading…</div></div>')||parent.openArtifacts(id);
 async function pgLoad(){const me=PG;let d;try{d=await api(me.k=='sched'?'/api/scheduled':'/api/artifacts')}catch(e){return}if(PG===me){me.d=d;pgDraw()}}
+const pgDet=j=>{PG.det=j;PG.key='';pgDraw();showSheet(j?1:-1)};// a job's page, or back to the list (null)
 function pgDraw(){if(!PG||!PG.d||!sb.querySelector(`.pg[data-k=${PG.k}]`))return;if(PG.k=='art')return artDraw();ls('schSeen',Date.now()/1e3);window.navDot&&navDot('scheduled',false);PG.det?schDet():schDraw()}
 /* Schedule: launchd jobs (Scheduled and Services tabs; yours, then the Mac's own, read-only), loops in live chats, and a link to the cloud routines */
 const jobSt=j=>j.running?['ok','Running']:j.paused?['','Paused']:!j.loaded?['','Not loaded']:null;
@@ -2034,7 +2037,7 @@ function schDraw(){const d=PG.d,J=d.jobs.filter(j=>(j.kind=='sched')==(PG.tab=='
   (PG.tab=='s'?`<section><div class=sec>Loops in chats<span>${nl||''}</span></div>${d.loops.map(loopCard).join('')||'<div class=card><div class=none>No live chat has a loop running.</div></div>'}</section>`:'')+
   '<a class=pgf href="https://claude.ai/code/routines" target=_blank rel="noopener noreferrer">Cloud routines on claude.ai ↗</a></div>')}
 function schDet(){const j=PG.d.jobs.find(x=>x.label==PG.det);if(!j){PG.det=null;return schDraw()}const s=jobSt(j),off=j.paused||!j.loaded;
- pgSet(`<div class=pg data-k=sched><button class=dback data-back style="padding:0;text-align:left">‹ Schedule</button><div class=ph>${tile(j.name,1)}<span><h3>${esc(j.name)}</h3><small>${esc(j.label)}</small></span>${pinI('job',j.label,j.name)}</div><dl class=info>`+
+ pgSet(`<div class=pg data-k=sched>${bk('Schedule',()=>pgDet(null))}<div class=ph>${tile(j.name,1)}<span><h3>${esc(j.name)}</h3><small>${esc(j.label)}</small></span>${pinI('job',j.label,j.name)}</div><dl class=info>`+
   drow('What it does',j.about?esc(j.about):'')+drow('Status',s?`<em class="pgp ${s[0]}">${s[1]}</em>`:'Waiting')+drow('Schedule',esc(j.when))+drow('Next run',j.next&&!off?esc(when(j.next*1e3)):'')+drow('Last run',j.last?esc(when(j.last*1e3)):'')+
   drow('Last result',j.exit==null?'':j.exit?`<span style="color:#e5484d">Failed (exit code ${j.exit})</span>`:'Worked')+drow('Runs',j.runs==null?'':j.runs+' since launchd loaded it')+
   drow('Program',`<code>${esc(j.argv)}</code>`)+drow('File',`<code>${esc(j.plist)}</code>`)+'</dl>'+
@@ -2061,14 +2064,14 @@ function artDraw(){const A=PG.d.artifacts,N=A.filter(a=>a.unshared),q=PG.q.toLow
 async function pgChat(o){await list().catch(()=>{});const s=live.find(l=>o.pane?l.pane==o.pane:l.session==o.session);if(o.pane&&!s)return toast('That chat has ended.');
  hideSheet();closeMenu();stack=[];open_(s||{session:o.session,title:o.title,ro:1,cwd:o.cwd})}
 sb.addEventListener('input',e=>{if(e.target.id=='pgq'&&PG){PG.q=e.target.value.trim();artDraw()}});
-sb.addEventListener('click',async e=>{const x=e.target.closest('.pg [data-pin],.pg [data-shared],.pg .achat,.pg [data-tab],.pg [data-job],.pg [data-pane],.pg [data-back],.pg [data-act]');if(!x||!PG)return;
+sb.addEventListener('click',async e=>{const x=e.target.closest('.pg [data-pin],.pg [data-shared],.pg .achat,.pg [data-tab],.pg [data-job],.pg [data-pane],.pg [data-act]');if(!x||!PG||x.closest('.pg').dataset.k!=PG.k)return;// not the SSH host page, a .pg too
  if(x.closest('a')!==x&&x.closest('a'))e.preventDefault();// a tag inside an artifact's card, not the card
- if(x.dataset.pin){window.pinToggle({type:x.dataset.pin,id:x.dataset.id,title:x.dataset.t});return x.setAttribute('aria-pressed',!!(window.isPinned&&isPinned(x.dataset.pin,x.dataset.id)))}
+ if(x.dataset.pin)return window.pinToggle({type:x.dataset.pin,id:x.dataset.id,title:x.dataset.t}).then(pgDraw);// drawn once the save is in
  if(x.hasAttribute('data-shared')){try{await api('/api/artifacts',{url:x.closest('[data-u]').dataset.u,shared:true});toast('Marked as shared')}catch(r){toast(r.reason||'Couldn\'t save that.')}return pgLoad()}
  if(x.dataset.sess)return pgChat({session:x.dataset.sess,cwd:x.dataset.c,title:x.dataset.t});
  if(x.dataset.pane)return pgChat({pane:x.dataset.pane});
  if(x.dataset.tab){PG.tab=x.dataset.tab;PG.key='';return pgDraw()}
- if(x.dataset.job||x.hasAttribute('data-back')){PG.det=x.dataset.job||null;PG.key='';pgDraw();return showSheet(PG.det?1:-1)}
+ if(x.dataset.job)return pgDet(x.dataset.job);
  if(x.dataset.act&&x.dataset.act!='pause')schAct(x.dataset.act)});
 // while a page is open its list refreshes every 10 s; every minute the nav dots check for runs and artifacts since the pages were last seen
 setInterval(()=>{if(PG&&!PG.det&&!document.hidden&&sh.classList.contains('on'))pgLoad()},1e4);
