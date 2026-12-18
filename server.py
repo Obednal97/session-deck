@@ -214,6 +214,7 @@ def tm(key, *args, ok=False, inp=None):
     r = subprocess.run(["tmux", "-L", sock, *[f"%{n}" if a == "{P}" else a for a in args]], input=inp, capture_output=True, text=True, timeout=8)
     return r.returncode == 0 if ok else r.stdout
 
+def tq(v): return v[:-1] + "\\;" if v.endswith(";") else v  # tmux reads an argument ending in ";" as the end of its command
 def keys(pane, *k): return tm(pane, "send-keys", "-t", "{P}", *k)
 def cap(pane, *f): return tm(pane, "capture-pane", *f, "-p", "-t", "{P}")  # -e keeps colours and attributes
 ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x1b]*\x1b\\")
@@ -285,16 +286,13 @@ def title_of(f):
 
 def first_prompt(f):
     try:
-        with open(f, "rb") as fh:
-            for l in fh.read(1500000).decode("utf8", "ignore").split("\n"):
-                if '"type":"user"' in l and not '"isMeta":true' in l:
-                    try: o = json.loads(l)
-                    except Exception: continue
-                    c = (o.get("message") or {}).get("content")
-                    if isinstance(c, list): c = " ".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
-                    if isinstance(c, str) and c.strip() and not c.lstrip().startswith("<"): return c.strip().replace("\n", " ")[:80]
-    except Exception:
-        pass
+        with open(f, "rb") as fh: ls = fh.read(1500000).decode("utf8", "ignore").split("\n")
+    except OSError: return None
+    for l in ls:
+        if '"type":"user"' in l and '"isMeta":true' not in l:
+            try: t = prompt_of((json.loads(l).get("message") or {}).get("content"))
+            except Exception: continue
+            if t: return t.replace("\n", " ")[:80]
 
 def title_of(f, _t=title_of):
     t = _t(f)
@@ -538,25 +536,18 @@ def btw_act(pane, what, idx, n):
     if not (input_box(pane, typed=True) or "").startswith("From a side chat"): return "Claude Code didn't put the answer in the chat's message box. Check the terminal."
     return None if enter(pane) else "The answer is in the chat's message box but didn't send. Check the terminal."
 
-BTW = {}  # transcript -> what has been read of its side chats
 def btw_chats(f):
     """The side chats (/btw) open in a chat, oldest first, each [{q, a}]: Claude Code writes a chat's whole state when an answer
     finishes, and null once it is closed. Read on from where the last call stopped."""
-    with _msgs_lock:
-        st = BTW.setdefault(str(f), {"lock": threading.Lock()})
+    st = read_state((str(f), "btw"))
+    def take(ls):
+        for l in ls:
+            if b'"cc-plugin-btw"' not in l or b'"state:kept"' not in l: continue
+            try: r = json.loads(l)["pluginRow"]; d = r["data"]
+            except Exception: continue
+            if r.get("plugin") == "cc-plugin-btw" and d.get("key") == "chat" and isinstance(d.get("id"), str): st["chats"][d["id"]] = d.get("value")
     with st["lock"]:
-        s = f.stat()
-        if st.get("ino") != (s.st_dev, s.st_ino) or s.st_size < st["off"]: st.update(ino=(s.st_dev, s.st_ino), off=0, chats={})
-        with open(f, "rb") as fh:
-            fh.seek(st["off"]); rest = b""
-            for blk in iter(lambda: fh.read(1 << 25), b""):
-                rest += blk; cut = rest.rfind(b"\n") + 1
-                for l in rest[:cut].split(b"\n"):
-                    if b'"cc-plugin-btw"' not in l or b'"state:kept"' not in l: continue
-                    try: r = json.loads(l)["pluginRow"]; d = r["data"]
-                    except Exception: continue
-                    if r.get("plugin") == "cc-plugin-btw" and d.get("key") == "chat" and isinstance(d.get("id"), str): st["chats"][d["id"]] = d.get("value")
-                st["off"] += cut; rest = rest[cut:]
+        grown(f, st, take, chats={})
         n = lambda k: int(k.rsplit("-", 1)[-1]) if k.rsplit("-", 1)[-1].isdigit() else 0
         return [{"id": k, "items": [{"q": str(x.get("question") or ""), "a": x.get("answer") if isinstance(x.get("answer"), str) else None} for x in v if isinstance(x, dict)]}
                 for k, v in sorted(st["chats"].items(), key=lambda kv: n(kv[0])) if isinstance(v, list)]
@@ -1456,9 +1447,9 @@ def start(cwd, engine, resume, fork=False, perm="bypass", model=None, effort=Non
     sock = next((s for s in TMUX_SOCKS if s in sockets()), TMUX_SOCKS[-1])  # the first running server; a new one only if none is
     target = os.environ.get("DECK_TMUX_SESSION", "work")  # new chats become windows in this session
     if getattr(cp(["tmux", "-L", sock, "has-session", "-t", f"={target}"], timeout=8), "returncode", 1):
-        r = tmux_new(sock, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", target, "-c", cwd, "-n", name, *env, *full)
+        r = tmux_new(sock, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", target, "-c", cwd, "-n", tq(name), *env, *full)
     else:
-        r = run("tmux", "-L", sock, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={target}:", "-c", cwd, "-n", name, *env, *full)
+        r = run("tmux", "-L", sock, "new-window", "-d", "-P", "-F", "#{pane_id}", "-t", f"={target}:", "-c", cwd, "-n", tq(name), *env, *full)
     fresh(); _socks.pop(sock, None)  # the chat may have started a new tmux server
     return f"{sock}.{r.strip()[1:]}" if r.strip().startswith("%") else None
 
@@ -1526,6 +1517,14 @@ def diff_fields(lines):
     d, cut = clip(lines)
     return {"diff": d, "add": sum(l[:1] == "+" for l in lines), "del": sum(l[:1] == "-" for l in lines), **({"more": len(lines)} if cut else {})}
 
+def blocks(lines):
+    """(the line's object, a block) for each content block of each transcript line, in order: a tool call comes before its result."""
+    for l in lines:
+        try: o = json.loads(l); c = o["message"]["content"]
+        except Exception: continue
+        for b in c if isinstance(c, list) else []:
+            if isinstance(b, dict): yield o, b
+
 def full_tool_diff(f, tid):
     """The call's diff from its result's patch when there is one, else from its input. A Codex chat's: its file change, whole."""
     if f.name.startswith("rollout-"):
@@ -1537,13 +1536,9 @@ def full_tool_diff(f, tid):
         return None
     r = subprocess.run(["rg", "-F", "-N", "-m", "6", "-e", f'"id":"{tid}"', "-e", f'"tool_use_id":"{tid}"', str(f)], capture_output=True, text=True, timeout=10).stdout
     b = pd = None
-    for l in r.split("\n"):
-        try: o = json.loads(l); c = o["message"]["content"]
-        except Exception: continue
-        for x in c if isinstance(c, list) else []:
-            if not isinstance(x, dict): continue
-            if not b and x.get("type") == "tool_use" and x.get("id") == tid and x.get("name") in DIFF_TOOLS: b = x
-            if b and x.get("type") == "tool_result" and x.get("tool_use_id") == tid and not x.get("is_error"): pd = pd or patch_diff(o.get("toolUseResult"), (b.get("input") or {}).get("file_path"))
+    for o, x in blocks(r.split("\n")):
+        if not b and x.get("type") == "tool_use" and x.get("id") == tid and x.get("name") in DIFF_TOOLS: b = x
+        if b and x.get("type") == "tool_result" and x.get("tool_use_id") == tid and not x.get("is_error"): pd = pd or patch_diff(o.get("toolUseResult"), (b.get("input") or {}).get("file_path"))
     return clip(pd or tool_diff(b["name"], b.get("input") or {}), 5000, 1_500_000, 5000)[0] if b else None
 # --- Files Claude made: a pdf, csv, image etc. named in a reply shows under it as a chip the phone can open or save ---
 OUT_IMG = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg", "gif": "image/gif", "webp": "image/webp", "svg": "image/svg+xml"}
@@ -1581,6 +1576,8 @@ def ptext(c):
     if isinstance(c, list): c = "\n".join(b.get("text", "") for b in c if isinstance(b, dict) and b.get("type") == "text")
     return re.sub(r"</?pasted_content[^>]*>|\[Image #\d+\]", "", c).strip() if isinstance(c, str) else ""
 
+def prompt_of(c): t = ptext(c); return None if t.startswith("<") else t  # what the user typed or pasted; not a command, a notice or a hook's text
+
 def user_item(tx, ts):  # a message from the user, or a background task's "finished" notice shown as a small note
     tx = ptext(tx)
     tn = re.match(r"<task-notification>.*?(?:<summary>(.*?)</summary>|$)", tx, re.S)
@@ -1590,27 +1587,36 @@ def user_item(tx, ts):  # a message from the user, or a background task's "finis
         return {"role": "assistant", "kind": "note", "text": t[:300], "ts": ts}
     return {"role": "user", "kind": "text", "text": tx[:6000], "ts": ts}
 
-_msgs, _msgs_lock = {}, threading.Lock()
+_msgs, _msgs_lock = {}, threading.Lock()  # (transcript, side or "btw") -> what has been read of it; dropped after 10 idle minutes
+def read_state(k):
+    now = time.time()
+    with _msgs_lock:
+        for x in [x for x, s in _msgs.items() if now - s["used"] > 600]: del _msgs[x]
+        st = _msgs.setdefault(k, {"lock": threading.Lock()}); st["used"] = now
+    return st
+
+def grown(f, st, take, **init):
+    """Gives take the whole lines (bytes, split on "\n" only: a message holding U+2028 is still one line, as image() counts them) added to f
+    since st's last read. A new, replaced or shortened file starts again from the top, with st updated with init. Hold st["lock"]."""
+    s = f.stat()
+    if st.get("ino") != (s.st_dev, s.st_ino) or s.st_size < st["off"]: st.update(ino=(s.st_dev, s.st_ino), off=0, **init)
+    if s.st_size <= st["off"]: return
+    with open(f, "rb") as fh:
+        fh.seek(st["off"]); buf = b""
+        for blk in iter(lambda: fh.read(1 << 25), b""):  # 32 MB at a time keeps a huge first parse's memory down
+            buf += blk; cut = buf.rfind(b"\n") + 1  # a half-written last line waits for the next call
+            if cut: take(buf[:cut - 1].split(b"\n")); st["off"] += cut; buf = buf[cut:]
+
 def messages(f, limit=60, side=False):
     """Chat items for a transcript. The parse is kept per file and later calls only parse appended lines."""
-    now, remote = time.time(), remote_of(f)
-    with _msgs_lock:
-        for k in [k for k, s in _msgs.items() if now - s["used"] > 600]: del _msgs[k]
-        st = _msgs.setdefault((str(f), side), {"lock": threading.Lock()}); st["used"] = now
+    st, remote = read_state((str(f), side)), remote_of(f)
+    def take(ls):
+        lines = [l.decode("utf8", "ignore") for l in ls]
+        try: codex_lines(lines, st["items"], codex_meta(f)["cwd"]) if f.name.startswith("rollout-") else parse_lines(lines, st["n"], st["items"], st["delivered"], side, remote)
+        except Exception: st.pop("ino", None); raise  # half-applied: rebuild next time
+        st["n"] += len(lines)
     with st["lock"]:
-        s = f.stat()
-        if st.get("ino") != (s.st_dev, s.st_ino) or s.st_size < st["off"]:  # new, replaced or truncated: start again
-            st.update(ino=(s.st_dev, s.st_ino), off=0, n=0, items=[], delivered=set())
-        if s.st_size > st["off"]:
-            with open(f, "rb") as fh:
-                fh.seek(st["off"]); buf = b""
-                for blk in iter(lambda: fh.read(1 << 25), b""):  # 32 MB at a time keeps a huge first parse's memory down
-                    buf += blk; cut = buf.rfind(b"\n") + 1  # a half-written last line waits for the next call
-                    if not cut: continue
-                    lines = buf[:cut - 1].decode("utf8", "ignore").split("\n")  # "\n" only: a message holding U+2028 is still one line, as image() counts them
-                    try: codex_lines(lines, st["items"], codex_meta(f)["cwd"]) if f.name.startswith("rollout-") else parse_lines(lines, st["n"], st["items"], st["delivered"], side, remote)
-                    except Exception: st.pop("ino", None); raise  # half-applied: rebuild next time
-                    st["off"] += cut; st["n"] += len(lines); buf = buf[cut:]
+        grown(f, st, take, n=0, items=[], delivered=set())
         agents, delivered, items, out = agent_map(f, side), st["delivered"], st["items"], []
         for it in reversed(items):  # copies, so a later parse can't change a reply that is still being sent
             if len(out) >= (limit if limit > 0 else len(items)): break
@@ -1790,41 +1796,35 @@ def info(f):
         return {"session": sid_of(f), "file": tilde(f), "bytes": f.stat().st_size, "cwd": m["cwd"], "first": ts[0] if ts else None,
                 "last": ts[-1] if ts else None, "branch": m["branch"], "version": m["version"], "model": None, "prompts": sum(i["role"] == "user" for i in its),
                 "replies": sum(i["role"] == "assistant" and i["kind"] == "text" for i in its), "tools": sum(i["kind"] == "tool" for i in its), "subagents": 0}
-    first = last = branch = version = model = None; users = asst = tools = 0
+    sub, d = f.parent / f.stem / "subagents", scan(f)
+    return {"session": f.stem, "file": tilde(f), "bytes": f.stat().st_size, "cwd": file_cwd(f), **{k: d[k] for k in ("first", "last", "branch", "version", "model", "prompts", "replies", "tools")},
+            "subagents": len(list(sub.glob("**/agent-*.jsonl"))) if sub.exists() else 0}
+
+def scan(f, side=False):
+    """One pass over a transcript for info() and agent_stats() (side: a subagent's, every line of it a sidechain, timed by its messages only)."""
+    d, seen = dict.fromkeys(("first", "last", "branch", "version", "model")) | dict.fromkeys(("prompts", "replies", "tools", "out", "ctx", "lo"), 0), set()
     for l in open(f, encoding="utf8", errors="ignore"):
         if '"timestamp"' not in l: continue
         try: o = json.loads(l)
         except Exception: continue
-        ts = o.get("timestamp"); first = first or ts; last = ts or last
-        branch = o.get("gitBranch") or branch; version = o.get("version") or version
-        if o.get("type") == "user" and not o.get("isSidechain") and not o.get("isMeta"):
-            c = (o.get("message") or {}).get("content")
-            txt = c if isinstance(c, str) else " ".join(b.get("text", "") for b in c or [] if isinstance(b, dict) and b.get("type") == "text")
-            if txt.strip() and not re.sub(r"</?pasted_content[^>]*>", "", txt).lstrip().startswith("<"): users += 1
-        if o.get("type") == "assistant" and not o.get("isSidechain"):
-            m = o.get("message") or {}; model = m.get("model") or model
-            asst += sum(1 for b in m.get("content") or [] if isinstance(b, dict) and b.get("type") == "text" and b.get("text", "").strip())
-            tools += sum(1 for b in m.get("content") or [] if isinstance(b, dict) and b.get("type") == "tool_use")
-    sub = f.parent / f.stem / "subagents"
-    return {"session": f.stem, "file": tilde(f), "bytes": f.stat().st_size, "cwd": file_cwd(f),
-            "first": first, "last": last, "branch": branch, "version": version, "model": model,
-            "prompts": users, "replies": asst, "tools": tools, "subagents": len(list(sub.glob("**/agent-*.jsonl"))) if sub.exists() else 0}
+        t, m = o.get("type"), o.get("message") or {}
+        if side and t not in ("user", "assistant"): continue
+        ts = o.get("timestamp"); d["first"] = d["first"] or ts; d["last"] = ts or d["last"]
+        d["branch"] = o.get("gitBranch") or d["branch"]; d["version"] = o.get("version") or d["version"]
+        if o.get("isSidechain") and not side: continue
+        if t == "user" and not o.get("isMeta") and prompt_of(m.get("content")): d["prompts"] += 1
+        if t != "assistant": continue
+        bs, u = [b for b in m.get("content") or [] if isinstance(b, dict)], m.get("usage")
+        d["model"] = m.get("model") or d["model"]; d["tools"] += sum(b.get("type") == "tool_use" for b in bs)
+        d["replies"] += sum(b.get("type") == "text" and bool(str(b.get("text", "")).strip()) for b in bs)
+        if u and m.get("id") not in seen:  # one API reply is split over several lines with the same usage
+            seen.add(m.get("id")); d["lo"] = u.get("output_tokens", 0); d["out"] += d["lo"]
+            d["ctx"] = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
+    return d
 
 def agent_stats(a):
-    first = last = model = None; tools = out = ctx = lo = 0; seen = set()
-    for l in open(a, encoding="utf8", errors="ignore"):
-        if '"timestamp"' not in l: continue
-        try: o = json.loads(l)
-        except Exception: continue
-        if o.get("type") not in ("user", "assistant"): continue
-        ts = o.get("timestamp"); first = first or ts; last = ts or last
-        if o["type"] != "assistant": continue
-        m = o.get("message") or {}; model = m.get("model") or model; u = m.get("usage") or {}
-        tools += sum(1 for b in m.get("content") or [] if isinstance(b, dict) and b.get("type") == "tool_use")
-        if u and m.get("id") not in seen:  # one API reply is split over several lines with the same usage
-            seen.add(m.get("id")); lo = u.get("output_tokens", 0); out += lo
-            ctx = u.get("input_tokens", 0) + u.get("cache_read_input_tokens", 0) + u.get("cache_creation_input_tokens", 0)
-    return {"first": first, "last": last, "model": model, "tools": tools, "out": out, "ctx": ctx, "total": ctx + lo}  # total = what Claude Code reports
+    d = scan(a, True)
+    return {**{k: d[k] for k in ("first", "last", "model", "tools", "out", "ctx")}, "total": d["ctx"] + d["lo"]}  # total = what Claude Code reports
 
 def agent_file(f, aid):  # a subagent's transcript: <session>/subagents, or a Workflow run's own folder under it
     d = f.parent / f.stem / "subagents"; a = d / f"agent-{aid}.jsonl"
@@ -2964,19 +2964,14 @@ def loops_in(f):
     """CronCreate jobs a transcript made and didn't delete: (made at, durable, item)."""
     r = subprocess.run(["rg", "-N", "-e", '"name":"Cron(Create|Delete)"', "-e", '"humanSchedule"', str(f)], capture_output=True, text=True, timeout=10).stdout
     made, gone, out = {}, set(), []
-    for l in r.split("\n"):
-        try: o = json.loads(l); c = o["message"]["content"]
-        except Exception: continue
-        for b in c if isinstance(c, list) else []:
-            if not isinstance(b, dict): continue
-            if b.get("type") == "tool_use" and b.get("name") == "CronDelete": gone.add(str((b.get("input") or {}).get("id")))
-            elif b.get("type") == "tool_use" and b.get("name") == "CronCreate": made[b.get("id")] = (b.get("input") or {}, o.get("timestamp"))
-            elif b.get("type") == "tool_result" and b.get("tool_use_id") in made and not b.get("is_error") and isinstance(o.get("toolUseResult"), dict):
-                inp, ts = made[b["tool_use_id"]]; tr = o["toolUseResult"]
-                at = iso_ts(ts)
-                out.append((at, bool(tr.get("durable")), {"id": str(tr.get("id")), "prompt": re.sub(r"\s+", " ", str(inp.get("prompt") or ""))[:300],
-                            "when": cron_words(inp.get("cron") or tr.get("humanSchedule"), tr.get("recurring", True), tr.get("nextFireAt")),
-                            "recurring": tr.get("recurring", True), "next": tr.get("nextFireAt")}))
+    for o, b in blocks(r.split("\n")):
+        if b.get("type") == "tool_use" and b.get("name") == "CronDelete": gone.add(str((b.get("input") or {}).get("id")))
+        elif b.get("type") == "tool_use" and b.get("name") == "CronCreate": made[b.get("id")] = (b.get("input") or {}, o.get("timestamp"))
+        elif b.get("type") == "tool_result" and b.get("tool_use_id") in made and not b.get("is_error") and isinstance(o.get("toolUseResult"), dict):
+            inp, ts = made[b["tool_use_id"]]; tr = o["toolUseResult"]
+            out.append((iso_ts(ts), bool(tr.get("durable")), {"id": str(tr.get("id")), "prompt": re.sub(r"\s+", " ", str(inp.get("prompt") or ""))[:300],
+                        "when": cron_words(inp.get("cron") or tr.get("humanSchedule"), tr.get("recurring", True), tr.get("nextFireAt")),
+                        "recurring": tr.get("recurring", True), "next": tr.get("nextFireAt")}))
     return [x for x in out if x[2]["id"] not in gone]
 
 def loops():
@@ -3008,10 +3003,7 @@ def art_lines(fs):
         calls = {}
         for l in r.split("\n"):
             f, _, line = l.partition("\0")
-            try: o = json.loads(line); c = o["message"]["content"]
-            except Exception: continue
-            for b in c if isinstance(c, list) else []:
-                if not isinstance(b, dict): continue
+            for o, b in blocks([line]):
                 if b.get("type") == "tool_use" and b.get("name") == "Artifact": calls[b.get("id")] = b.get("input") if isinstance(b.get("input"), dict) else {}
                 elif b.get("type") == "tool_result" and b.get("tool_use_id") in calls and not b.get("is_error"):
                     inp, tr = calls[b["tool_use_id"]], o.get("toolUseResult") if isinstance(o.get("toolUseResult"), dict) else {}
@@ -3333,25 +3325,33 @@ def ssh_hosts():
 
 def ssh_hosts_write(hs): put(SSH_HOSTS, json.dumps(hs))
 
-def ssh_host_save(b):
-    """Creates (no id) or updates (id) a host from a page's form: (host, None) or (None, error)."""
-    a, auth, perm = parse_addr(b.get("addr")), b.get("auth"), b.get("perm", "default")
+def ssh_addr(b):
+    """A host form's address and sign-in: ({user, host, port, auth}, None) or (None, error)."""
+    a, auth = parse_addr(b.get("addr")), b.get("auth")
     if not a: return None, "That address isn't valid. Use host, user@host or user@host:port."
     if auth not in SSH_AUTH: return None, "Pick how to sign in."
-    if perm not in PERMS: return None, "Unknown permission mode."
     if auth == "config" and (a["host"] not in ssh_config_names() or a["user"] or a["port"]): return None, "That name isn't in ~/.ssh/config."
+    return {**a, "auth": auth}, None
+
+def ssh_host_save(b):
+    """Creates (no id) or updates (id) a host from a page's form: (host, None) or (None, error)."""
+    (a, err), perm = ssh_addr(b), b.get("perm", "default")
+    if err: return None, err
+    if perm not in PERMS: return None, "Unknown permission mode."
     if b.get("name") not in (None, "") and not short(b["name"], 60): return None, "That name isn't valid."
     with _ssh_lock:
         hs, hid = ssh_hosts(), b.get("id")
         if hid is not None and not any(h.get("id") == hid for h in hs): return None, "No such host."
         if hid is None and len(hs) >= 200: return None, "That's 200 hosts already."
-        h = {"id": hid or secrets.token_hex(6), "name": b.get("name") or a["host"], **a, "auth": auth, "perm": perm}
+        h = {"id": hid or secrets.token_hex(6), "name": b.get("name") or a["host"], **a, "perm": perm}
         ssh_hosts_write([h if x.get("id") == h["id"] else x for x in hs] if hid else hs + [h])
-        return h, None
+    ssh_forget(h["id"]); return h, None
 
 def ssh_host_delete(hid):
     with _ssh_lock: ssh_hosts_write([h for h in ssh_hosts() if h.get("id") != hid])
-    if isinstance(hid, str) and re.fullmatch(r"\w{1,32}", hid): shutil.rmtree(RMIR / hid, ignore_errors=True)
+    if isinstance(hid, str) and re.fullmatch(r"\w{1,32}", hid): shutil.rmtree(RMIR / hid, ignore_errors=True); ssh_forget(hid)
+
+def ssh_forget(hid): _RINFO.pop(hid, None); _RSCAN.pop(hid, None)  # an edited or deleted host: what was asked of its old address goes
 
 # SSH: connections. Each is `ssh` in its own tmux session ssh-<host id>-<n>, marked @deck_ssh, listed from tmux; a host's terminals
 # share one master connection. A saved password is typed once into OpenSSH's own prompt, so host-key questions stay in front of the user.
@@ -3361,8 +3361,9 @@ SSH_TEMP = {}  # throwaway hosts (connect without saving) by id, until their las
 PW_PROMPT = re.compile(r"'s password:$|^\(\S+\) [Pp]assword:$")  # OpenSSH's own prompts only, not su, sudo, passwd or mysql -p
 _term_lock, FEED = threading.RLock(), {}  # FEED: pane -> its newest feeder; an older one (before a reconnect) stops
 
-def ssh_argv(host, cmd=(), batch=False, tty=False):
-    """ssh's argv for a host dict. The hosts file is trusted only as far as its 0600 mode: an address parse_addr wouldn't give is refused."""
+def ssh_argv(host, cmd=(), batch=False, tty=False, pre=()):
+    """ssh's argv for a host dict; pre: options before the deck's own (ssh keeps the first value of each). The hosts file is trusted only as far
+    as its 0600 mode: an address parse_addr wouldn't give is refused."""
     h, u, p = host.get("host"), host.get("user"), host.get("port")
     try: ok = parse_addr((f"{u}@" if u is not None else "") + (f"[{h}]" if ":" in h else h) + (f":{p}" if p is not None else "")) == {"user": u, "host": h, "port": p}
     except TypeError: ok = False
@@ -3370,21 +3371,19 @@ def ssh_argv(host, cmd=(), batch=False, tty=False):
     SSH_CM.mkdir(mode=0o700, exist_ok=True); st = SSH_CM.lstat()
     if st.st_uid != os.getuid() or not stat.S_ISDIR(st.st_mode): raise PermissionError(f"{SSH_CM} isn't this account's own folder")
     if st.st_mode & 0o077: os.chmod(SSH_CM, 0o700)
-    return [SSH_BIN, "-o", f"ControlPath={SSH_CM}/%C", "-o", "ControlMaster=auto", "-o", "ControlPersist=600", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
+    return [SSH_BIN, *pre, "-o", f"ControlPath={SSH_CM}/%C", "-o", "ControlMaster=auto", "-o", "ControlPersist=600", "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=4",
             *(["-o", "BatchMode=yes"] if batch else []), *(["-o", "PreferredAuthentications=publickey"] if host.get("auth") == "key" else []),
             *(["-p", str(p)] if p else []), *(["-l", u] if u else []), *(["-t"] if tty else []), "--", h, *cmd]
 
 def ssh_master(host):
     """Whether the host's shared master is up. A terminal then opens through it with no password prompt, so the deck must type nothing:
     the next "password:" on screen would be a remote program's."""
-    a = ssh_argv(host); i = a.index("--"); a[i:i] = ["-O", "check"]
-    try: return subprocess.run(a, capture_output=True, timeout=8).returncode == 0
+    try: return subprocess.run(ssh_argv(host, pre=("-O", "check")), capture_output=True, timeout=8).returncode == 0
     except subprocess.TimeoutExpired: return True  # unsure: don't type
 
 def ssh_g(host):
     """ssh's own settings for a host (ssh -G): user, hostname, port as it works them out from the address and ~/.ssh/config."""
-    a = ssh_argv(host); i = a.index("--"); a[i:i] = ["-G"]
-    return dict(l.split(" ", 1) for l in run(*a).splitlines() if " " in l)
+    return dict(l.split(" ", 1) for l in run(*ssh_argv(host, pre=("-G",))).splitlines() if " " in l)
 
 def ssh_host(hid):
     if not (isinstance(hid, str) and re.fullmatch(r"\w{1,32}", hid)): return None
@@ -3403,10 +3402,10 @@ def ssh_open(hid, password=None, rcmd=None, opts=None):
         names = set(run("tmux", "-L", sock, "list-sessions", "-F", "#{session_name}").split())
         s = next(f"ssh-{hid}-{n}" for n in range(1, 10000) if f"ssh-{hid}-{n}" not in names)
         # one tmux call, so the session is marked and kept on exit before an ssh that fails at once can end it
-        r = tmux_new(sock, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", s, "-x", "120", "-y", "40", "-n", h.get("name") or h["host"], *argv,
+        r = tmux_new(sock, "new-session", "-d", "-P", "-F", "#{pane_id}", "-s", s, "-x", "120", "-y", "40", "-n", tq(h.get("name") or h["host"]), *argv,
                 ";", "set-option", "-t", f"={s}:", "@deck_ssh", hid, ";", "set-option", "-t", f"={s}:", "status", "off", ";", "set-option", "-w", "-t", f"={s}:", "remain-on-exit", "on",
                 *([";", "set-option", "-t", f"={s}:", "@deck_ssh_host", json.dumps({k: h.get(k) for k in ("name", "host", "user", "port", "auth")})] if h.get("temp") else []),
-                *[x for k, v in (opts or {}).items() for x in (";", "set-option", "-t", f"={s}:", f"@{k}", str(v))])
+                *[x for k, v in (opts or {}).items() for x in (";", "set-option", "-t", f"={s}:", f"@{k}", tq(str(v)))])
     fresh(); _socks.pop(sock, None)  # this may have started the tmux server
     if not r.strip().startswith("%"): return None
     pane = f"{sock}.{r.strip()[1:]}"
@@ -3478,9 +3477,16 @@ def ssh_run(host, script, inp=None, timeout=120, out=None):
 def ssh_fail(e, bad):  # what to tell the page when an SSH route fails: our own message, a bad request (bad), or a slow server
     return str(e) if isinstance(e, RuntimeError) else bad if isinstance(e, ValueError) else "The server took too long to answer."
 
+def ssh_sh(host, script, inp=None, timeout=120, out=None):
+    """ssh_run that raises RuntimeError with what to tell the page when the script fails."""
+    r = ssh_run(host, script, inp, timeout, out)
+    if r.returncode: raise RuntimeError(ssh_err(r))
+    return r
+
+NO_CONN = "Open a terminal to this host first: the deck needs its connection."
 def ssh_err(r):
     """What a failed ssh_run says to the page: the server's first line of stderr, or for ssh's own failure (no live connection) what to do."""
-    if r.returncode == 255: return "Open a terminal to this host first: the deck needs its connection."
+    if r.returncode == 255: return NO_CONN
     l = r.stderr.decode(errors="replace").strip().splitlines()
     return l[0][:200] if l else f"The server said no (exit {r.returncode})."
 
@@ -3500,8 +3506,7 @@ def ssh_put(host, local, name):
 def ssh_get(host, path):
     """A server file no bigger than UP_MAX, copied to UPL/from-ssh/<hex8>/<its name>: that Path. Raises RuntimeError with the reason."""
     rp, base = rpath(path), re.sub(r"[\x00-\x1f\\]", "", os.path.basename(path.rstrip("/")))[:120]
-    r = ssh_run(host, f"if [ -e {rp} ] && [ ! -f {rp} ]; then echo \"That isn't a file.\" >&2; exit 1; fi; wc -c < {rp}", timeout=30)  # never a folder, device or FIFO (wc would never end); a missing file gets the shell's own words
-    if r.returncode: raise RuntimeError(ssh_err(r))
+    r = ssh_sh(host, f"if [ -e {rp} ] && [ ! -f {rp} ]; then echo \"That isn't a file.\" >&2; exit 1; fi; wc -c < {rp}", timeout=30)  # never a folder, device or FIFO (wc would never end); a missing file gets the shell's own words
     try: n = int(r.stdout)
     except ValueError: raise RuntimeError("That isn't a file.")
     if n > UP_MAX: raise RuntimeError("That file is over 1 GB, too big to fetch.")
@@ -3509,8 +3514,7 @@ def ssh_get(host, path):
     try:
         sv = os.statvfs(d)
         if sv.f_bavail * sv.f_frsize < n + (2 << 30): raise RuntimeError("The Mac is low on disk space.")
-        with open(p, "wb") as fh: r = ssh_run(host, f"cat -- {rp}", timeout=3600, out=fh)
-        if r.returncode: raise RuntimeError(ssh_err(r))
+        with open(p, "wb") as fh: ssh_sh(host, f"cat -- {rp}", timeout=3600, out=fh)
         return p
     except BaseException: shutil.rmtree(d, ignore_errors=True); raise
 
@@ -3525,7 +3529,7 @@ def ssh_install_key(host):
     r = ssh_run(host, """umask 077; mkdir -p ~/.ssh; k=$(cat); f=~/.ssh/authorized_keys; grep -qxF "$k" "$f" 2>/dev/null ||
         { if [ -s "$f" ] && [ -n "$(tail -c 1 "$f")" ]; then echo >> "$f"; fi; printf '%s\\n' "$k" >> "$f"; }""", pub, 30)  # a last line with no newline mustn't swallow the key
     if r.returncode: return ssh_err(r)
-    a = ssh_argv({**host, "auth": "key"}, ["echo", "deck-key-ok"], batch=True); a[a.index(f"ControlPath={SSH_CM}/%C")] = "ControlPath=none"  # a fresh sign-in with only the key, not through the master
+    a = ssh_argv({**host, "auth": "key"}, ["echo", "deck-key-ok"], batch=True, pre=("-o", "ControlPath=none"))  # a fresh sign-in with only the key, not through the master
     out = launchd_run(a, 30)  # ssh's own, not this python3's: macOS's Local Network privacy refuses python3 the LAN ("No route to host")
     if out is None:
         try: out = subprocess.run(a, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30).stdout
@@ -3569,8 +3573,11 @@ def ssh_forget_key(host):
 # ~/.claude/projects/<dir>/, by fetching only the bytes the mirror lacks; every reader (messages, info, agents, image) then runs on the mirror.
 RMIR = HOME / "Library/Caches/session-deck/remote"
 _SYNC, _sync_lock = {}, threading.Lock()  # (host id, session id) -> when its last sync ended (inf while one runs)
-SYNC_SH = """C="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; have=$(cat)
-for f in "$C"/projects/*/%s.jsonl; do [ -f "$f" ] && break; done
+RC = 'C="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"'  # the server's Claude folder, as $C
+def rfile(sid): return f'for f in "$C"/projects/*/{shlex.quote(sid)}.jsonl; do [ -f "$f" ] && break; done'  # a session's transcript, as $f
+SYNC_MAX = 16 << 20  # bytes of one file per sync: a big first sync comes over several, each finishing inside the timeout
+SYNC_SH = RC + """; M=%d; have=$(cat)
+%s
 [ -f "$f" ] || exit 0
 for p in "$f" "${f%%.jsonl}"/subagents/agent-*; do
   n=${p#"${f%%/*}"/}; b=${p##*/agent-}; i=${b%%.meta.json}; [ "$i" = "$b" ] && i=${b%%.jsonl}
@@ -3578,7 +3585,7 @@ for p in "$f" "${f%%.jsonl}"/subagents/agent-*; do
   [ -f "$p" ] || continue
   to=$(($(wc -c < "$p"))); from=$(printf '%%s\\n' "$have" | while read -r a b; do [ "$a" = "$n" ] && echo "$b" && break; done)
   from=$((${from:-0})); case $n in *.meta.json) [ "$from" != "$to" ] && from=0;; esac
-  [ "$from" -gt "$to" ] && from=0
+  [ "$from" -gt "$to" ] && from=0; [ $((to-from)) -gt "$M" ] && to=$((from+M))
   [ "$p" != "$f" ] && [ "$from" = "$to" ] && continue
   echo "$n $from $to"; tail -c +$((from+1)) "$p" | head -c $((to-from)); echo
 done"""  # a header "<name> <from> <to>", then the bytes from..to (to measured first, so a growing file can't send more) and a newline that shows the frame is whole
@@ -3600,10 +3607,10 @@ def ssh_sync(host, sid):
         _SYNC[k] = float("inf")
     try:
         have = "".join(f"{p.relative_to(d)} {p.stat().st_size}\n" for p in [f, *(d / sid / "subagents").glob("agent-*")] if p.is_file())
-        try: r = ssh_run(host, SYNC_SH % shlex.quote(sid), have.encode(), 30)
-        except subprocess.TimeoutExpired: r = None
-        if not r or r.returncode: return f if f.exists() else None
-        out, i, ok = r.stdout, 0, False; RMIR.mkdir(mode=0o700, parents=True, exist_ok=True)
+        try: r = ssh_run(host, SYNC_SH % (SYNC_MAX, rfile(sid)), have.encode(), 30); out = None if r.returncode else r.stdout
+        except subprocess.TimeoutExpired as e: r, out = None, e.stdout or b""  # the whole frames that came are kept: the next sync goes on from them
+        if out is None: return f if f.exists() else None
+        i, ok = 0, False; RMIR.mkdir(mode=0o700, parents=True, exist_ok=True)
         while (j := out.find(b"\n", i)) >= 0:
             try: n, a, b = out[i:j].decode().split(" "); a, b = int(a), int(b)
             except ValueError: break
@@ -3615,7 +3622,7 @@ def ssh_sync(host, sid):
             elif p.exists() and p.stat().st_size == a:
                 with open(p, "ab") as fh: fh.write(body)
             else: p.unlink(missing_ok=True)
-        return f if ok and f.exists() else None
+        return f if (ok or not r) and f.exists() else None
     finally: _SYNC[k] = time.time()
 
 def chat_file(sid, hid=None):
@@ -3629,7 +3636,7 @@ def chat_file(sid, hid=None):
 # match kept in the Mac session's tmux options (so a deck restart keeps it). Typing, questions and status read the Mac's pane as for a local chat.
 _RBOX = {}  # pane -> when an unmatched terminal was first seen showing Claude's input box
 _RSCAN, _rscan_lock, _rmatch_lock = {}, threading.Lock(), threading.Lock()  # host id -> [when the last ask ended (inf while one runs), the last good list, when it was got]
-RSCAN_SH = r"""C="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
+RSCAN_SH = RC + r"""
 for f in "$C"/sessions/*.json; do p=${f##*/}; p=${p%.json}; case $p in ""|*[!0-9]*) continue;; esac
   kill -0 "$p" 2>/dev/null && { cat "$f"; printf '\n\036\n'; }; done; exit 0"""
 
@@ -3737,7 +3744,7 @@ def chats():
 # SSH: starting remote chats. Claude runs in a login shell (so ~/.local/bin is on PATH), in the server's tmux when it has one: a dropped
 # link then leaves Claude running, and reconnecting (by hand, or reattach for a host that needs no password) attaches to it again.
 RLOGIN = 'exec "${SHELL:-/bin/sh}" -lc '
-RGUARD = ('C="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; for f in "$C"/sessions/*.json; do p=${f##*/}; p=${p%%.json}; case $p in ""|*[!0-9]*) continue;; esac; '
+RGUARD = (RC + '; for f in "$C"/sessions/*.json; do p=${f##*/}; p=${p%%.json}; case $p in ""|*[!0-9]*) continue;; esac; '
           'grep -q \'"sessionId": *"%s"\' "$f" 2>/dev/null && kill -0 "$p" 2>/dev/null && { echo "Claude is still running on the server."; exit 1; }; done; exit 0')
 _RINFO, _REATT = {}, {}  # host id -> (when, rinfo's answer); pane -> when reattach last tried it
 
@@ -3746,8 +3753,7 @@ def rinfo(host):
     Raises RuntimeError with what to tell the page."""
     c = _RINFO.get(host["id"])
     if c and time.time() - c[0] < 300: return c[1]
-    r = ssh_run(host, RLOGIN + shlex.quote(f"command -v {' '.join(v[0] for v in ENGINE_INFO.values())} tmux; exit 0"), timeout=15)
-    if r.returncode: raise RuntimeError(ssh_err(r))
+    r = ssh_sh(host, RLOGIN + shlex.quote(f"command -v {' '.join(v[0] for v in ENGINE_INFO.values())} tmux; exit 0"), timeout=15)
     got = {l.strip().rsplit("/", 1)[-1] for l in r.stdout.decode(errors="replace").splitlines()}
     d = {"engines": [k for k in ("claude", "rotate", "local") if ENGINE_INFO[k][0] in got], "tmux": "tmux" in got}
     _RINFO[host["id"]] = (time.time(), d); return d
@@ -3756,11 +3762,10 @@ def rfolders(host, path="~"):
     """The folders directly in a server folder (~, ~/... or absolute), absolute and sorted, at most 300; no hidden ones. Raises ValueError
     for a path that's neither, RuntimeError with what to tell the page."""
     if not (isinstance(path, str) and (path == "~" or path.startswith(("/", "~/")))): raise ValueError("not a valid path")
-    r = ssh_run(host, f"find {rpath(path.rstrip('/') or '/')} -mindepth 1 -maxdepth 1 -type d ! -name '.*'", timeout=15)
-    if r.returncode: raise RuntimeError(ssh_err(r))
+    r = ssh_sh(host, f"find -L {rpath(path.rstrip('/') or '/')} -mindepth 1 -maxdepth 1 -type d ! -name '.*'", timeout=15)  # -L: a linked folder shows, as on the Mac
     return sorted(l for l in r.stdout.decode(errors="replace").splitlines() if l.startswith("/"))[:300]
 
-RHIST_SH = r"""C="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; cd "$C/projects" 2>/dev/null || exit 0
+RHIST_SH = RC + r"""; cd "$C/projects" 2>/dev/null || exit 0
 ls -t ./*/????????-????-????-????-????????????.jsonl 2>/dev/null | head -n %d | while IFS= read -r f; do printf '\036%%s\n' "$f"
   head -c 120000 "$f" | grep -o '"cwd": *"[^"]*"' | head -n 1
   for k in customTitle aiTitle; do grep -oE "\"$k\": *\"([^\"\\\\]|\\\\.)*\"" "$f" | tail -n 1; done
@@ -3769,8 +3774,7 @@ ls -t ./*/????????-????-????-????-????????????.jsonl 2>/dev/null | head -n %d | 
 def rhistory(host, limit=100):
     """The server's newest transcripts ($C/projects/*/*.jsonl), newest first: [{session, cwd, title, mtime}] in one ssh_run. title: the last
     customTitle, else the last aiTitle, else None; mtime: the last timestamp in the file's end. Raises RuntimeError with what to tell the page."""
-    r = ssh_run(host, RHIST_SH % max(1, min(int(limit), 500)), timeout=30)
-    if r.returncode: raise RuntimeError(ssh_err(r))
+    r = ssh_sh(host, RHIST_SH % max(1, min(int(limit), 500)), timeout=30)
     out = []
     for x in r.stdout.decode(errors="replace").split("\x1e")[1:]:
         f, *L = x.split("\n"); sid, d = f.rsplit("/", 1)[-1][:-6], {}
@@ -3793,7 +3797,7 @@ def rstart(hid, cwd, engine, resume=None, fork=False, perm=None, model=None, eff
     except RuntimeError as e: return None, str(e)
     except subprocess.TimeoutExpired: return None, "The server took too long to answer."
     except (ValueError, OSError): return None, "That host's address isn't valid."
-    if h.get("auth") == "password" and not ssh_master(h): return None, ssh_err(subprocess.CompletedProcess([], 255, b"", b""))  # rinfo may be from the cache
+    if h.get("auth") == "password" and not ssh_master(h): return None, NO_CONN  # rinfo may be from the cache
     if engine not in info["engines"]: return None, "That engine isn't on this server."
     keep = bool(resume) and not fork; a = claude_args(engine, perm or h.get("perm") or "default", model, effort, name, resume, fork, None if keep else str(uuid.uuid4()))
     if a is None: return None, "That chat's settings aren't valid."
@@ -4317,7 +4321,7 @@ class H(BaseHTTPRequestHandler):
                     if err := chat_prompt(pane, "/rename " + name): return self.send(409, {"error": err})
                     did.append("claude")
                 elif h:
-                    try: r = ssh_run(h, f'C="${{CLAUDE_CONFIG_DIR:-$HOME/.claude}}"; for f in "$C"/projects/*/{shlex.quote(sid)}.jsonl; do [ -f "$f" ] && break; done; [ -f "$f" ] && cat >> "$f"', line.encode(), 30)
+                    try: r = ssh_run(h, f'{RC}; {rfile(sid)}; [ -f "$f" ] && cat >> "$f"', line.encode(), 30)
                     except (subprocess.TimeoutExpired, ValueError): r = None
                     if r and not r.returncode: did.append("claude")
                 else:
@@ -4410,10 +4414,9 @@ class H(BaseHTTPRequestHandler):
                     t = body.get("temp")
                     with _term_lock:  # a throwaway host is only kept while it has a terminal: ssh_state mustn't drop it before this one starts
                         if isinstance(t, dict):
-                            a, auth = parse_addr(t.get("addr")), t.get("auth")
-                            if not a or auth not in SSH_AUTH or auth == "config" and (a["host"] not in ssh_config_names() or a["user"] or a["port"]):
-                                return self.send(400, {"error": "That address isn't valid."})
-                            hid = "t" + secrets.token_hex(5); SSH_TEMP[hid] = {"id": hid, "name": a["host"], **a, "auth": auth, "perm": "default", "temp": True}
+                            a, err = ssh_addr(t)
+                            if err: return self.send(400, {"error": err})
+                            hid = "t" + secrets.token_hex(5); SSH_TEMP[hid] = {"id": hid, "name": a["host"], **a, "perm": "default", "temp": True}
                         else: hid = body.get("host")
                         p = None
                         try: p = ssh_open(hid, pw)

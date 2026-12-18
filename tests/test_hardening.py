@@ -166,7 +166,10 @@ class Hardening(unittest.TestCase):
             raise OSError("disk")
         def ok(): n.append(1)
         buf = io.StringIO()
-        with contextlib.redirect_stdout(buf): server.loop(0.02, boom, ok, first=True); time.sleep(0.15); stop.append(1); time.sleep(0.05)
+        with contextlib.redirect_stdout(buf):
+            server.loop(0.02, boom, ok, first=True); end = time.time() + 5
+            while len(n) < 3 and time.time() < end: time.sleep(0.01)
+            stop.append(1); time.sleep(0.1)
         self.assertGreater(len(n), 2); self.assertIn("boom: OSError: disk", buf.getvalue())
 
     def test_subprocess_failures_are_none(self):

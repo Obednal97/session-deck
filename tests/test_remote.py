@@ -113,6 +113,30 @@ class Mirror(unittest.TestCase):
         self.assertEqual(self.mir.read_bytes(), self.sf.read_bytes())
         self.assertEqual([i["text"] for i in server.messages(self.mir)], ["hi", "hello", "the end"])
 
+    def test_big_first_sync_comes_in_parts(self):  # a first sync that couldn't finish in 30 s started again from byte 0 on every poll
+        old = server.SYNC_MAX; server.SYNC_MAX = 100; self.addCleanup(setattr, server, "SYNC_MAX", old)
+        self.sf.write_text("".join(line("user", f"message {n}") for n in range(20)))
+        self.sync(); self.assertEqual(self.mir.stat().st_size, 100)  # a part, cut mid-line: messages() waits for the rest of a line
+        for _ in range(200):
+            self.sync()
+            if self.mir.exists() and self.mir.stat().st_size == self.sf.stat().st_size: break
+        self.assertEqual(self.mir.read_bytes(), self.sf.read_bytes())
+        self.assertEqual(len(server.messages(self.mir)), 20)
+
+    def test_timed_out_sync_keeps_whole_frames(self):
+        self.sync(); n = self.mir.stat().st_size
+        with open(self.sf, "a") as fh: fh.write(line("user", "more"))
+        real = server.ssh_run
+        def slow(*a, **k):
+            r = real(*a, **k); raise subprocess.TimeoutExpired("ssh", 30, output=r.stdout + b"%s/subagents/agent-x.jsonl 0 99\npart" % self.sid.encode())  # the last frame cut off
+        server.ssh_run = slow; self.addCleanup(setattr, server, "ssh_run", real)
+        self.assertEqual(self.sync(), self.mir); self.assertEqual(self.mir.read_bytes(), self.sf.read_bytes()); self.assertGreater(self.mir.stat().st_size, n)
+
+    def test_edited_host_is_asked_again(self):
+        server._RINFO[self.hid] = (time.time(), {"engines": ["claude"], "tmux": True}); server._RSCAN[self.hid] = [0, [{"pid": 1}], time.time()]
+        server.ssh_host_save({"id": self.hid, "addr": "pi@10.0.0.6", "auth": "key", "name": "Pi"})
+        self.assertNotIn(self.hid, server._RINFO); self.assertNotIn(self.hid, server._RSCAN)
+
     def test_mirror_out_of_step(self):  # a mirror that isn't the size the server appends from is dropped, then fetched whole
         self.sync()
         with open(self.mir, "ab") as fh: fh.write(b"junk")
@@ -556,8 +580,9 @@ class Chats(unittest.TestCase):
         server.ssh_run = spy; self.addCleanup(setattr, server, "ssh_run", real)
         self.assertEqual(server.rfolders(self.h), [str(self.home / x) for x in ("a", "a b; rm -rf ~", "b", "bin")])
         self.assertEqual(server.rfolders(self.h, "~/a b; rm -rf ~"), [str(self.home / "a b; rm -rf ~/sub")])
-        self.assertIn("find \"$HOME\"/'a b; rm -rf ~' -mindepth 1 -maxdepth 1 -type d ! -name '.*'", scripts[-1])
+        self.assertIn("find -L \"$HOME\"/'a b; rm -rf ~' -mindepth 1 -maxdepth 1 -type d ! -name '.*'", scripts[-1])
         self.assertTrue((self.home / "b").is_dir())
+        (self.home / "linked").symlink_to(self.home / "b"); self.assertIn(str(self.home / "linked"), server.rfolders(self.h))  # as the Mac's own list shows them
         self.assertEqual(self.get(f"/api/ssh/rfolders?host={self.hid}&path={urllib.parse.quote(str(self.home / 'a b; rm -rf ~'))}"), (200, {"folders": [str(self.home / "a b; rm -rf ~/sub")]}))
         for bad in ("x", "a\nb", ""):
             with self.assertRaises(ValueError, msg=bad): server.rfolders(self.h, bad)

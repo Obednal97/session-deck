@@ -199,6 +199,16 @@ class Transcript(unittest.TestCase):
         n, bi, ii = map(int, next(x for x in items if x["kind"] == "image")["img"][0].split("/"))
         self.assertEqual(server.image(f, n, bi, ii), ("image/png", base64.b64decode("iVBORw==")))
 
+    def test_one_rule_for_a_prompt(self):  # a chat that began with a paste was counted as a prompt but never given it as its title
+        f = Path(TMP, "paste.jsonl"); f.write_text("\n".join(json.dumps(json.loads(x), separators=(",", ":")) for x in [prompt("a", None, "<command-name>/clear</command-name>"), prompt("b", "a", "<pasted_content>the log</pasted_content>"),
+                                                            reply("c", "b", "Seen."), prompt("d", "c", "thanks")]) + "\n")  # compact, as Claude Code writes it
+        self.assertEqual(server.first_prompt(f), "the log"); self.assertEqual((server.info(f)["prompts"], server.info(f)["replies"]), (2, 1))
+
+    def test_side_chat_reads_are_dropped_when_idle(self):  # btw_chats kept a reader per transcript for ever
+        f = Path(TMP, "btw.jsonl"); f.write_text(jl(type="user", message={"content": "hi"}) + "\n")
+        self.assertEqual(server.btw_chats(f), []); k = (str(f), "btw"); self.assertIn(k, server._msgs)
+        server._msgs[k]["used"] -= 601; server.messages(f); self.assertNotIn(k, server._msgs)
+
 class Sent(unittest.TestCase):
     def test_a_short_queued_text_isnt_taken_for_the_end_of_another(self):
         server.SENT["g"] = [("ok", time.time() - 2)]

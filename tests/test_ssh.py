@@ -163,6 +163,13 @@ class Conns(unittest.TestCase):
         self.assertEqual(server.ssh_argv({"host": "fd7a::1", "auth": "password"}, ["'x y'"])[-3:], ["--", "fd7a::1", "'x y'"])
         self.assertEqual(os.stat(server.SSH_CM).st_mode & 0o777, 0o700)
 
+    def test_names_ending_in_a_semicolon(self):  # tmux read "prod;" as the end of its command, so the terminal never opened
+        h, err = server.ssh_host_save({"addr": "pi@10.0.0.5:2222", "auth": "key", "name": "prod;"}); self.assertIsNone(err)
+        p = server.ssh_open(h["id"], opts={"deck_rcwd": "/root/a;"}); self.assertRegex(p, r"^decktest\.\d+$")
+        self.assertEqual(until(lambda: self.term(p))["title"], "prod;")
+        self.assertEqual(server.tm(p, "show-options", "-v", "-t", "{P}", "@deck_rcwd").strip(), "/root/a;")
+        a = server.ssh_argv({"host": "h", "auth": "key"}, pre=("-o", "ControlPath=none")); self.assertEqual(a[1:3], ["-o", "ControlPath=none"])  # ssh keeps the first value
+
     def test_argv_refuses_tampered(self):
         for h in ({"host": "-oProxyCommand=x"}, {"host": "h;rm"}, {"host": "h", "user": "-x"}, {"host": "h", "port": "22 -oX"}, {"host": "h", "port": 0}, {"host": None}, {"host": "h", "user": 5}):
             with self.assertRaises(ValueError, msg=h): server.ssh_argv({"auth": "key", **h})
