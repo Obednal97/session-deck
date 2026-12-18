@@ -403,26 +403,109 @@ def close_viewer(pane):
         if input_box(pane) is not None or not re.search(r"(?i)esc to close", tm(pane, "capture-pane", "-p", "-t", "{P}")[-600:]): return
         tm(pane, "send-keys", "-t", "{P}", "Escape"); time.sleep(0.5)
 
-SIDE_KEYS = re.compile(r"esc to (?:go back|stop) · .*ctrl\+x x to close\s*$")
+SIDE_HINT = re.compile(r"esc to (?:go back|stop) · .*ctrl\+x x to close\s*$|ctrl\+x tab to type here(?: · /btw to hide)?\s*$")
+ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]|\x1b\]8;[^\x1b]*\x1b\\")
+
+def side_panel(pane):
+    """The /btw side question panel beside the chat, None when it isn't showing: whether it has the keyboard, its tab titles
+    (none drawn while there is one), which one is selected (drawn reverse-bold, only while it has the keyboard) and what is
+    typed in its box. Found by its key hints right under its own input box (❯ between two rules), so a reply quoting them
+    doesn't count."""
+    R = [l.split("│")[-1] for l in tm(pane, "capture-pane", "-e", "-p", "-t", "{P}").splitlines()]
+    L = [ANSI.sub("", r).rstrip() for r in R]
+    rule = lambda s: len(s.strip()) >= 20 and set(s.strip()) == {"─"}
+    titles = lambda s: [x for x in re.split(r"\s{2,}", s.strip()) if x]
+    for i, l in enumerate(L):
+        if not (SIDE_HINT.search(l) and i >= 2 and rule(L[i - 1])): continue
+        top = next((k for k in range(i - 2, max(-1, i - 12), -1) if rule(L[k])), None)
+        if top is None or not L[top + 1].lstrip().startswith("❯"): continue
+        box = " ".join(x.strip() for x in L[top + 1:i - 1]).lstrip("❯").strip()
+        head = next((k for k in range(top - 1, -1, -1) if L[k].endswith("✕")), None)
+        tabs = titles(L[head][:-1]) if head is not None else []
+        j = R[head].find("\x1b[1;7m") if head is not None else -1
+        return {"focused": "ctrl+x x to close" in l, "answering": "esc to stop" in l, "tabs": tabs, "sel": len(titles(ANSI.sub("", R[head][:j]))) if j >= 0 and tabs else None,
+                "box": "" if re.fullmatch(r"Ask a side question(?: ⏎)?", box) else box}
+    return None
 
 def side_focused(pane):
-    """Whether a /btw side question panel has the keyboard: its key hints ("esc to go back" or "esc to stop" while it answers)
-    right under its own input box (❯ between two rules), so the same words quoted in a reply don't count."""
-    L = [l.rstrip().split("│")[-1] for l in tm(pane, "capture-pane", "-p", "-t", "{P}").splitlines()]
-    rule = lambda s: len(s.strip()) >= 20 and set(s.strip()) == {"─"}
-    for i, l in enumerate(L):
-        if SIDE_KEYS.search(l) and i >= 2 and rule(L[i - 1]):
-            top = next((k for k in range(i - 2, max(-1, i - 12), -1) if rule(L[k])), None)
-            if top is not None and L[top + 1].lstrip().startswith("❯"): return True
-    return False
+    p = side_panel(pane); return bool(p and p["focused"])
 
 def focus_chat(pane):
-    """Gives the keyboard back to the chat's own input box when a side question panel holds it (ctrl+x tab; the panel stays open).
-    Text typed meanwhile would become another side question: answered in the panel, never saved to the transcript. Whether the chat has it."""
-    for _ in range(2):
-        if not side_focused(pane): return True
-        tm(pane, "send-keys", "-t", "{P}", "C-x", "Tab"); time.sleep(0.3)
-    return not side_focused(pane)
+    """Gives the keyboard back to the chat's own input box when a side question panel holds it; the panel stays open. Text typed
+    meanwhile would become another side question: answered in the panel, never saved to the transcript. Esc goes straight back,
+    but stops an answer being written and may clear the panel's box, so then ctrl+x tab, which steps through the tabs before it
+    reaches the chat. Whether the chat has the keyboard."""
+    for _ in range(12):
+        p = side_panel(pane)
+        if not (p and p["focused"]): return True
+        tm(pane, "send-keys", "-t", "{P}", *(["C-x", "Tab"] if p["answering"] or p["box"] else ["Escape"])); time.sleep(0.3)
+    return False
+
+def chat_prompt(pane, text):
+    """Types a slash command into the chat's own, empty input box and presses Enter; None once done, else why not."""
+    if not focus_chat(pane): return "Not sent: the side question panel has the terminal's keyboard. Close it there (ctrl+x x)."
+    if input_box(pane, 5) is None: return "Not sent: Claude's message box isn't showing in this chat's terminal."
+    if input_box(pane, typed=True): return "Not sent: there's text in the terminal's message box. Send or clear it there first."
+    if not type_in(pane, text): return "Not sent: the terminal didn't take the text."
+    time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter")
+
+def btw_ask(pane, text, new=False):
+    """Asks a side question (/btw) in a chat. A follow-up goes to the newest side chat when the panel shows with its last tab
+    selected; otherwise, or with new, it opens one from the chat's prompt. The keyboard goes back to the chat after. None once asked."""
+    text = " ".join(text.split())  # one line: a pasted block would turn into a placeholder
+    p = side_panel(pane)
+    if p and not new:
+        if not p["focused"]: tm(pane, "send-keys", "-t", "{P}", "C-x", "Tab"); time.sleep(0.3); p = side_panel(pane)
+        for _ in range(len(p["tabs"]) if p else 0):  # on to the newest tab: ctrl+x tab steps through them, then back to the chat
+            if not p["focused"] or p["sel"] in (None, len(p["tabs"]) - 1): break
+            tm(pane, "send-keys", "-t", "{P}", "C-x", "Tab"); time.sleep(0.3); p = side_panel(pane)
+            if not p: break
+        if p and p["focused"] and (not p["tabs"] or p["sel"] == len(p["tabs"]) - 1):
+            if p["box"]: focus_chat(pane); return "Not sent: there's text in the terminal's side question box. Send or clear it there first."
+            type_in(pane, text); time.sleep(0.15); tm(pane, "send-keys", "-t", "{P}", "Enter"); time.sleep(0.3)
+            p = side_panel(pane); focus_chat(pane)
+            return None if p and not p["box"] else "The side question may not have gone. Check the chat's terminal."
+    if err := chat_prompt(pane, "/btw " + text): return err
+    for _ in range(16):  # the panel opens with the keyboard
+        time.sleep(0.25)
+        if side_focused(pane): focus_chat(pane); return
+    return "Claude Code didn't open the side question. Check the chat's terminal."
+
+def btw_close(pane, hidden=False):
+    """Closes every side chat in the terminal (ctrl+x x on each tab, the panel taking the keyboard first). With hidden (the
+    transcript has side chats open but no panel shows), a bare /btw shows the panel first. None once it has gone."""
+    for _ in range(20):
+        p = side_panel(pane)
+        if p is None:
+            if not hidden: return
+            hidden = False
+            if err := chat_prompt(pane, "/btw"): return err
+            time.sleep(0.5); continue
+        tm(pane, "send-keys", "-t", "{P}", "C-x", "x" if p["focused"] else "Tab"); time.sleep(0.3)
+    return "Couldn't close the side questions. Close them in the chat's terminal (ctrl+x x)."
+
+BTW = {}  # transcript -> what has been read of its side chats
+def btw_chats(f):
+    """The side chats (/btw) open in a chat, oldest first, each [{q, a}]: Claude Code writes a chat's whole state when an answer
+    finishes, and null once it is closed. Read on from where the last call stopped."""
+    with _msgs_lock:
+        st = BTW.setdefault(str(f), {"lock": threading.Lock()})
+    with st["lock"]:
+        s = f.stat()
+        if st.get("ino") != (s.st_dev, s.st_ino) or s.st_size < st["off"]: st.update(ino=(s.st_dev, s.st_ino), off=0, chats={})
+        with open(f, "rb") as fh:
+            fh.seek(st["off"]); rest = b""
+            for blk in iter(lambda: fh.read(1 << 25), b""):
+                rest += blk; cut = rest.rfind(b"\n") + 1
+                for l in rest[:cut].split(b"\n"):
+                    if b'"cc-plugin-btw"' not in l or b'"state:kept"' not in l: continue
+                    try: r = json.loads(l)["pluginRow"]; d = r["data"]
+                    except Exception: continue
+                    if r.get("plugin") == "cc-plugin-btw" and d.get("key") == "chat" and isinstance(d.get("id"), str): st["chats"][d["id"]] = d.get("value")
+                st["off"] += cut; rest = rest[cut:]
+        n = lambda k: int(k.rsplit("-", 1)[-1]) if k.rsplit("-", 1)[-1].isdigit() else 0
+        return [{"id": k, "items": [{"q": str(x.get("question") or ""), "a": x.get("answer") if isinstance(x.get("answer"), str) else None} for x in v if isinstance(x, dict)]}
+                for k, v in sorted(st["chats"].items(), key=lambda kv: n(kv[0])) if isinstance(v, list)]
 
 PASTED = re.compile(r"\[(?:Pasted text #\d+(?: \+(\d+) lines)?|(Image) #\d+)\]")
 
@@ -4063,6 +4146,11 @@ class H(BaseHTTPRequestHandler):
             f = chat_file(m.group(1), hq)
             n = int((urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query).get("n") or ["60"])[0])
             return self.send(200, {"items": with_sent(m.group(1), messages(f, min(n, 2000)), f)}) if f else self.send(404, {"error": "none"})
+        m = re.fullmatch(r"/api/btw/([0-9a-f-]{36})", path)
+        if m:  # a chat's side questions, and whether its terminal shows the panel
+            f, q = chat_file(m.group(1), hq), qs.get("pane", [""])[0]
+            p = side_panel(q) if re.fullmatch(PANE_RE, q) and valid_pane(q) else None
+            return self.send(200, {"chats": btw_chats(f) if f else [], "panel": bool(p)})
         m = re.fullmatch(r"/api/catchup/([0-9a-f-]{36})", path)
         if m: return self.send(200, catchup(m.group(1)) or {})
         m = re.fullmatch(r"/api/info/([0-9a-f-]{36})", path)
@@ -4418,7 +4506,7 @@ class H(BaseHTTPRequestHandler):
         pane = body.get("pane", "")
         if not re.fullmatch(PANE_RE, pane): return self.send(400, {"error": "pane"})
         if not valid_pane(pane): return self.send(409, {"error": "This chat has ended: its terminal is closed. Resume it from the list to carry on."})  # the page says why and keeps the text
-        if self.path in ("/api/send", "/api/choose", "/api/key", "/api/login") and any(x["pane"] == pane and x["dropped"] for x in remote_chats()):  # typing would reach ssh, or a password prompt
+        if self.path in ("/api/send", "/api/choose", "/api/key", "/api/login", "/api/btw", "/api/btw/close") and any(x["pane"] == pane and x["dropped"] for x in remote_chats()):  # typing would reach ssh, or a password prompt
             return self.send(409, {"error": "This chat isn't connected. Reconnect it first."})
         if self.path == "/api/procs/kill":
             pid = body.get("pid")
@@ -4426,6 +4514,12 @@ class H(BaseHTTPRequestHandler):
             return self.send(409 if "error" in r else 200, r)  # 409 carries the reason to the page
         if self.path == "/api/send":
             with SEND_LOCKS.setdefault(pane, threading.Lock()): return self.send_msg(pane, body)  # a retried request waits for the first, then gets its answer
+        if self.path in ("/api/btw", "/api/btw/close"):  # a side question (/btw), or closing them all, in the chat's terminal
+            t = body.get("text")
+            if self.path == "/api/btw" and not (isinstance(t, str) and 0 < len(t.strip()) and len(t) <= 8000): return self.send(400, {"error": "Nothing to ask."})
+            with SEND_LOCKS.setdefault(pane, threading.Lock()):
+                err = btw_ask(pane, t, bool(body.get("new"))) if self.path == "/api/btw" else btw_close(pane, bool(body.get("hidden")))
+            return self.send(409, {"error": err}) if err else self.send(200, {"ok": True})
         if self.path == "/api/login":  # the code from Claude's sign-in page, typed into its sign-in screen
             code = body.get("code").strip() if isinstance(body.get("code"), str) else ""
             if not re.fullmatch(r"[\x21-\x7e]{1,500}", code): return self.send(400, {"error": "That code doesn't look right. Copy it again."})

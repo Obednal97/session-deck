@@ -2,7 +2,7 @@
 while it was open went into the panel as another side question: never saved to the transcript, so the deck showed the
 message as queued for good while Claude answered it in the panel. The deck now hands the keyboard back to the main prompt
 first (ctrl+x tab), leaving the panel and its answers open."""
-import os, sys, tempfile, unittest
+import json, os, sys, tempfile, unittest
 from pathlib import Path
 
 TMP = tempfile.mkdtemp()
@@ -33,6 +33,8 @@ class SideTerm(Term):
         if a[0] == "send-keys" and a[-2:] == ("C-x", "Tab"):
             self.keys.append("C-x Tab"); self.focused = self.focused if self.stuck else not self.focused; return True if ok else ""
         if self.focused and a[0] == "paste-buffer": self.sbox += self.buf; return True if ok else ""
+        if self.focused and a[0] == "send-keys" and a[-1] == "Escape":
+            self.keys.append("Escape"); self.focused = self.focused and self.stuck; return True if ok else ""
         if self.focused and a[0] == "send-keys" and a[-1] == "Enter":
             self.keys.append("Enter")
             if self.sbox: self.side.append(self.sbox); self.sbox = ""
@@ -71,5 +73,113 @@ class SidePanel(unittest.TestCase):
     def test_keys_from_the_deck_reach_the_chat(self):  # Send now, Esc, menu keys: meant for the chat, not the panel
         t = SideTerm(); server.tm = t
         server.focus_chat("t.1"); self.assertFalse(t.focused)
+
+
+SEL = "\x1b[1;7m"
+
+class BtwTerm(Term):
+    """Claude Code with /btw (2.1.352): "/btw <q>" from the chat's prompt opens a new tab, selected and focused; typing while
+    the panel is focused is a follow-up in the selected tab; from the chat, ctrl+x tab focuses the shown tab, then steps through
+    the others (wrapping) and back to the chat; Esc goes back to the chat; ctrl+x x closes the selected tab; a bare "/btw" hides
+    or shows the panel."""
+    def __init__(self, tabs=(), sel=None, focused=False, hidden=False, **kw):
+        super().__init__(**kw); self.tabs = [[q] for q in tabs]; self.sel = len(self.tabs) - 1 if sel is None else sel
+        self.focused, self.hidden, self.sbox, self.entry = focused, hidden, "", self.sel
+    def screen(self):
+        main = super().screen().split("\n"); k = next(i for i, l in enumerate(main) if "─" * 50 in l)
+        if not self.tabs or self.hidden: return "\n".join(main)
+        head = "" if len(self.tabs) == 1 else "   ".join((SEL + t[0] + "\x1b[0m") if i == self.sel and self.focused else t[0] for i, t in enumerate(self.tabs))
+        body = [x for q in self.tabs[self.sel] for x in (" ❯ " + q, "", " ⏺ An answer.", "")]
+        panel = [" " + head.ljust(60) + "  ✕", ""] + body + ["─" * 70, " ❯ " + (self.sbox or "Ask a side question" + (" ⏎" if self.focused else "")), "─" * 70,
+                 (ANSWERING if getattr(self, "answering", False) else FOCUSED) if self.focused else AWAY]
+        left = main[:k]; left = [""] * (len(panel) - len(left)) + left
+        return "\n".join([l.ljust(W) + "\x1b[48;5;235m│\x1b[39m" + p for l, p in zip(left, panel)] + main[k:])
+    def __call__(self, key, *a, ok=False, inp=None):
+        r = True if ok else ""
+        if a[0] == "send-keys" and a[-2:] == ("C-x", "Tab"):
+            self.keys.append("C-x Tab")
+            if not self.tabs or self.hidden: return r
+            if not self.focused: self.focused, self.entry = True, self.sel
+            else:
+                n = (self.sel + 1) % len(self.tabs)
+                if n == self.entry: self.focused = False
+                else: self.sel = n
+            return r
+        if a[0] == "send-keys" and a[-1] == "Escape" and self.focused: self.keys.append("Escape"); self.focused = False; return r
+        if a[0] == "send-keys" and a[-2:] == ("C-x", "x"):
+            self.keys.append("C-x x")
+            if self.focused: del self.tabs[self.sel]; self.sel = len(self.tabs) - 1; self.focused = False
+            return r
+        if self.focused and a[0] == "paste-buffer": self.sbox += self.buf; return r
+        if a[0] == "send-keys" and a[-1] == "Enter":
+            if self.focused:
+                self.keys.append("Enter")
+                if self.sbox: self.tabs[self.sel].append(self.sbox); self.sbox = ""
+                return r
+            if self.box.startswith("/btw"):
+                self.keys.append("Enter"); q = self.box[4:].strip(); self.box = ""
+                if q: self.tabs.append([q]); self.sel, self.entry, self.focused, self.hidden = len(self.tabs) - 1, len(self.tabs) - 1, True, False
+                elif self.tabs: self.hidden = not self.hidden
+                return r
+        return super().__call__(key, *a, ok=ok, inp=inp)
+
+class Btw(unittest.TestCase):
+    def setUp(self): self.old = server.tm
+    def tearDown(self): server.tm = self.old
+    def use(self, t): server.tm = t; return t
+
+    def test_the_panel_is_read_off_the_screen(self):
+        self.use(BtwTerm(tabs=["rivers", "lakes"], focused=True))
+        self.assertEqual(server.side_panel("t.1"), {"focused": True, "answering": False, "tabs": ["rivers", "lakes"], "sel": 1, "box": ""})
+        self.use(BtwTerm(tabs=["rivers"])); self.assertEqual(server.side_panel("t.1"), {"focused": False, "answering": False, "tabs": [], "sel": None, "box": ""})
+        self.use(BtwTerm()); self.assertIsNone(server.side_panel("t.1"))
+
+    def test_a_first_question_opens_a_side_chat_and_hands_the_keyboard_back(self):
+        t = self.use(BtwTerm())
+        self.assertIsNone(server.btw_ask("t.1", "where is\nthe onboarding built?"))
+        self.assertEqual((t.tabs, t.focused, t.sent), ([["where is the onboarding built?"]], False, []))
+
+    def test_a_follow_up_goes_to_the_newest_side_chat(self):
+        t = self.use(BtwTerm(tabs=["rivers", "lakes"]))
+        self.assertIsNone(server.btw_ask("t.1", "and the deepest?"))
+        self.assertEqual((t.tabs, t.focused), ([["rivers"], ["lakes", "and the deepest?"]], False))
+
+    def test_a_follow_up_reaches_the_newest_side_chat_when_another_tab_shows(self):
+        t = self.use(BtwTerm(tabs=["rivers", "lakes", "hills"], sel=0))
+        self.assertIsNone(server.btw_ask("t.1", "and the highest?"))
+        self.assertEqual((t.tabs, t.focused), ([["rivers"], ["lakes"], ["hills", "and the highest?"]], False))
+
+    def test_the_keyboard_comes_back_from_any_tab(self):  # ctrl+x tab only steps through the tabs; Esc goes straight back
+        for sel in range(3):
+            for answering in (False, True):  # an answer being written isn't stopped: no Esc
+                t = self.use(BtwTerm(tabs=["rivers", "lakes", "hills"], sel=sel, focused=True)); t.entry, t.answering = sel, answering
+                self.assertTrue(server.focus_chat("t.1")); self.assertFalse(t.focused); self.assertEqual(t.tabs, [["rivers"], ["lakes"], ["hills"]])
+                self.assertEqual("Escape" in t.keys, not answering)
+
+    def test_new_starts_a_side_chat_even_with_one_open(self):
+        t = self.use(BtwTerm(tabs=["rivers"]))
+        self.assertIsNone(server.btw_ask("t.1", "mountains?", new=True)); self.assertEqual(t.tabs, [["rivers"], ["mountains?"]])
+
+    def test_text_in_the_chats_box_is_kept_and_nothing_is_asked(self):
+        t = self.use(BtwTerm(box="half a thought"))
+        self.assertIn("message box", server.btw_ask("t.1", "mountains?")); self.assertEqual((t.tabs, t.box), ([], "half a thought"))
+
+    def test_close_closes_every_side_chat_in_the_terminal(self):
+        t = self.use(BtwTerm(tabs=["rivers", "lakes", "hills"]))
+        self.assertIsNone(server.btw_close("t.1")); self.assertEqual((t.tabs, t.box, t.sent), ([], "", []))
+
+    def test_close_shows_a_hidden_panel_first(self):
+        t = self.use(BtwTerm(tabs=["rivers"], hidden=True))
+        self.assertIsNone(server.btw_close("t.1", hidden=True)); self.assertEqual(t.tabs, [])
+
+class BtwChats(unittest.TestCase):
+    def row(self, i, v): return json.dumps({"type": "system", "subtype": "informational", "content": "", "timestamp": "2026-12-18T14:26:59.731Z",
+                                            "pluginRow": {"plugin": "cc-plugin-btw", "name": "state:kept", "data": {"key": "chat", "id": f"btw-{i}", "value": v}}}) + "\n"
+    def test_side_chats_come_from_the_transcript(self):
+        f = Path(TMP, "s.jsonl"); qa = lambda q, a: {"question": q, "answer": a, "calls": []}
+        f.write_text(json.dumps({"type": "user", "message": {"role": "user", "content": "hi"}}) + "\n" + self.row(1, [qa("rivers?", "Nile")]) + self.row(2, [qa("lakes?", "Superior")]) + "not json\n")
+        self.assertEqual(server.btw_chats(f), [{"id": "btw-1", "items": [{"q": "rivers?", "a": "Nile"}]}, {"id": "btw-2", "items": [{"q": "lakes?", "a": "Superior"}]}])
+        with open(f, "a") as h: h.write(self.row(1, None) + self.row(2, [qa("lakes?", "Superior"), qa("deepest?", None)]) + self.row(10, [qa("hills?", "Pennines")]))
+        self.assertEqual(server.btw_chats(f), [{"id": "btw-2", "items": [{"q": "lakes?", "a": "Superior"}, {"q": "deepest?", "a": None}]}, {"id": "btw-10", "items": [{"q": "hills?", "a": "Pennines"}]}])
 
 if __name__ == "__main__": unittest.main()
