@@ -1137,7 +1137,7 @@ function chatOpts(r){return sel('op','Permissions',PERMO.map(([v,t])=>[v,v=='byp
  sel('oe','Effort',[['','Default'],['low','Low'],['medium','Medium'],['high','High'],['xhigh','Extra high'],['max','Max']])+
  `<div><label class=lbl for=on>Name</label><input id=on type=text maxlength=60 autocomplete=off placeholder="Optional"></div></div>${r?'':'<label class=ck style="margin-top:8px"><input type=checkbox id=ow disabled> New git worktree (fresh chats only)</label>'}</details>`}
 const optVals=()=>({perm:$('op').value,model:$('om').value,effort:$('oe').value,name:$('on').value.trim(),worktree:!!$('ow')&&$('ow').checked});
-function open_(s){const was=rank(s);termSet(false);s.login=null;if(!s.aiva)AV.cf=null;cur=s;prUI();$('title').tabIndex=0;$('title').setAttribute('role','button');$('title').title='Chat details';waitingUI();$('back').hidden=!stack.length&&!s.aiva;$('mb').hidden=!!stack.length||!!s.aiva;document.body.classList.toggle('aiva',!!s.aiva);document.body.classList.toggle('sshv',!!s.ssh);sshUI();agT=0;if(s.pane)LS('last',s.pane);$('title').textContent=s.title||s.name;$('foot').hidden=!!s.ro;$('tv').hidden=!!s.ro||!!s.agent;busy=!!s.working;$('sug').hidden=true;if(s.aiva)$('ta').placeholder='Message Aiva';$('main').dataset.s='';cur.key='';menuKey=loginKey='';$('menu').hidden=$('login').hidden=true;const ro=!!s.ro&&!s.agent;$('stats').hidden=ro||!statsOpen;$('status').hidden=ro;loadDraft();poll();$('main').innerHTML='<div class=h>Loading…</div>';catchUp(s,was);if(s.ssh)return termSet(true);if(!s.aiva)return draw();requestAnimationFrame(()=>requestAnimationFrame(()=>cur===s&&draw()));tick(avLoad)}// Aiva's is painted after the layout settles, or the resize keeping the bottom line in place scrolls it back up
+function open_(s){const was=rank(s);termSet(false);s.login=null;if(!s.aiva)AV.cf=null;cur=s;prUI();$('title').tabIndex=0;$('title').setAttribute('role','button');$('title').title='Chat details';waitingUI();$('back').hidden=!stack.length&&!s.aiva;$('mb').hidden=!!stack.length||!!s.aiva;document.body.classList.toggle('aiva',!!s.aiva);document.body.classList.toggle('sshv',!!s.ssh);sshUI();agT=0;if(s.pane)LS('last',s.pane);$('title').textContent=s.title||s.name;$('foot').hidden=!!s.ro;$('tv').hidden=!!s.ro||!!s.agent;busy=!!s.working;$('sug').hidden=true;if(s.aiva)$('ta').placeholder='Message Aiva';$('main').dataset.s='';FOL=true;cur.key='';menuKey=loginKey='';$('menu').hidden=$('login').hidden=true;const ro=!!s.ro&&!s.agent;$('stats').hidden=ro||!statsOpen;$('status').hidden=ro;loadDraft();poll();$('main').innerHTML='<div class=h>Loading…</div>';catchUp(s,was);if(s.ssh)return termSet(true);if(!s.aiva)return draw();requestAnimationFrame(()=>requestAnimationFrame(()=>cur===s&&draw()));tick(avLoad)}// Aiva's is painted after the layout settles, or the resize keeping the bottom line in place scrolls it back up
 let stack=[];$('back').onclick=()=>{if(cur&&cur.aiva&&!stack.length){home();return COL||openMenu()}$('menu').hidden=$('login').hidden=true;menuKey=loginKey='';const p=stack.pop();if(p)open_(p)};
 const tok=n=>(n=n||0)>=1e6?(n/1e6).toFixed(1)+'M':n>=1e4?Math.round(n/1e3)+'k':n>=1e3?(n/1e3).toFixed(1)+'k':String(n);
 const dur=(a,b)=>{const s=Math.max(0,Math.round(((b?new Date(b):Date.now())-new Date(a))/1000));return s<60?s+'s':s<3600?Math.floor(s/60)+'m '+s%60+'s':s<172800?Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m':Math.round(s/86400)+' days'};
@@ -1284,7 +1284,7 @@ function firstMessage(m){
 }
 async function draw(){if(!cur)return;if(cur.aiva)return avPaint();const me=cur;
  if(term)return;if(!cur.session&&!cur.pend){firstMessage($('main'));if(!cur.ro)await list2()}
- else{const d=cur.session?await api(cur.agent?'/api/agent/'+cur.session+'/'+cur.agent+hq():'/api/session/'+cur.session+'?n='+(cur.n||60)+hq('&')).catch(e=>{if(e.st==404&&RH(me))return{items:[],none:1};throw e}):{items:[]},m=$('main'),atEnd=m.scrollHeight-m.scrollTop-m.clientHeight<80;// a new chat has no transcript until Claude saves the first message; show it meanwhile
+ else{const d=cur.session?await api(cur.agent?'/api/agent/'+cur.session+'/'+cur.agent+hq():'/api/session/'+cur.session+'?n='+(cur.n||60)+hq('&')).catch(e=>{if(e.st==404&&RH(me))return{items:[],none:1};throw e}):{items:[]},m=$('main'),atEnd=FOL;// a new chat has no transcript until Claude saves the first message; show it meanwhile
   if(cur!==me||term)return;if((d.none||!d.items?.length)&&!cur.pend&&!cur.agent){firstMessage(m);cur.key='';jumpUI();if(!cur.ro)await list2();return}/* a server's chat knows its session id before the transcript exists */if(cur.pend&&!cur.pend.s){const p=cur.pend.t.trim();if(Date.now()-cur.pend.at>6e5||(d.items||[]).slice(-15).some(x=>x.role=='user'&&(x.text||'').trim()==p))cur.pend=null}const key=JSON.stringify(d.items)+(cur.pend?cur.pend.t+cur.pend.s:'');if(key===cur.key&&cur.box&&m.contains(cur.box)){if(!cur.ro)await list2();return}
   if(paint(m,render((d.items||[]).concat(cur.pend?[{kind:'pend',role:'user',text:cur.pend.t,s:cur.pend.s}]:[]),1),(d.items||[]).length>=(cur.n||60)&&!cur.agent,atEnd))cur.key=key;jumpUI()}
  if(cur===me&&!cur.ro&&!cur.agent){await list2()}}
@@ -1306,13 +1306,16 @@ function paint(m,B,more,atEnd){const box=cur.box&&m.contains(cur.box)&&!cur.grew
  const els=add.flatMap(b=>b.n).filter(n=>n.nodeType==1),q=sel=>els.flatMap(e=>[...(e.matches(sel)?[e]:[]),...e.querySelectorAll(sel)]);
  q('.t').forEach(t=>{if(open.includes(t.firstChild.textContent))t.querySelector('pre').hidden=false});
  q('.tg').forEach(g=>{if((cur.og||new Set()).has(g.dataset.g))g.lastChild.hidden=false});
- q('img[data-src]').forEach(loadImg);
+ q('img[data-src]').forEach(im=>{loadImg(im);im.addEventListener('load',()=>{if(FOL&&m.contains(im))m.scrollTop=m.scrollHeight},{once:true})});// a picture that loads after the scroll keeps a following chat at its end
  q('.a :is(th,td)').forEach(c=>c.textContent.length>40&&c.classList.add('w'));// tables take the width their data needs and scroll; only long cells wrap
  q('.a pre').forEach(p=>{const w=document.createElement('div');w.className='cb';p.replaceWith(w);w.append(p);w.insertAdjacentHTML('beforeend','<button class=cpy>Copy</button>')});
  if(cur.grew){m.scrollTop=m.scrollHeight-h0+t0;cur.grew=0;m.dataset.s=1}
  cur.unseen=box&&k&&!atEnd?(cur.unseen||0)+Math.max(0,add.length-(A.length-(k?s+k:0))):0;
  $('turns').hidden=cur.aiva||cur.agent||cur.bl.filter(b=>b.x?.role=='user'&&b.x.kind=='text').length<2;
  if(atEnd||!m.dataset.s){m.scrollTop=m.scrollHeight;m.dataset.s=1}return true}
+// FOL: the chat follows its end. Only the reader's scrolling changes it, never content growing under them: measured at each repaint,
+// a screenshot that loaded after the scroll left the chat 270px short of its end, and from then on it stopped following
+let FOL=true;
 function jumpUI(){const m=$('main'),j=$('jump'),far=m.scrollHeight-m.scrollTop-m.clientHeight,on=!!(cur&&cur.box&&m.contains(cur.box));if(on&&far<80)cur.unseen=0;
  j.hidden=!on||far<=m.clientHeight;if(on)j.textContent='↓ '+(cur.unseen?cur.unseen+' new':'Latest')}
 // Navigate the messages already loaded in this chat. No search or transcript request.
@@ -1338,7 +1341,7 @@ $('turns').onclick=()=>{
  };
  drawTurns();showSheet();if(FINE.matches)filter.focus()
 };
-$('main').addEventListener('scroll',jumpUI,{passive:true});$('jump').onclick=()=>{const m=$('main');m.scrollTo({top:m.scrollHeight,behavior:RM.matches?'instant':'smooth'})};
+$('main').addEventListener('scroll',()=>{const m=$('main');FOL=m.scrollHeight-m.scrollTop-m.clientHeight<80;jumpUI()},{passive:true});$('jump').onclick=()=>{const m=$('main');m.scrollTo({top:m.scrollHeight,behavior:RM.matches?'instant':'smooth'})};
 function copyText(t){(navigator.clipboard?navigator.clipboard.writeText(t):Promise.reject()).catch(()=>{const a=document.createElement('textarea');a.value=t;a.style.cssText='position:fixed;top:0;opacity:0';document.body.append(a);a.select();a.setSelectionRange(0,t.length);document.execCommand('copy');a.remove()}).then(()=>toast('Copied'))}
 // tap a message for Copy (and Edit and resend on your own); code blocks get their own Copy
 $('main').addEventListener('click',e=>{const c=e.target.closest('.cpy');if(c)return copyText(c.previousSibling.textContent);
