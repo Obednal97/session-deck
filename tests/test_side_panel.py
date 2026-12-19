@@ -2,7 +2,7 @@
 while it was open went into the panel as another side question: never saved to the transcript, so the deck showed the
 message as queued for good while Claude answered it in the panel. The deck now hands the keyboard back to the main prompt
 first (ctrl+x tab), leaving the panel and its answers open."""
-import json, sys, tempfile, unittest
+import json, re, sys, tempfile, unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -133,13 +133,24 @@ class BtwTerm(Term):
         if a[0] == "send-keys" and a[-1] == "Enter":
             if self.focused:
                 self.keys.append("Enter")
-                if self.sbox: self.tabs[self.sel].append(self.sbox); self.sbox = ""
+                if self.sbox: self.tabs[self.sel].append(self.sbox); self.sbox = ""; self.answering = True
                 return r
             if self.box.startswith("/btw"):
                 self.keys.append("Enter"); q = self.box[4:].strip(); self.box = ""
-                if q: self.tabs.append([q]); self.sel, self.entry, self.focused, self.hidden = len(self.tabs) - 1, len(self.tabs) - 1, True, False
+                if q: self.tabs.append([q]); self.sel, self.entry, self.focused, self.hidden, self.answering = len(self.tabs) - 1, len(self.tabs) - 1, True, False, True
                 elif self.tabs: self.hidden = not self.hidden
                 return r
+        return super().__call__(key, *a, ok=ok, inp=inp)
+
+class LateTerm(BtwTerm):
+    """BtwTerm redrawn late, as a busy Claude Code is: after each key the screen shows what it showed before for `lag` more reads."""
+    def __init__(self, lag=15, **kw): super().__init__(**kw); self.lag, self.stale, self.left = lag, None, 0
+    def __call__(self, key, *a, ok=False, inp=None):
+        if a[0] == "capture-pane" and self.left > 0:
+            self.left -= 1; return self.stale if "-e" in a else re.sub(r"\x1b\[[0-9;]*m", "", self.stale)
+        if a[0] in ("send-keys", "paste-buffer"):
+            if self.left <= 0: self.stale = self.screen()
+            self.left = self.lag
         return super().__call__(key, *a, ok=ok, inp=inp)
 
 class Btw(unittest.TestCase):
@@ -148,10 +159,21 @@ class Btw(unittest.TestCase):
     def use(self, t): server.tm = t; return t
 
     def test_the_panel_is_read_off_the_screen(self):
-        self.use(BtwTerm(tabs=["rivers", "lakes"], focused=True))
-        self.assertEqual(server.side_panel("t.1"), {"focused": True, "answering": False, "tabs": ["rivers", "lakes"], "sel": 1, "box": ""})
-        self.use(BtwTerm(tabs=["rivers"])); self.assertEqual(server.side_panel("t.1"), {"focused": False, "answering": False, "tabs": [], "sel": None, "box": ""})
+        self.use(BtwTerm(tabs=["rivers", "lakes"], focused=True)); bare = lambda p: p and {k: v for k, v in p.items() if k != "body"}
+        self.assertEqual(bare(server.side_panel("t.1")), {"focused": True, "answering": False, "tabs": ["rivers", "lakes"], "sel": 1, "box": ""})
+        self.use(BtwTerm(tabs=["rivers"])); self.assertEqual(bare(server.side_panel("t.1")), {"focused": False, "answering": False, "tabs": [], "sel": None, "box": ""})
         self.use(BtwTerm()); self.assertIsNone(server.side_panel("t.1"))
+
+    def test_the_newest_answer_is_read_off_the_panel(self):  # Claude Code saves it to the transcript only when the chat's turn ends
+        body = [" ❯ an older question", "", " ⏺ An older answer.", "", " ❯ In build 522, how can I create an all-day", "   event spanning multiple days?", "",
+                " ● Bash(grep -rn isAllDay | head -30)", " ✘ Bash(sed -n 60,82p …) · failed", "", " ● No, not directly in 522. A new all-day",
+                "   event can't be stretched.", "", "   1. When you turn on All day, the editor", "      shows a single date.", "   2. A route that should work:",
+                "      - Drag on empty time, or type the", "        times.", " ↑ 207 more · ↓ 21 more"]
+        self.assertEqual(server.side_last(body), {"q": "In build 522, how can I create an all-day event spanning multiple days?", "more": True,
+            "a": "No, not directly in 522. A new all-day event can't be stretched.\n\n1. When you turn on All day, the editor shows a single date.\n"
+                 "2. A route that should work:\n   - Drag on empty time, or type the times."})
+        self.assertEqual(server.side_last([" ❯ still thinking about it", "", " ● Read(Sources/AppUI/EventEditor.swift)"]), {"q": "still thinking about it", "a": "", "more": False})
+        self.assertIsNone(server.side_last(["", "  nothing asked yet"]))
 
     def test_a_first_question_opens_a_side_chat_and_hands_the_keyboard_back(self):
         t = self.use(BtwTerm())
@@ -174,6 +196,21 @@ class Btw(unittest.TestCase):
                 t = self.use(BtwTerm(tabs=["rivers", "lakes", "hills"], sel=sel, focused=True)); t.entry, t.answering = sel, answering
                 self.assertTrue(server.focus_chat("t.1")); self.assertFalse(t.focused); self.assertEqual(t.tabs, [["rivers"], ["lakes"], ["hills"]])
                 self.assertEqual("Escape" in t.keys, not answering)
+
+    def test_a_follow_up_in_a_slow_terminal_is_asked_once_and_reported_sent(self):  # the panel took over 0.3 s to redraw
+        t = self.use(LateTerm(tabs=["rivers", "lakes"]))
+        self.assertIsNone(server.btw_ask("t.1", "and the deepest?"))
+        self.assertEqual((t.tabs, t.focused), ([["rivers"], ["lakes", "and the deepest?"]], False))
+        self.assertNotIn("Escape", t.keys)  # it's answering: a second Esc, pressed on a stale screen, would stop the chat's reply
+
+    def test_a_first_question_in_a_slow_terminal_opens_once_and_hands_the_keyboard_back(self):
+        t = self.use(LateTerm())
+        self.assertIsNone(server.btw_ask("t.1", "where is the onboarding built?"))
+        self.assertEqual((t.tabs, t.focused, t.sent), ([["where is the onboarding built?"]], False, []))
+
+    def test_the_keyboard_comes_back_with_one_key_in_a_slow_terminal(self):
+        t = self.use(LateTerm(tabs=["rivers"], focused=True)); t.entry = 0
+        self.assertTrue(server.focus_chat("t.1")); self.assertEqual(t.keys, ["Escape"])
 
     def test_new_starts_a_side_chat_even_with_one_open(self):
         t = self.use(BtwTerm(tabs=["rivers"]))

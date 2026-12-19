@@ -715,15 +715,17 @@ let bOpen=false;const BT={s:null,chats:[],pend:[],view:null,t:0,busy:0};
 const btOk=()=>!!(cur&&cur.session&&cur.pane&&!cur.agent&&!cur.aiva&&!cur.ro&&!cur.ssh&&cur.engine!='codex');
 const sq=t=>t.replace(/\s+/g,' ').trim();
 function bpDraw(){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1],last=v===C[C.length-1];
- BT.pend=BT.pend.filter(p=>Date.now()-p.at<18e5&&!C.some(c=>c.items.some(i=>sq(i.q)==p.q)));// shown until its answer is in the transcript
+ // Claude Code saves a side answer only when the chat next sends a prompt or ends its turn: until then the terminal's panel (T) has it
+ const T=BT.term,ns=s=>s.replace(/\s/g,''),onT=p=>!p.id&&T&&T.q&&ns(T.q)==ns(p.q);
+ BT.pend=BT.pend.filter(p=>(Date.now()-p.at<18e5||onT(p))&&!C.some(c=>c.items.some(i=>sq(i.q)==p.q)));// shown until its answer is in the transcript
  put($('bpt'),C.length>1?C.map(c=>`<button type=button class="chip${c===v?' on':''}" data-b="${esc(c.id)}">${esc(c.items[0]?.q||'Side chat')}</button>`).join(''):'');
  const qa=(q,a)=>`<div class=u>${esc(q)}</div>`+a;
  const h=(v?v.items.map(i=>qa(i.q,`<div class=a>${i.a?md(i.a,1):'<span class=bpw>No answer. Ask again, or look in the terminal.</span>'}</div>`)).join(''):'')+
-  BT.pend.filter(p=>p.id?p.id==v?.id:last).map(p=>qa(p.q,`<div class="a bpw">${Date.now()-p.at>(p.id?9e5:18e4)?'No answer yet. Check the terminal.':p.id?'Working in the background… Subagents shows its progress.':'Answering…'}</div>`)).join('');
+  BT.pend.filter(p=>p.id?p.id==v?.id:last).map(p=>qa(p.q,onT(p)&&T.a?`<div class=a>${md(T.a)}</div><div class=bpw>${T.answering?'Still answering in the terminal…':(T.more?'The terminal shows more of this answer. ':'')+'The saved answer shows here once Claude finishes what it\'s doing.'}</div>`:onT(p)?'<div class="a bpw">Answering in the terminal…</div>':`<div class="a bpw">${Date.now()-p.at>(p.id?9e5:18e4)?'No answer yet. Check the terminal.':p.id?'Working in the background… Subagents shows its progress.':'Answering…'}</div>`)).join('');
  const L=v&&v.items[v.items.length-1],act=L&&L.a&&!BT.pend.some(p=>p.id?p.id==v.id:last)?`<div class=bpx><button type=button class=chip data-x=copy title="Copy this answer to this device">Copy</button><button type=button class=chip data-x=send title="Send this question and answer to the chat">Send to chat</button><button type=button class=chip data-x=fork title="A background agent follows this up, with full tools">Fork</button></div>`:'';
  const l=$('bpl'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;if(put(l,h?h+act:'<div class=none>Ask about this chat. Claude carries on with its work, and the question shows in the terminal\'s side panel too.</div>')&&end)l.scrollTop=l.scrollHeight}
-async function bpLoad(){if(!bOpen||!btOk())return;const me=cur;BT.t=Date.now();let d;try{d=await api('/api/btw/'+me.session+'?pane='+encodeURIComponent(me.pane)+hq('&'))}catch(e){return}if(cur!==me||!bOpen)return;BT.chats=d.chats||[];BT.panel=d.panel;bpDraw()}
-function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null});if(rOpen)closeRP();bOpen=$('btb').ariaExpanded=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');bpLoad();bpIn();setTimeout(()=>$('bpa').focus(),50)}
+async function bpLoad(){if(!bOpen||!btOk())return;const me=cur;BT.t=Date.now();let d;try{d=await api('/api/btw/'+me.session+'?pane='+encodeURIComponent(me.pane)+hq('&'))}catch(e){return}if(cur!==me||!bOpen)return;BT.chats=d.chats||[];BT.panel=d.panel;BT.term=d.term;bpDraw()}
+function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null,term:null});if(rOpen)closeRP();bOpen=$('btb').ariaExpanded=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');bpLoad();bpIn();setTimeout(()=>$('bpa').focus(),50)}
 const bpIn=()=>{fit($('bpa'));$('bpg').disabled=!sq($('bpa').value)||!!BT.busy};
 function bpHide(){bOpen=$('btb').ariaExpanded=false;$('bp').classList.remove('on');document.body.classList.remove('bpo')}
 async function bpAsk(nw){const a=$('bpa'),t=a.value,me=cur;if(!sq(t)||BT.busy||!btOk())return;BT.busy=1;a.value='';bpIn();

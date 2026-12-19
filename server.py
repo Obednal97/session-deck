@@ -444,22 +444,51 @@ def side_panel(pane):
         tabs = titles(L[head][:-1]) if head is not None else []
         j = R[head].find("\x1b[1;7m") if head is not None else -1
         return {"focused": "ctrl+x x to close" in l, "answering": "esc to stop" in l, "tabs": tabs, "sel": len(titles(ANSI.sub("", R[head][:j]))) if j >= 0 and tabs else None,
-                "box": "" if re.fullmatch(r"Ask a side question(?: ⏎)?", box) else box}
+                "box": "" if re.fullmatch(r"Ask a side question(?: ⏎)?", box) else box, "body": L[head + 1 if head is not None else max(0, top - 60):top]}
     return None
 
-def side_focused(pane):
-    p = side_panel(pane); return bool(p and p["focused"])
+SIDE_WAIT = 6
+def side_wait(pane, done, secs=SIDE_WAIT):
+    """The side panel (None when none shows) once done(panel) holds, or as it is after secs. A busy Claude Code (a long chat, a dozen
+    background tasks) can take seconds to redraw after a key, so the deck waits for the change it expects instead of reading the screen
+    after a fixed pause: a stale screen read as "nothing happened" made it press again (a second Esc reached the chat and stopped Claude's
+    reply) or report a question that had gone as not sent."""
+    end = time.time() + secs
+    while not done(p := side_panel(pane)) and time.time() < end: time.sleep(0.1)
+    return p
+
+def side_last(body):
+    """The newest question and answer drawn in the side panel's body lines, {q, a, more} (more: the panel cuts the answer short), or None.
+    Claude Code saves a side chat to the transcript only when the chat itself next writes a prompt, ends its turn or compacts (2.1.353),
+    so while the chat works the screen is the only copy of the answer. Wrapped lines are joined back into paragraphs and list items."""
+    more = any(re.search(r"↓ \d+ more", l) for l in body)
+    L = [l for l in body if not re.fullmatch(r"\s*(?:↑ \d+ more)?(?: · )?(?:↓ \d+ more)?\s*", l) or not l.strip()]
+    i = next((k for k in range(len(L) - 1, -1, -1) if L[k].lstrip().startswith("❯ ")), None)
+    if i is None: return None
+    j = next((k for k in range(i + 1, len(L)) if not L[k].strip()), len(L))
+    q = " ".join(l.strip() for l in L[i:j]).lstrip("❯").strip()
+    k = next((k for k in range(j, len(L)) if re.match(r"\s*[⏺●]\s+(?!\w+\()", L[k])), None)  # a tool call reads "● Bash(...)"
+    if k is None: return {"q": q, "a": "", "more": more}
+    ind = len(re.match(r"\s*[⏺●]\s+", L[k]).group())
+    out = []
+    for l in [" " * ind + L[k][ind:]] + L[k + 1:]:
+        t = l[ind:] if l[:ind].strip() == "" else l.strip()
+        if not t.strip(): out.append("")
+        elif out and out[-1].strip() and not re.match(r"\s*(?:\d+\.|[-*•])\s", t): out[-1] += " " + t.strip()
+        else: out.append(t.rstrip())
+    return {"q": q, "a": "\n".join(out).strip(), "more": more}
 
 def focus_chat(pane):
     """Gives the keyboard back to the chat's own input box when a side question panel holds it; the panel stays open. Text typed
     meanwhile would become another side question: answered in the panel, never saved to the transcript. Esc goes straight back,
     but stops an answer being written and may clear the panel's box, so then ctrl+x tab, which steps through the tabs before it
-    reaches the chat. Whether the chat has the keyboard."""
+    reaches the chat. Each key waits for the screen to show it. Whether the chat has the keyboard."""
     for _ in range(12):
         p = side_panel(pane)
         if not (p and p["focused"]): return True
         chord(pane, "Tab") if p["answering"] or p["box"] else keys(pane, "Escape")
-        time.sleep(0.3)
+        moved = lambda q: not (q and q["focused"]) or q["sel"] != p["sel"]
+        if not moved(side_wait(pane, moved)): return False  # pressing again on a screen that hasn't moved could reach the chat
     return False
 
 def chord(pane, k):
@@ -470,13 +499,14 @@ def btw_tab(pane, idx=None):
     """Gives the side question panel the keyboard on tab idx (the newest with None); its state then, or None when it can't:
     no panel, or the tab isn't reached (ctrl+x tab steps through the tabs from the one showing, then back to the chat)."""
     p = side_panel(pane)
-    if p and not p["focused"]: chord(pane, "Tab"); time.sleep(0.3); p = side_panel(pane)
+    if p and not p["focused"]: chord(pane, "Tab"); p = side_wait(pane, lambda q: q and q["focused"])
     n = max(1, len(p["tabs"])) if p else 0
     want = n - 1 if idx is None else idx
     for _ in range(n + 1):
         if not (p and p["focused"]) or want >= n: return None
         if (p["sel"] or 0) == want: return p
-        chord(pane, "Tab"); time.sleep(0.3); p = side_panel(pane)
+        chord(pane, "Tab"); was = p["sel"]; p = side_wait(pane, lambda q: not (q and q["focused"]) or q["sel"] != was)
+        if p and p["focused"] and p["sel"] == was: return None
 
 NO_KB = "Not sent: a side question (/btw) has the terminal's keyboard. Close it there (ctrl+x x) and try again."
 NO_BOX = "Not sent: Claude's message box isn't showing in this chat's terminal."
@@ -500,14 +530,14 @@ def btw_ask(pane, text, new=False):
     if not new and side_panel(pane):
         if p := btw_tab(pane):
             if p["box"]: focus_chat(pane); return "Not sent: there's text in the terminal's side question box. Send or clear it there first."
-            submit(pane, text); time.sleep(0.3)
-            p = side_panel(pane); focus_chat(pane)
-            return None if p and not p["box"] else "The side question may not have gone. Check the chat's terminal."
+            submit(pane, text)
+            p = side_wait(pane, lambda q: q and q["answering"])  # an empty box isn't enough: a screen not yet redrawn shows one too
+            focus_chat(pane)
+            return None if p and p["answering"] else "The side question may not have gone. Check the chat's terminal."
     if err := chat_prompt(pane, "/btw " + text): return err
-    for _ in range(16):  # the panel opens with the keyboard
-        time.sleep(0.25)
-        if side_focused(pane): focus_chat(pane); return
-    return "Claude Code didn't open the side question. Check the chat's terminal."
+    p = side_wait(pane, lambda q: q and q["focused"], 10)  # the panel opens with the keyboard
+    focus_chat(pane)
+    return None if p and p["focused"] else "Claude Code didn't open the side question. Check the chat's terminal."
 
 def btw_close(pane, hidden=False):
     """Closes every side chat in the terminal (ctrl+x x on each tab, the panel taking the keyboard first). With hidden (the
@@ -519,7 +549,8 @@ def btw_close(pane, hidden=False):
             hidden = False
             if err := chat_prompt(pane, "/btw"): return err
             time.sleep(0.5); continue
-        chord(pane, "x" if p["focused"] else "Tab"); time.sleep(0.3)
+        chord(pane, "x" if p["focused"] else "Tab")
+        if side_wait(pane, lambda q: q != p) == p: break
     return "Couldn't close the side questions. Close them in the chat's terminal (ctrl+x x)."
 
 def btw_act(pane, what, idx, n):
@@ -530,10 +561,12 @@ def btw_act(pane, what, idx, n):
     if not side_panel(pane): return "The terminal isn't showing the side questions. Open them there with /btw."
     p = btw_tab(pane, idx)
     if not p or max(1, len(p["tabs"])) != n: focus_chat(pane); return "The terminal's side chats don't match these. Wait for the answers to finish, then try again."
-    chord(pane, "s" if what == "send" else "f"); time.sleep(0.5)
+    chord(pane, "s" if what == "send" else "f")
+    if what == "fork": time.sleep(0.5); focus_chat(pane); return
+    end = time.time() + SIDE_WAIT  # Claude Code puts it in the chat's box; focus_chat only once it shows, or a stale screen gets a second key
+    while not (put := (input_box(pane, typed=True) or "").startswith("From a side chat")) and time.time() < end: time.sleep(0.1)
     focus_chat(pane)
-    if what == "fork": return
-    if not (input_box(pane, typed=True) or "").startswith("From a side chat"): return "Claude Code didn't put the answer in the chat's message box. Check the terminal."
+    if not put: return "Claude Code didn't put the answer in the chat's message box. Check the terminal."
     return None if enter(pane) else "The answer is in the chat's message box but didn't send. Check the terminal."
 
 def btw_chats(f):
@@ -4121,7 +4154,7 @@ class H(BaseHTTPRequestHandler):
         if m:  # a chat's side questions, and whether its terminal shows the panel
             f, q = chat_file(m.group(1), hq), arg(self, "pane")
             p = side_panel(q) if re.fullmatch(PANE_RE, q) and valid_pane(q) else None
-            return self.send(200, {"chats": btw_chats(f) if f else [], "panel": bool(p)})
+            return self.send(200, {"chats": btw_chats(f) if f else [], "panel": bool(p), "term": p and dict(side_last(p["body"]) or {}, answering=p["answering"])})
         m = re.fullmatch(rf"/api/catchup/({SID_RE})", path)
         if m: return self.send(200, catchup(m.group(1)) or {})
         m = re.fullmatch(rf"/api/info/({SID_RE})", path)
