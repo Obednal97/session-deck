@@ -12,10 +12,11 @@ RULE = "\x1b[38;5;244m" + "─" * 110
 TEA = "Write a 1500 word essay on the history of tea. Do not use any tools."
 
 class Term:
-    """Claude Code's screen as captured in tmux (2.1.348), driven by the keys the deck sends."""
-    def __init__(self, box="", hint=None, working=False, restore=None, late=0):
+    """Claude Code's screen as captured in tmux (2.1.348), driven by the keys the deck sends. ctrl+s stashes what is typed and, on an
+    empty box, brings it back; sending a message brings it back too (2.1.353). stash=False is a Claude Code without it."""
+    def __init__(self, box="", hint=None, working=False, restore=None, late=0, stash=True):
         self.box, self.hint, self.working, self.restore, self.sent, self.keys, self.buf, self.late = box, hint, working, restore, [], [], "", late
-        self.due = None
+        self.due, self.can_stash, self.stashed = None, stash, None
     def screen(self):
         line = "\x1b[39m❯\xa0" + (f"\x1b[2m{self.hint}\x1b[0m" if self.hint and not self.box else self.box.replace("\n", "\n  "))
         busy = ["✶ Gusting… (1s · ↓ 31 tokens · thinking)"] if self.working else ["✻ Baked for 29s · done 7:57 AM"]
@@ -30,8 +31,11 @@ class Term:
         elif a[0] == "paste-buffer": self.box += self.buf
         elif a[0] == "send-keys":
             k = a[-1]; self.keys.append(k)
-            if k == "Enter" and self.box: self.sent.append(self.box); self.box = ""
+            if k == "Enter" and self.box: self.sent.append(self.box); self.box, self.stashed = self.stashed or "", None
             elif k == "C-c": self.box = ""
+            elif k == "C-s" and self.can_stash:
+                if self.box: self.stashed, self.box = self.box, ""
+                elif self.stashed: self.box, self.stashed = self.stashed, None
             elif k == "Escape" and self.working:
                 self.working = False
                 if self.late: self.due = self.late
@@ -54,11 +58,23 @@ class Deliver(unittest.TestCase):
         self.assertIsNone(self.run_deliver(t, "Shorter, please.", ["Think hard, then write a 2000 word essay on canals.\n" + "\n".join(f"Point {i}" for i in range(30))]))
         self.assertEqual(t.sent, ["Shorter, please."])
 
-    def test_text_typed_in_the_terminal_is_kept_and_nothing_is_sent(self):
-        t = Term(box="half a thought typed on the Mac")
-        err = self.run_deliver(t, "Just say hi.", [TEA])
-        self.assertIn("message box", err); self.assertEqual(t.sent, []); self.assertEqual(t.box, "half a thought typed on the Mac")
-        self.assertNotIn("C-c", t.keys)
+    def test_a_draft_typed_in_the_terminal_is_set_aside_and_comes_back(self):  # it used to block the chat's own send
+        for working in (False, True):  # while Claude works, the message queues and the draft still comes back
+            t = Term(box="half a thought typed on the Mac", working=working)
+            self.assertIsNone(self.run_deliver(t, "Just say hi.", [TEA]))
+            self.assertEqual((t.sent, t.box), (["Just say hi."], "half a thought typed on the Mac"))  # the draft back, and never sent
+            self.assertNotIn("C-c", t.keys)
+
+    def test_without_a_stash_a_terminal_draft_is_kept_and_nothing_is_sent(self):
+        t = Term(box="half a thought typed on the Mac", stash=False)
+        self.assertIn("message box", self.run_deliver(t, "Just say hi.", [TEA]))
+        self.assertEqual((t.sent, t.box), ([], "half a thought typed on the Mac")); self.assertNotIn("C-c", t.keys)
+
+    def test_a_draft_comes_back_when_the_message_cant_be_typed(self):
+        t = Term(box="half a thought"); orig = server.type_in; server.type_in = lambda pane, text, bracket=True: False
+        try: self.assertIn("didn't take", self.run_deliver(t, "Just say hi."))
+        finally: server.type_in = orig
+        self.assertEqual((t.sent, t.box), ([], "half a thought"))
 
     def test_a_dim_hint_counts_as_empty(self):
         t = Term(hint="Press up to edit queued messages")
@@ -68,8 +84,8 @@ class Deliver(unittest.TestCase):
     def test_the_owners_own_paste_survives_a_deck_send(self):
         for box in ("[Pasted text #3 +12 lines]", "[Image #1]", "[Image #1] look at this"):
             t = Term(box=box)
-            self.assertIn("message box", self.run_deliver(t, "Just say hi.", [TEA, "look at this"]))
-            self.assertEqual((t.sent, t.box), ([], box)); self.assertNotIn("C-c", t.keys)
+            self.assertIsNone(self.run_deliver(t, "Just say hi.", [TEA, "look at this"]))
+            self.assertEqual((t.sent, t.box), (["Just say hi."], box)); self.assertNotIn("C-c", t.keys)
 
     def test_a_placeholder_matches_only_a_prompt_of_its_shape(self):
         canals = "Think hard, then write a 2000 word essay on canals.\n" + "\n".join(f"Point {i}" for i in range(30))

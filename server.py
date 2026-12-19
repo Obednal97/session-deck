@@ -623,28 +623,41 @@ def stop_reply(pane, expect=False):
         return
     return "Couldn't stop Claude's reply, so the message wasn't sent. Try again."
 
+def stash(pane):
+    """Sets aside what is typed in the chat's input box with ctrl+s, Claude Code's own stash (2.1.353: "draft stashed"), which puts it
+    back by itself once the next message is sent, while Claude works too (that one queues). Images and pasted blocks in it come back
+    whole. ctrl+s again on an empty box brings it back. A draft stashed in the terminal earlier is replaced by this one. Whether the box emptied."""
+    keys(pane, "C-s"); end = time.time() + SIDE_WAIT
+    while (t := input_box(pane, typed=True)) and time.time() < end: time.sleep(0.1)
+    return t == ""
+
 def deliver(pane, text, imgs=(), known=lambda: ()):
     """Types a message into a chat and sends it. Returns None once it is sent, else why it wasn't (nothing is left typed in the chat).
-    The input box must be empty first; text in it that is one of known(), [(text, images)] (Claude Code puts a prompt stopped before any
-    reply back), is cleared."""
+    Text in the input box that is one of known(), [(text, images)] (Claude Code puts a prompt stopped before any reply back), is cleared;
+    any other text there is someone's unsent draft, so it is stashed and comes back once the message has gone."""
     close_viewer(pane)
     if not focus_chat(pane): return NO_KB
     if input_box(pane, 15) is None: return NO_BOX  # a chat that is still starting: wait for its input box, or the paste lands nowhere
-    t = input_box(pane, typed=True)
-    if t:
-        if not any(same_prompt(t, k, n) for k, n in known()): return BOX_FULL
+    t, kept = input_box(pane, typed=True), None
+    if t and not any(same_prompt(t, k, n) for k, n in known()):
+        if not stash(pane): return BOX_FULL
+        kept = re.sub(r"\s", "", t)
+    elif t:
         if pane_screen(pane)["working"]: return "Not sent: Claude is working and there's text in the terminal's message box. Try again when it stops."
         ctrl_c(pane); time.sleep(0.3)  # clears the box
         if input_box(pane, typed=True): return "Not sent: couldn't clear the terminal's message box. Try again."
+    # what is typed in the box now, once the draft is back counting as nothing: Enter on it would send the draft
+    left = lambda p: (b := input_box(p, typed=True)) and re.sub(r"\s", "", b) != kept
     ok = True
     if imgs:  # pasted on their own, the paths become [Image #N]; the text must be a separate paste after them
         ok = type_in(pane, " ".join(f'"{f}"' for f in imgs)); time.sleep(0.4)
     if ok and (text or not imgs): ok = type_in(pane, (" " if imgs else "") + text)
-    if ok and enter(pane): return
-    if input_box(pane, typed=True):  # typed but not taken: clear it, as the page puts the text back in its own box
+    if ok and enter(pane, left): return
+    if left(pane):  # typed but not taken: clear it, as the page puts the text back in its own box
         if pane_screen(pane)["working"]: return  # Claude is busy and will take it when it can; Ctrl-C now would interrupt the turn
-        ctrl_c(pane)
+        ctrl_c(pane); time.sleep(0.3)
     elif ok: return
+    if kept and input_box(pane, typed=True) == "": keys(pane, "C-s")  # nothing went, so the draft comes back now
     return NOT_TAKEN
 
 AG_ROW = re.compile(r"^(\u276f )?\s*([\u23fa\u25ef]) (.+?)\s*$")  # the agents list under Claude's input: "❯" marks the selected row, ⏺ the agent the input goes to
