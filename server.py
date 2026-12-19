@@ -424,7 +424,9 @@ def close_viewer(pane):
         if input_box(pane) is not None or not re.search(r"(?i)esc to close", cap(pane)[-600:]): return
         keys(pane, "Escape"); time.sleep(0.5)
 
-SIDE_HINT = re.compile(r"esc to (?:go back|stop) · .*ctrl\+x x to close\s*$|ctrl\+x tab to type here(?: · /btw to hide)?\s*$")
+# the key hints under the panel's box, read from their start: a narrow panel drops what doesn't fit, so a follow-up being answered shows
+# only "esc to stop · ctrl+x c/f/s to copy/fork/send" (2.1.353), and nothing of it but its start can be relied on
+SIDE_HINT = re.compile(r"^\s*(?:esc to (?:go back|stop) · ctrl\+x |ctrl\+x tab to type here)")
 
 def side_panel(pane):
     """The /btw side question panel beside the chat, None when it isn't showing: whether it has the keyboard, its tab titles
@@ -443,7 +445,7 @@ def side_panel(pane):
         head = next((k for k in range(top - 1, -1, -1) if L[k].endswith("✕")), None)
         tabs = titles(L[head][:-1]) if head is not None else []
         j = R[head].find("\x1b[1;7m") if head is not None else -1
-        return {"focused": "ctrl+x x to close" in l, "answering": "esc to stop" in l, "tabs": tabs, "sel": len(titles(ANSI.sub("", R[head][:j]))) if j >= 0 and tabs else None,
+        return {"focused": l.lstrip().startswith("esc to"), "answering": l.lstrip().startswith("esc to stop"), "tabs": tabs, "sel": len(titles(ANSI.sub("", R[head][:j]))) if j >= 0 and tabs else None,
                 "box": "" if re.fullmatch(r"Ask a side question(?: ⏎)?", box) else box, "body": L[head + 1 if head is not None else max(0, top - 60):top]}
     return None
 
@@ -530,10 +532,12 @@ def btw_ask(pane, text, new=False):
     if not new and side_panel(pane):
         if p := btw_tab(pane):
             if p["box"]: focus_chat(pane); return "Not sent: there's text in the terminal's side question box. Send or clear it there first."
+            ns = lambda t: re.sub(r"\s", "", t); before = p["body"]
+            asked = lambda q: q and (q["answering"] or q["body"] != before and ns((side_last(q["body"]) or {}).get("q", "")) == ns(text))
             submit(pane, text)
-            p = side_wait(pane, lambda q: q and q["answering"])  # an empty box isn't enough: a screen not yet redrawn shows one too
+            p = side_wait(pane, asked)  # an empty box isn't enough (a screen not yet redrawn shows one too), and a short answer may be over before it's seen
             focus_chat(pane)
-            return None if p and p["answering"] else "The side question may not have gone. Check the chat's terminal."
+            return None if asked(p) else "The side question may not have gone. Check the chat's terminal."
     if err := chat_prompt(pane, "/btw " + text): return err
     p = side_wait(pane, lambda q: q and q["focused"], 10)  # the panel opens with the keyboard
     focus_chat(pane)

@@ -15,6 +15,7 @@ W = 88  # the chat's column; the panel is drawn to its right after a │ (Claude
 FOCUSED = "  esc to go back · ctrl+x c/f/s to copy/fork/send · ctrl+x x to close"
 ANSWERING = "  esc to stop · ctrl+x c/f/s to copy/fork/send · ctrl+x x to close"
 AWAY = "  ctrl+x tab to type here · /btw to hide"
+CUT = "  esc to stop · ctrl+x c/f/s to copy/fork/send"  # a follow-up being answered in a narrow panel (2.1.353): "· ctrl+x x to close" doesn't fit
 
 def chorded(t, a):
     """ctrl+x and its key as the deck sends them, one after the other, joined back into one chord."""
@@ -103,7 +104,7 @@ class BtwTerm(Term):
         head = "" if len(self.tabs) == 1 else "   ".join((SEL + t[0] + "\x1b[0m") if i == self.sel and self.focused else t[0] for i, t in enumerate(self.tabs))
         body = [x for q in self.tabs[self.sel] for x in (" ❯ " + q, "", " ⏺ An answer.", "")]
         panel = [" " + head.ljust(60) + "  ✕", ""] + body + ["─" * 70, " ❯ " + (self.sbox or "Ask a side question" + (" ⏎" if self.focused else "")), "─" * 70,
-                 (ANSWERING if getattr(self, "answering", False) else FOCUSED) if self.focused else AWAY]
+                 (getattr(self, "answer_keys", ANSWERING) if getattr(self, "answering", False) else FOCUSED) if self.focused else AWAY]
         left = main[:k]; left = [""] * (len(panel) - len(left)) + left
         return "\n".join([l.ljust(W) + "\x1b[48;5;235m│\x1b[39m" + p for l, p in zip(left, panel)] + main[k:])
     def __call__(self, key, *a, ok=False, inp=None):
@@ -133,7 +134,7 @@ class BtwTerm(Term):
         if a[0] == "send-keys" and a[-1] == "Enter":
             if self.focused:
                 self.keys.append("Enter")
-                if self.sbox: self.tabs[self.sel].append(self.sbox); self.sbox = ""; self.answering = True
+                if self.sbox: self.tabs[self.sel].append(self.sbox); self.sbox = ""; self.answering = not getattr(self, "quick", False)
                 return r
             if self.box.startswith("/btw"):
                 self.keys.append("Enter"); q = self.box[4:].strip(); self.box = ""
@@ -141,6 +142,8 @@ class BtwTerm(Term):
                 elif self.tabs: self.hidden = not self.hidden
                 return r
         return super().__call__(key, *a, ok=ok, inp=inp)
+
+bare = lambda p: p and {k: v for k, v in p.items() if k != "body"}
 
 class LateTerm(BtwTerm):
     """BtwTerm redrawn late, as a busy Claude Code is: after each key the screen shows what it showed before for `lag` more reads."""
@@ -159,7 +162,7 @@ class Btw(unittest.TestCase):
     def use(self, t): server.tm = t; return t
 
     def test_the_panel_is_read_off_the_screen(self):
-        self.use(BtwTerm(tabs=["rivers", "lakes"], focused=True)); bare = lambda p: p and {k: v for k, v in p.items() if k != "body"}
+        self.use(BtwTerm(tabs=["rivers", "lakes"], focused=True))
         self.assertEqual(bare(server.side_panel("t.1")), {"focused": True, "answering": False, "tabs": ["rivers", "lakes"], "sel": 1, "box": ""})
         self.use(BtwTerm(tabs=["rivers"])); self.assertEqual(bare(server.side_panel("t.1")), {"focused": False, "answering": False, "tabs": [], "sel": None, "box": ""})
         self.use(BtwTerm()); self.assertIsNone(server.side_panel("t.1"))
@@ -202,6 +205,17 @@ class Btw(unittest.TestCase):
         self.assertIsNone(server.btw_ask("t.1", "and the deepest?"))
         self.assertEqual((t.tabs, t.focused), ([["rivers"], ["lakes", "and the deepest?"]], False))
         self.assertNotIn("Escape", t.keys)  # it's answering: a second Esc, pressed on a stale screen, would stop the chat's reply
+
+    def test_a_follow_up_answered_in_a_narrow_panel_is_reported_sent(self):  # its key hints lose "ctrl+x x to close" while it answers
+        t = self.use(LateTerm(tabs=["rivers", "lakes"])); t.answer_keys = CUT
+        self.assertIsNone(server.btw_ask("t.1", "and the deepest?"))
+        self.assertEqual((t.tabs, t.focused), ([["rivers"], ["lakes", "and the deepest?"]], False)); self.assertNotIn("Escape", t.keys)
+        t.focused = t.answering = True; t.sel = 1; self.assertEqual(bare(server.side_panel("t.1")), {"focused": True, "answering": True, "tabs": ["rivers", "lakes"], "sel": 1, "box": ""})
+
+    def test_a_follow_up_answered_before_the_deck_looks_is_reported_sent(self):  # "reply with just OK": never seen answering
+        t = self.use(LateTerm(tabs=["rivers", "lakes"])); t.quick = True
+        self.assertIsNone(server.btw_ask("t.1", "and the deepest?"))
+        self.assertEqual((t.tabs, t.focused), ([["rivers"], ["lakes", "and the deepest?"]], False))
 
     def test_a_first_question_in_a_slow_terminal_opens_once_and_hands_the_keyboard_back(self):
         t = self.use(LateTerm())
