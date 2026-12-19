@@ -20,7 +20,8 @@ class Term:
     def screen(self):
         line = "\x1b[39m❯\xa0" + (f"\x1b[2m{self.hint}\x1b[0m" if self.hint and not self.box else self.box.replace("\n", "\n  "))
         busy = ["✶ Gusting… (1s · ↓ 31 tokens · thinking)"] if self.working else ["✻ Baked for 29s · done 7:57 AM"]
-        return "\n".join(["  a reply", *busy, RULE, line, RULE, "  Cost: $0.05 | Day: $59.57", ""])
+        note = [" " * 60 + "draft stashed"] if self.stashed else []  # shown above the box for as long as a draft is stashed (2.1.353)
+        return "\n".join(["  a reply", *busy, *note, RULE, line, RULE, "  Cost: $0.05 | Day: $59.57", ""])
     def __call__(self, key, *a, ok=False, inp=None):
         if a[0] == "capture-pane":
             if self.due is not None:
@@ -64,6 +65,16 @@ class Deliver(unittest.TestCase):
             self.assertIsNone(self.run_deliver(t, "Just say hi.", [TEA]))
             self.assertEqual((t.sent, t.box), (["Just say hi."], "half a thought typed on the Mac"))  # the draft back, and never sent
             self.assertNotIn("C-c", t.keys)
+
+    def test_a_draft_already_stashed_is_never_sent(self):  # it comes back into the box as the message goes: a second Enter sent it
+        t = Term(); t.stashed = "an older draft, stashed with ctrl+s"
+        self.assertIsNone(self.run_deliver(t, "Just say hi."))
+        self.assertEqual((t.sent, t.box, t.keys.count("Enter")), (["Just say hi."], "an older draft, stashed with ctrl+s", 1))
+
+    def test_a_draft_typed_over_a_stashed_one_is_refused_and_both_are_kept(self):  # the stash holds one: stashing would lose the older
+        t = Term(box="half a thought"); t.stashed = "an older draft"
+        self.assertIn("stashed", self.run_deliver(t, "Just say hi."))
+        self.assertEqual((t.sent, t.box, t.stashed), ([], "half a thought", "an older draft")); self.assertNotIn("C-s", t.keys)
 
     def test_without_a_stash_a_terminal_draft_is_kept_and_nothing_is_sent(self):
         t = Term(box="half a thought typed on the Mac", stash=False)

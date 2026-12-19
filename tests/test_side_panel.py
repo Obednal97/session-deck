@@ -248,6 +248,11 @@ class Btw(unittest.TestCase):
         self.assertEqual(len(t.sent), 1); self.assertTrue(t.sent[0].startswith("From a side chat. The question:\n> how long?"))
         self.assertEqual((t.box, t.focused, t.tabs), ("", False, [["rivers", "how long?"], ["lakes"]]))
 
+    def test_send_never_sends_a_stashed_draft_that_comes_back(self):
+        t = self.use(BtwTerm(tabs=["rivers"])); t.stashed = "an older draft"
+        self.assertIsNone(server.btw_act("t.1", "send", 0, 1))
+        self.assertEqual(len(t.sent), 1); self.assertTrue(t.sent[0].startswith("From a side chat")); self.assertEqual(t.box, "an older draft")
+
     def test_send_waits_for_an_empty_message_box(self):
         t = self.use(BtwTerm(tabs=["rivers"], box="half a thought"))
         self.assertIn("message box", server.btw_act("t.1", "send", 0, 1)); self.assertEqual((t.sent, t.box), ([], "half a thought"))

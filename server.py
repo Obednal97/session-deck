@@ -571,7 +571,8 @@ def btw_act(pane, what, idx, n):
     while not (put := (input_box(pane, typed=True) or "").startswith("From a side chat")) and time.time() < end: time.sleep(0.1)
     focus_chat(pane)
     if not put: return "Claude Code didn't put the answer in the chat's message box. Check the terminal."
-    return None if enter(pane) else "The answer is in the chat's message box but didn't send. Check the terminal."
+    sent = lambda p: not (input_box(p, typed=True) or "").startswith("From a side chat")  # a stashed draft may come back into the box
+    return None if enter(pane, lambda p: not sent(p)) else "The answer is in the chat's message box but didn't send. Check the terminal."
 
 def btw_chats(f):
     """The side chats (/btw) open in a chat, oldest first, each [{q, a}]: Claude Code writes a chat's whole state when an answer
@@ -623,10 +624,21 @@ def stop_reply(pane, expect=False):
         return
     return "Couldn't stop Claude's reply, so the message wasn't sent. Try again."
 
+STASH_FULL = ("Not sent: there's text in the terminal's message box and another draft already stashed there (ctrl+s). Setting this one "
+              "aside would replace the stashed one, so send or clear the text in the terminal first.")
+
+def stash_marked(pane):
+    """Whether a draft is stashed in the chat (ctrl+s): Claude Code says "draft stashed" on the line just above its input box for as long
+    as one is (2.1.353; notices are joined by " · ", the newest last). It keeps only one, and puts it back in the box once a message is sent."""
+    L = cap(pane).splitlines()
+    r = [i for i, l in enumerate(L) if rule(l) or len(l.strip()) >= 20 and re.fullmatch(r"─{10,} .+ ─+", l.strip())]
+    return len(r) >= 2 and r[-2] > 0 and L[r[-2] - 1].split("│")[0].rstrip().endswith("draft stashed")
+
 def stash(pane):
     """Sets aside what is typed in the chat's input box with ctrl+s, Claude Code's own stash (2.1.353: "draft stashed"), which puts it
     back by itself once the next message is sent, while Claude works too (that one queues). Images and pasted blocks in it come back
-    whole. ctrl+s again on an empty box brings it back. A draft stashed in the terminal earlier is replaced by this one. Whether the box emptied."""
+    whole. ctrl+s again on an empty box brings it back. Claude Code keeps one stash, so a draft stashed earlier would be lost: the caller
+    checks stash_marked first. Whether the box emptied."""
     keys(pane, "C-s"); end = time.time() + SIDE_WAIT
     while (t := input_box(pane, typed=True)) and time.time() < end: time.sleep(0.1)
     return t == ""
@@ -634,20 +646,23 @@ def stash(pane):
 def deliver(pane, text, imgs=(), known=lambda: ()):
     """Types a message into a chat and sends it. Returns None once it is sent, else why it wasn't (nothing is left typed in the chat).
     Text in the input box that is one of known(), [(text, images)] (Claude Code puts a prompt stopped before any reply back), is cleared;
-    any other text there is someone's unsent draft, so it is stashed and comes back once the message has gone."""
+    any other text there is someone's unsent draft, so it is stashed and comes back once the message has gone (refused if a draft is
+    already stashed: the stash holds one). A stashed draft comes back into the box as the message goes, so Enter is pressed again only
+    while the box still shows the message: the deck once sent a stashed draft that way."""
     close_viewer(pane)
     if not focus_chat(pane): return NO_KB
     if input_box(pane, 15) is None: return NO_BOX  # a chat that is still starting: wait for its input box, or the paste lands nowhere
-    t, kept = input_box(pane, typed=True), None
+    t, kept = input_box(pane, typed=True), False
     if t and not any(same_prompt(t, k, n) for k, n in known()):
+        if stash_marked(pane): return STASH_FULL
         if not stash(pane): return BOX_FULL
-        kept = re.sub(r"\s", "", t)
+        kept = True
     elif t:
         if pane_screen(pane)["working"]: return "Not sent: Claude is working and there's text in the terminal's message box. Try again when it stops."
         ctrl_c(pane); time.sleep(0.3)  # clears the box
         if input_box(pane, typed=True): return "Not sent: couldn't clear the terminal's message box. Try again."
-    # what is typed in the box now, once the draft is back counting as nothing: Enter on it would send the draft
-    left = lambda p: (b := input_box(p, typed=True)) and re.sub(r"\s", "", b) != kept
+    back = kept or stash_marked(pane)  # a draft Claude Code puts in the box once the message goes: Enter on it would send it
+    left = lambda p: (b := input_box(p, typed=True)) and (not back or same_prompt(b, text, len(imgs)))
     ok = True
     if imgs:  # pasted on their own, the paths become [Image #N]; the text must be a separate paste after them
         ok = type_in(pane, " ".join(f'"{f}"' for f in imgs)); time.sleep(0.4)
