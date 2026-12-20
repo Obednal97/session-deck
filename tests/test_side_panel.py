@@ -2,7 +2,8 @@
 while it was open went into the panel as another side question: never saved to the transcript, so the deck showed the
 message as queued for good while Claude answered it in the panel. The deck now hands the keyboard back to the main prompt
 first (ctrl+x tab), leaving the panel and its answers open."""
-import json, re, sys, tempfile, unittest
+import json, re, sys, tempfile, unicodedata, unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -274,5 +275,23 @@ class BtwChats(unittest.TestCase):
         self.assertEqual(server.btw_chats(f), [{"id": "btw-1", "items": [{"q": "rivers?", "a": "Nile"}]}, {"id": "btw-2", "items": [{"q": "lakes?", "a": "Superior"}]}])
         with open(f, "a") as h: h.write(self.row(1, None) + self.row(2, [qa("lakes?", "Superior"), qa("deepest?", None)]) + self.row(10, [qa("hills?", "Pennines")]))
         self.assertEqual(server.btw_chats(f), [{"id": "btw-2", "items": [{"q": "lakes?", "a": "Superior"}, {"q": "deepest?", "a": None}]}, {"id": "btw-10", "items": [{"q": "hills?", "a": "Pennines"}]}])
+
+class PromptBeside(unittest.TestCase):
+    """A permission prompt asked while the panel shows: Claude Code draws the panel to its right behind a │ on every row, and the
+    deck read the panel's lines into the question, the options ("Yes |────", "No | ❯ Ask a side question") and the command."""
+    def test_the_panel_is_left_out_of_the_question(self):
+        pad = lambda l: l + " " * (70 - sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in l))  # 👤 takes two columns
+        chat = ["⏺ Done. 👤 the tests passed.", "", "─" * 70, " Bash command", " Merge and test", "", "╌" * 70,
+                " │ git merge --no-ff feature -m \"Merge\"", " │  && scripts/test.sh --filter 'A|B'", "╌" * 70, "",
+                " This shell -c script runs rm and could not be checked", "", " Do you want to proceed?", " ❯ 1. Yes", "   2. No", "",
+                " tab to amend · esc to cancel"]
+        panel = ["   Your decisions still open", "   - Whether plain http:// images", "     should load?", "", "", "", "", "", "", "", "",
+                 "   came in overnight.", "", " ↑ 70 more", "─" * 40, " ❯ Ask a side question", "─" * 40, "   ctrl+x tab to type here · /btw to hide"]
+        def menu(scr):
+            with mock.patch.object(server, "cap", lambda *a: scr), mock.patch.object(server, "perm_plain", lambda m: None):
+                return server.pane_screen("t.1")["menu"]
+        m = menu("\n".join(pad(c) + "│" + p for c, p in zip(chat, panel)))
+        self.assertEqual((m["question"], [o["label"] for o in m["options"]]), ("Do you want to proceed?", ["Yes", "No"]))
+        self.assertEqual(m, menu("\n".join(chat)))  # read as it is without the panel, command and all
 
 if __name__ == "__main__": unittest.main()

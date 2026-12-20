@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Session Deck: shows live tmux Claude Code sessions as chats and types into them.
 Binds 127.0.0.1 (and DECK_SOCKET) only. Needs the token from <DECK_SECRETS>/session-deck.json for every local /api call."""
-import base64, datetime, hashlib, hmac, html, http.client, json, os, plistlib, random, re, secrets, shlex, shutil, socket, socketserver, stat, struct, subprocess, sys, tempfile, threading, time, urllib.error, urllib.parse, urllib.request, uuid
+import base64, datetime, hashlib, hmac, html, http.client, json, os, plistlib, random, re, secrets, shlex, shutil, socket, socketserver, stat, struct, subprocess, sys, tempfile, threading, time, unicodedata, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from pathlib import Path
 
@@ -449,6 +449,29 @@ def side_panel(pane):
                 "box": "" if re.fullmatch(r"Ask a side question(?: ⏎)?", box) else box, "body": L[head + 1 if head is not None else max(0, top - 60):top]}
     return None
 
+TOKEN = re.compile(f"(?:{ANSI.pattern})|.", re.S)
+def chat_side(scr):
+    """The screen without the /btw side panel. Claude Code draws the panel beside the chat, behind a │ at one column on each row it
+    takes, so a permission prompt asked while it showed read the panel's lines into its question, its options ("Yes |────",
+    "No | ❯ Ask a side question") and its command. The column is the │ just before the panel's key hints; rows with a │ there are cut
+    at it, counting a wide character (👤) as two columns and escape codes as none."""
+    w = lambda t: sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in t)
+    rows = scr.split("\n"); c = None
+    for r in rows:
+        p = ANSI.sub("", r)
+        if "│" in p and SIDE_HINT.search(p.rsplit("│", 1)[1]): c = w(p[:p.rindex("│")]); break
+    if c is None: return scr
+    def cut(r):
+        n = 0
+        for t in TOKEN.finditer(r):
+            ch = t.group()
+            if len(ch) > 1: continue
+            if n == c and ch == "│": return r[:t.start()]
+            n += w(ch)
+            if n > c: break
+        return r
+    return "\n".join(cut(r) for r in rows)
+
 SIDE_WAIT = 6
 def side_wait(pane, done, secs=SIDE_WAIT):
     """The side panel (None when none shows) once done(panel) holds, or as it is after secs. A busy Claude Code (a long chat, a dozen
@@ -726,7 +749,7 @@ def view_agent(pane, ag=None):
     return "Couldn't hand the keyboard back to the terminal's message box." if any(r["sel"] for r in rows) else None
 
 def pane_screen(key):
-    scr = cap(key, "-e")
+    scr = chat_side(cap(key, "-e"))
     sug = [x for x in re.findall("\u276f\u00a0\x1b\\[2m(.+?)\x1b\\[0m", scr)
            if "\x1b" not in x and not re.match(r"(Press |Try |Tip:|esc )", x)]
     plain = ANSI.sub("", scr).replace("\u00a0", " ")
