@@ -3244,10 +3244,11 @@ def qbo_input(b):
 
 BROWSE_KEYS = ("Enter", "Backspace", "Tab", "Escape", "ArrowLeft", "ArrowUp", "ArrowRight", "ArrowDown")
 def browse_input(b):
-    """Take control's one input: qbo_input's tap and text, any of BROWSE_KEYS, or a scroll up or down; None for anything else."""
+    """Take control's one input: qbo_input's tap and text, any of BROWSE_KEYS, or a scroll: up, down or [x, y] (a drag or a wheel turn, fractions of the frame from -5 to 5); None for anything else."""
     if isinstance(b, dict) and len(b) == 1:
         (k, v), = b.items()
         if k == "key" and v in BROWSE_KEYS or k == "scroll" and v in ("up", "down"): return {k: v}
+        if k == "scroll" and isinstance(v, list) and len(v) == 2 and all(type(n) in (int, float) and -5 <= n <= 5 for n in v): return {k: [float(n) for n in v]}
         if k == "key": return None
     return qbo_input(b)
 

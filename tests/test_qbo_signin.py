@@ -87,18 +87,20 @@ class View(unittest.TestCase):
     def test_hash_opens_it(self):
         s = (ROOT / "index.html").read_text()
         self.assertIn("location.hash=='#qbo-signin'", s); self.assertIn("if(rc)rcOpen()", s); self.assertIn('id=rc hidden', s)
-        self.assertIn("Aiva\\'s sign-in tab, live. Tap the picture to tap the page, type in the box to type where the cursor is, and use the keys for Enter, Backspace and Tab. After you act, Aiva takes the sign-in on again.", view_block())
+        self.assertIn("Aiva\\'s sign-in tab, live. Tap to click, type after tapping; Keys has Enter, Backspace and Tab. After you act, Aiva takes the sign-in on again.", view_block())
+        self.assertIn("Tap to click, drag to scroll, type after tapping", view_block())
         self.assertIn("'QuickBooks sign-in'", view_block()); self.assertNotIn("robot check'", view_block())
 
 # The view in node, with a tiny DOM, fake timers and a fake api()
 FAKE = r"""
-class N{constructor(t){this.tagName=t.toUpperCase();this.kids=[];this.attrs={};this.textContent='';this.hidden=false}
- append(...k){this.kids.push(...k)}setAttribute(k,v){this.attrs[k]=String(v)}removeAttribute(k){if(k=='src')delete this.src}
- getBoundingClientRect(){return{left:10,top:20,width:200,height:100}}}
-const T=[],calls=[],toasts=[];let Q=[];
+class N{constructor(t){this.tagName=t.toUpperCase();this.kids=[];this.attrs={};this.textContent='';this.hidden=false;this.ev={};this.style={setProperty(){}}}
+ append(...k){this.kids.push(...k)}setAttribute(k,v){this.attrs[k]=String(v)}removeAttribute(k){if(k=='src')delete this.src}addEventListener(k,f){this.ev[k]=f}
+ focus(){this.focused=true}blur(){this.focused=false}setPointerCapture(){}getBoundingClientRect(){return{left:10,top:20,width:200,height:100}}}
+const T=[],F={},calls=[],toasts=[];let Q=[];
 globalThis.document={hidden:false,createElement:t=>new N(t),addEventListener(){}};
 const ROOT=new N('div'),LOCK=new N('div');ROOT.hidden=LOCK.hidden=true;const $=id=>id=='lock'?LOCK:ROOT,toast=m=>toasts.push(m);
-globalThis.setTimeout=(f,d)=>{T.push(d);return T.length};globalThis.clearTimeout=()=>{};
+globalThis.setTimeout=(f,d)=>{T.push(d);F[T.length]=[f,d];return T.length};globalThis.clearTimeout=i=>{delete F[i]};
+const tick=d=>{for(const i in F)if(F[i][1]==d){const[f]=F[i];delete F[i];f()}};// runs the timers set for d ms
 const api=async(p,b)=>{calls.push(b||'GET');const r=Q.shift();if(r instanceof Error)throw r;return r};
 const flush=()=>new Promise(r=>setImmediate(r));
 """
@@ -147,14 +149,29 @@ class ViewInNode(unittest.TestCase):
         self.assertEqual(d, ["Nothing to do", "Signed in.", 0])
         self.assertEqual((e, f), ("", ""))
 
-    def test_inputs_sent_in_aivas_shape(self):
+    def test_a_tap_brings_the_keyboard_and_typing_goes_in_order_in_batches(self):
         out = self.run_js("""
-          Q=[{active:true,frame:'QUJD'}];rcOpen();await flush();calls.length=0;
-          Q=[{ok:false,reason:'Not now'},{active:true}];RC.img.onclick({clientX:60,clientY:45});await flush();await flush();
-          const f=RC.live.kids[2],k=RC.live.kids[3];RC.in.value='hello';Q=[{ok:true},{active:true}];f.onsubmit({preventDefault(){}});await flush();await flush();
-          Q=[{ok:true},{active:true}];k.kids[1].onclick();await flush();await flush();
-          RC.in.value='';f.onsubmit({preventDefault(){}});return[calls,toasts,RC.in.value]""")
-        self.assertEqual(out, [[{"tap": [0.25, 0.25]}, "GET", {"text": "hello"}, "GET", {"key": "Backspace"}, "GET"], ["Not now"], ""])
+          Q=[{active:true,frame:'QUJD'}];rcOpen();await flush();calls.length=0;T.length=0;const I=RC.in;
+          Q=[{ok:false,reason:'Not now'}];RC.img.onclick({clientX:60,clientY:45});await flush();await flush();
+          const a=[calls.slice(),toasts.slice(),I.focused,I.style.left,I.style.top,T.slice()];
+          Q=[{active:true}];tick(150);await flush();calls.length=0;T.length=0;
+          I.value='hel';I.oninput({});I.value='lo';I.oninput({});I.value='wo';I.oninput({isComposing:true});
+          const b=[I.value,calls.length,T.slice()];I.ev.compositionend();
+          let pd=0;const ev=k=>({key:k,preventDefault(){pd++}});
+          Q=[{ok:true},{ok:true}];I.onkeydown(ev('Enter'));await flush();await flush();await flush();
+          I.onkeydown(ev('Escape'));I.onkeydown(ev('a'));I.onkeydown({...ev('Enter'),metaKey:true});I.onkeydown({...ev('Enter'),isComposing:true});
+          const c=[calls.slice(),pd];calls.length=0;
+          I.value='a\\nb\\u200b'+'x'.repeat(250);I.oninput({});Q=[{ok:true},{ok:true}];tick(150);await flush();await flush();await flush();
+          const d=calls.filter(c=>c.text).map(c=>c.text.length);calls.length=0;Q=[{ok:true}];I.ev.beforeinput({inputType:'deleteContentBackward',preventDefault(){pd++}});await flush();
+          RC.img.onpointerdown({isPrimary:true,pointerId:1,clientX:50,clientY:50});RC.img.onpointermove({pointerId:1,clientX:50,clientY:10});
+          RC.img.ev.wheel({deltaX:0,deltaY:40,deltaMode:0,preventDefault(){pd++}});tick(100);
+          return[a,b,c,d,calls,pd]""")
+        a, b, c, d, rest, pd = out
+        self.assertEqual(a, [[{"tap": [0.25, 0.25]}], ["Not now"], True, "50px", "25px", [150]])  # the tap, its keyboard at the tap, a look in 150 ms
+        self.assertEqual(b, ["wo", 0, [150]])  # nothing sent yet: one batch due in 150 ms, the word being composed left alone
+        self.assertEqual(c, [[{"text": "hellowo"}, {"key": "Enter"}], 1])  # Enter sends what was waiting first; Escape, letters and shortcuts aren't the QuickBooks check's
+        self.assertEqual(d, [200, 52])  # control and format characters dropped, at most 200 at a time
+        self.assertEqual((rest, pd), ([{"key": "Backspace"}], 2))  # a drag or a wheel turn scrolls nothing here and leaves the deck its wheel
 
 # The Aiva chat's offer fetch: a failing fetch for a new offer id backs off, and an offer that comes back has its misses reset
 @unittest.skipUnless(shutil.which("node"), "needs node")
@@ -182,7 +199,8 @@ class BrowseProxy(unittest.TestCase):  # Take control of an agent's browser: a p
 
     def test_good_inputs_signed(self):
         for b, want in (({"frame": True}, None), ({"tap": [0.25, 0.5]}, None), ({"text": "abc"}, None), ({"scroll": "up"}, None),
-                        ({"scroll": "down"}, None), *[({"key": k}, None) for k in server.BROWSE_KEYS]):
+                        ({"scroll": "down"}, None), ({"scroll": [0, -0.25]}, {"scroll": [0.0, -0.25]}), ({"scroll": [-5, 5]}, {"scroll": [-5.0, 5.0]}),
+                        *[({"key": k}, None) for k in server.BROWSE_KEYS]):
             h = Stub("/api/aiva/browse/ag_1-x", **self.SE); self.assertTrue(server.aiva_api(h, "/api/aiva/browse/ag_1-x", b))
             g = GOT[-1]; self.assertEqual((g["method"], g["path"], json.loads(g["body"])), ("POST", "/browse/ag_1-x", want or b)); self.verify(g)
 
@@ -194,13 +212,15 @@ class BrowseProxy(unittest.TestCase):  # Take control of an agent's browser: a p
 
     def test_bad_inputs_and_keys_never_reach_aiva(self):
         for b in ({}, {"frame": False}, {"frame": True, "tap": [0, 0]}, {"key": "F5"}, {"key": "enter"}, {"scroll": "left"}, {"text": "a\nb"},
-                  {"tap": [2, 0]}, {"eval": "x"}, []):
+                  {"tap": [2, 0]}, {"eval": "x"}, [], {"scroll": [0, 5.5]}, {"scroll": [0]}, {"scroll": [True, 0]}, {"scroll": ["0", "1"]},
+                  {"scroll": [float("nan"), 0]}, {"scroll": {"y": 1}}):
             h = Stub("/api/aiva/browse/ag_1", **self.SE); self.assertTrue(server.aiva_api(h, "/api/aiva/browse/ag_1", b), b); self.assertEqual(h.out[0], 400, b)
         for p in ("/api/aiva/browse/", "/api/aiva/browse/a/b", "/api/aiva/browse/../x", "/api/aiva/browse/" + "a" * 65, "/api/aiva/browse/a%2Fb"):
             self.assertFalse(server.aiva_api(Stub(p, **self.SE), p, {"frame": True}), p)
         self.assertFalse(server.aiva_api(Stub("/api/aiva/browse/ag_1", **self.SE), "/api/aiva/browse/ag_1"))  # no GET: a frame is a signed POST
         self.assertEqual(GOT, [])
-        self.assertIsNone(server.qbo_input({"key": "Escape"}))  # the QuickBooks check keeps its three keys
+        self.assertIsNone(server.qbo_input({"key": "Escape"}))  # the QuickBooks check keeps its three keys, and no scroll
+        self.assertIsNone(server.qbo_input({"scroll": [0, 0.5]}))
 
 class BrowseView(unittest.TestCase):
     def test_hash_opens_take_control(self):
@@ -214,8 +234,32 @@ class BrowseInNode(unittest.TestCase):
         out = self.run_js("""
           Q=[{active:true,frame:'QUJD',site:'karting.example'},{ok:true},{active:true,frame:'QUJD'}];rcOpen('ag_1');await flush();
           const a=[RC.url,RC.h.textContent,RC.more.hidden,calls.slice()];
-          rcSend({scroll:'down'});await flush();await flush();
+          rcSend({scroll:'down'});await flush();await flush();tick(150);await flush();
           Q=[{active:false,reason:'That browser has closed'}];rcOpen();await flush();
           return[a,calls.slice(1,3),RC.url,RC.more.hidden,RC.h.textContent]""")
         self.assertEqual(out, [["/api/aiva/browse/ag_1", "Take control: karting.example", False, [{"frame": True}]],
                                [{"scroll": "down"}, {"frame": True}], "/api/aiva/qbo-signin", True, "QuickBooks sign-in"])
+
+    def test_a_drag_or_a_wheel_turn_scrolls_by_as_much_and_a_drag_is_no_tap(self):
+        out = self.run_js("""
+          Q=[{active:true,frame:'QUJD'}];rcOpen('ag_1');await flush();calls.length=0;T.length=0;let pd=0;const P=RC.img;
+          P.onpointerdown({isPrimary:true,pointerId:1,clientX:100,clientY:50});P.onpointermove({pointerId:1,clientX:103,clientY:53});const a=T.slice();
+          P.onpointermove({pointerId:1,clientX:100,clientY:30});P.onpointermove({pointerId:2,clientX:0,clientY:0});P.onpointermove({pointerId:1,clientX:90,clientY:10});
+          P.onpointerup({pointerId:1});P.onclick({clientX:90,clientY:10});const b=[calls.length,T.slice()];
+          Q=[{ok:true}];tick(100);await flush();await flush();
+          P.ev.wheel({deltaX:0,deltaY:3,deltaMode:1,preventDefault(){pd++}});P.ev.wheel({deltaX:0,deltaY:-4000,deltaMode:0,preventDefault(){pd++}});P.ev.wheel({deltaY:9,ctrlKey:true});
+          Q=[{ok:true}];tick(100);await flush();await flush();const c=[calls.slice(),pd,T.filter(d=>d==150).length];
+          P.onclick({clientX:60,clientY:45});await flush();RC.in.onkeydown({key:'ArrowDown',preventDefault(){}});await flush();await flush();
+          return[a,b,c,calls.slice(2).filter(c=>c!='GET'&&!c.frame)]""")
+        a, b, c, d = out
+        self.assertEqual(a, [])  # under 8 px it's still a tap
+        self.assertEqual(b, [0, [100]])  # the drag's moves summed for one post; the click at its end isn't a tap
+        self.assertEqual(c, [[{"scroll": [0.05, 0.4]}, {"scroll": [0, -5]}], 2, 1])  # finger up 40 of 100 px: 0.4 down; 3 lines, then a fling capped at 5; one look due
+        self.assertEqual(d, [{"tap": [0.25, 0.25]}, {"key": "ArrowDown"}])
+
+    def test_a_look_in_flight_brings_the_next_one_forward(self):
+        out = self.run_js("""
+          Q=[{active:true,frame:'QUJD'}];rcOpen('ag_1');await flush();T.length=0;let go;
+          Q=[new Promise(r=>go=r)];tick(700);await flush();rcSoon();const a=RC.again;go({active:true,frame:'QUJD'});await flush();await flush();
+          return[a,T]""")
+        self.assertEqual(out, [1, [150]])  # an input while a look was out: the next one in 150 ms, not 700

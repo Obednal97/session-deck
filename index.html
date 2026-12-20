@@ -55,7 +55,7 @@ footer{flex:none;align-self:center;width:calc(min(var(--col,100%),100%) - 24px);
 .in{display:flex;gap:3px;align-items:center;flex-wrap:wrap}
 textarea{min-width:0;resize:none;border:0;color:var(--fg);font:inherit;max-height:140px}
 .send{display:grid;place-items:center;border:0;background:var(--c);color:var(--on);width:38px;height:38px;border-radius:50%;padding:0;margin-left:auto}.send svg{width:21px;height:21px;pointer-events:none}
-input:not([type=checkbox],[type=file]),select{width:100%;background:var(--r);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px;font:inherit}.lr{display:flex;gap:6px}.lr .go{padding:9px 16px}:is(.lr,.rcr) input{flex:1;min-width:0;width:auto}
+input:not([type=checkbox],[type=file]),select{width:100%;background:var(--r);border:1px solid var(--l);color:var(--fg);border-radius:10px;padding:9px 12px;font:inherit}.lr{display:flex;gap:6px}.lr .go{padding:9px 16px}.lr input{flex:1;min-width:0;width:auto}
 .sheet{position:fixed;inset:0;display:flex;align-items:flex-end;z-index:50}/* sheets, toast, viewer and lock sit over the split view's layers (29 to 40) */
 #sbody>*{flex-shrink:0}/* a long sheet scrolls; without this its fields get squashed to fit instead */
 .sheet>div{background:var(--s);width:100%;max-height:88%;overflow:hidden;border-radius:18px 18px 0 0;padding:16px 16px 0;display:flex;flex-direction:column;gap:12px}
@@ -547,7 +547,10 @@ kbd{font:600 12.5px ui-monospace,monospace;border:1px solid var(--l);border-bott
 /* the QuickBooks robot check (#qbo-signin): over the Aiva chat, under the lock; outline, not border, so a tap's fractions are of the picture itself */
 .rc{z-index:50;flex-direction:column;gap:10px;padding:calc(env(safe-area-inset-top) + 12px) 16px calc(env(safe-area-inset-bottom) + 16px);overflow-y:auto}.rc>*{width:100%;max-width:560px;margin:0 auto}
 .rch{display:flex;align-items:center;gap:10px}.rch h2{flex:1;font-size:17px}.rch .pick{width:auto;flex:none}.rc small{color:var(--m)}.rcm{font-weight:600}.rcm:empty{display:none}.rc p{margin:0}.rcw{display:flex;flex-direction:column;gap:10px}
-.rc img{display:block;width:100%;height:auto;border-radius:10px;outline:1px solid var(--l);cursor:crosshair;touch-action:manipulation}.rc img:not([src]){aspect-ratio:4/3;background:var(--r)}
+.rc>:is(.rch,p,.rcl){max-width:none}.rc>.rcl{flex:1;min-height:0}.rcp{position:relative;flex:1;min-height:160px;container-type:size;display:flex;justify-content:center;align-items:flex-start}
+.rc img{display:block;width:min(100cqw,calc(100cqh * var(--ar,1.333)));height:auto;border-radius:10px;outline:1px solid var(--l);cursor:crosshair;touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;-webkit-user-drag:none}.rc img:not([src]){aspect-ratio:4/3;background:var(--r)}
+/* the typing input: in the picture where it was tapped, unseen; 16px so iOS doesn't zoom to it */
+.rc .rck{position:absolute;width:1px;height:1px;padding:0;border:0;opacity:0;font-size:16px;caret-color:transparent;pointer-events:none}
 .rcr{display:flex;gap:8px}.rcr .pick{flex:1;text-align:center;width:auto}.rcr .go{padding:9px 16px}.rc a.go{display:block;text-align:center;text-decoration:none}
 /* Aiva's rich parts: a table scrolls in its own box, cards and charts fit the column; colours are the theme's */
 .avl small{color:var(--m);font-size:.85em}.avnote{color:var(--m);font-size:12.5px}.a :is(.avtb,.avc,.avch){margin:.6em 0}
@@ -2280,34 +2283,50 @@ function avHash(){const rc=location.hash=='#qbo-signin',bk=/^#browse\/([A-Za-z0-
 addEventListener('hashchange',()=>{if(started&&$('lock').hidden)avHash()});
 // qbo-signin:start
 // The QuickBooks robot check (#qbo-signin, the link in Aiva's push): Aiva's sign-in tab as a picture, fetched every 700 ms while this is open, on screen and active,
-// slower after errors; a tap goes to Aiva as fractions of the picture, text and three keys as they are. DOM nodes only, like Aiva's chat.
-// Take control (#browse/<key>, the link in Aiva's "Ready for you"): the same viewer on an agent's browser, with scrolling and more keys.
-const RC={el:null,n:0,t:0,errs:0,url:'/api/aiva/qbo-signin'},RCK=['Enter','Backspace','Tab'],BRK=['Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
+// slower after errors, and 150 ms after an input so its effect shows quickly. The picture acts as the page: a tap goes to Aiva as fractions of the picture and focuses
+// a hidden input there (inside the tap, so a phone's keyboard comes up), whose typing goes on in 150 ms batches, with Enter, Backspace and Tab as keys. Posts go in order.
+// Take control (#browse/<key>, the link in Aiva's "Ready for you"): the same viewer on an agent's browser, with more keys, where a drag or a wheel turn on the picture
+// scrolls the page by as much (fractions of the picture, summed and sent at most every 100 ms). DOM nodes only, like Aiva's chat.
+const RC={el:null,n:0,t:0,errs:0,url:'/api/aiva/qbo-signin',q:Promise.resolve(),tx:'',sx:0,sy:0,ft:0,due:0},RCK=['Enter','Backspace','Tab'],BRK=['Escape','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'];
 const rcEl=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e};
 const rcFrac=(x,y,r)=>[(x-r.left)/r.width,(y-r.top)/r.height].map(v=>Math.round(Math.min(1,Math.max(0,v))*1e4)/1e4);
-const rcDelay=n=>n?Math.min(1e4,700*2**n):700;
-function rcBuild(){if(RC.el)return;const L=RC.el=$('rc'),hd=rcEl('div','rch'),x=rcEl('button','pick','Back to Aiva');x.onclick=rcClose;hd.append(RC.h=rcEl('h2',null,'QuickBooks sign-in'),x);
- RC.live=rcEl('div','rcw');RC.msg=rcEl('p','rcm');RC.img=rcEl('img');RC.img.alt='QuickBooks sign-in page';
- RC.img.onclick=e=>{const r=RC.img.getBoundingClientRect();if(RC.img.src&&r.width&&r.height)rcSend({tap:rcFrac(e.clientX,e.clientY,r)})};
- const f=rcEl('form','rcr');RC.in=rcEl('input');RC.in.maxLength=200;RC.in.placeholder='Type into the page';RC.in.autocomplete='off';RC.in.setAttribute('autocapitalize','off');
- f.append(RC.in,rcEl('button','go','Send'));f.onsubmit=e=>{e.preventDefault();const v=RC.in.value;if(v){RC.in.value='';rcSend({text:v})}};
- const k=rcEl('div','rcr');for(const n of RCK){const b=rcEl('button','pick',n);b.onclick=()=>rcSend({key:n});k.append(b)}
- RC.more=rcEl('div','rcr');for(const [n,b] of[...BRK.map(n=>[n.replace('Arrow',''),{key:n}]),['Scroll up',{scroll:'up'}],['Scroll down',{scroll:'down'}]]){const e=rcEl('button','pick',n);e.onclick=()=>rcSend(b);RC.more.append(e)}
- RC.live.append(RC.msg,RC.img,f,k,RC.more);
+const rcDelay=n=>n?Math.min(1e4,700*2**n):700,rcBrowse=()=>RC.url!='/api/aiva/qbo-signin';
+function rcBuild(){if(RC.el)return;const L=RC.el=$('rc'),hd=rcEl('div','rch'),x=rcEl('button','pick','Back to Aiva'),kb=rcEl('button','pick','Keys');x.onclick=rcClose;kb.onclick=()=>RC.keys.hidden=!RC.keys.hidden;
+ hd.append(RC.h=rcEl('h2',null,'QuickBooks sign-in'),kb,x);RC.live=rcEl('div','rcw rcl');RC.msg=rcEl('p','rcm');RC.pic=rcEl('div','rcp');RC.img=rcEl('img');RC.img.alt='QuickBooks sign-in page';RC.img.draggable=false;
+ RC.img.onload=()=>RC.img.style.setProperty('--ar',RC.img.naturalWidth/RC.img.naturalHeight||4/3);// the picture as large as fits
+ RC.img.onpointerdown=e=>{if(e.isPrimary){RC.p=e.pointerId;RC.px=e.clientX;RC.py=e.clientY;RC.drag=0;try{RC.img.setPointerCapture(e.pointerId)}catch(_){}}};
+ RC.img.onpointermove=e=>{if(e.pointerId!==RC.p||!RC.drag&&Math.hypot(e.clientX-RC.px,e.clientY-RC.py)<8)return;RC.drag=1;rcScroll(RC.px-e.clientX,RC.py-e.clientY);RC.px=e.clientX;RC.py=e.clientY};// over 8 px it's a drag, not a tap
+ RC.img.onpointerup=RC.img.onpointercancel=e=>{if(e.pointerId===RC.p)RC.p=null};
+ RC.img.addEventListener('wheel',e=>{if(!rcBrowse()||e.ctrlKey)return;e.preventDefault();const k=e.deltaMode==1?16:e.deltaMode==2?RC.img.getBoundingClientRect().height:1;rcScroll(e.deltaX*k,e.deltaY*k)},{passive:false});
+ RC.img.onclick=e=>{if(RC.drag)return RC.drag=0;const r=RC.img.getBoundingClientRect(),q=RC.pic.getBoundingClientRect();if(!RC.img.src||!r.width||!r.height)return;
+  RC.in.style.left=e.clientX-q.left+'px';RC.in.style.top=e.clientY-q.top+'px';RC.in.focus();rcSend({tap:rcFrac(e.clientX,e.clientY,r)})};
+ RC.in=rcEl('input','rck');RC.in.type='text';for(const [k,v] of[['autocomplete','off'],['autocorrect','off'],['autocapitalize','off'],['spellcheck','false'],['aria-label','Type into the page']])RC.in.setAttribute(k,v);
+ const typed=()=>{const v=RC.in.value;RC.in.value='';rcText(v)};RC.in.oninput=e=>{if(!e.isComposing)typed()};RC.in.addEventListener('compositionend',typed);// a word being composed goes when it's committed
+ RC.in.onkeydown=e=>{if(e.isComposing||e.keyCode==229||e.ctrlKey||e.metaKey||e.altKey||!(rcBrowse()?RCK.concat(BRK):RCK).includes(e.key))return;e.preventDefault();rcSend({key:e.key})};
+ RC.in.addEventListener('beforeinput',e=>{if(e.inputType=='deleteContentBackward'){e.preventDefault();rcSend({key:'Backspace'})}});// a keyboard that sends no Backspace key
+ RC.pic.append(RC.img,RC.in);RC.keys=rcEl('div','rcw');RC.keys.hidden=true;const k=rcEl('div','rcr');RC.more=rcEl('div','rcr');
+ for(const [r,l] of[[k,RCK],[RC.more,BRK]])for(const n of l){const b=rcEl('button','pick',{Escape:'Esc',ArrowUp:'↑',ArrowDown:'↓',ArrowLeft:'←',ArrowRight:'→'}[n]||n);b.onmousedown=e=>e.preventDefault();b.onclick=()=>rcSend({key:n});r.append(b)}// the keyboard stays up
+ RC.keys.append(k,RC.more);RC.live.append(RC.msg,RC.pic,RC.keys);
  RC.idle=rcEl('div','rcw');RC.why=rcEl('p');const a=rcEl('a','go','Back to the Aiva chat'),c=rcEl('button','pick','Check again');a.href='#aiva';a.onclick=rcClose;c.onclick=()=>rcPoll(++RC.n);
  RC.ttl=rcEl('b');RC.idle.append(RC.ttl,RC.why,a,c);RC.idle.hidden=true;
  L.append(hd,RC.help=rcEl('p'),RC.live,RC.idle)}
 function rcOpen(key){rcBuild();const b=typeof key=='string';RC.url=b?'/api/aiva/browse/'+key:'/api/aiva/qbo-signin';RC.more.hidden=!b;RC.h.textContent=b?'Take control':'QuickBooks sign-in';RC.img.alt=b?'Aiva\'s browser':'QuickBooks sign-in page';
- RC.help.textContent=b?'Aiva\'s browser, live. Tap the picture to tap the page, type in the box to type where the cursor is, and use the buttons for keys and scrolling. The last step is yours.':'Aiva\'s sign-in tab, live. Tap the picture to tap the page, type in the box to type where the cursor is, and use the keys for Enter, Backspace and Tab. After you act, Aiva takes the sign-in on again.';
+ RC.help.textContent=b?'Aiva\'s browser, live. Tap to click, drag to scroll, type after tapping; Keys has Enter, Tab, Esc and the arrows. The last step is yours.':'Aiva\'s sign-in tab, live. Tap to click, type after tapping; Keys has Enter, Backspace and Tab. After you act, Aiva takes the sign-in on again.';
  RC.el.hidden=false;RC.errs=0;rcPoll(++RC.n)}
-function rcClose(){if(RC.el)RC.el.hidden=true;RC.n++;clearTimeout(RC.t)}
-async function rcPoll(n){clearTimeout(RC.t);if(n!==RC.n||!RC.el||RC.el.hidden||document.hidden)return;if(!$('lock').hidden)return RC.img.removeAttribute('src');let d;// locked: no picture until unlocked
- try{d=await(RC.url=='/api/aiva/qbo-signin'?api(RC.url):api(RC.url,{frame:true}));RC.errs=0}catch(e){if(n!==RC.n)return;RC.live.hidden=false;RC.idle.hidden=true;RC.msg.textContent=e.reason||'Aiva didn\'t answer. Trying again…';RC.t=setTimeout(()=>rcPoll(n),rcDelay(++RC.errs));return}
- if(n!==RC.n)return;RC.live.hidden=!d.active;RC.idle.hidden=!!d.active;if(RC.url!='/api/aiva/qbo-signin'&&typeof d.site=='string'&&d.site)RC.h.textContent='Take control: '+d.site;
+function rcClose(){rcFlush();if(RC.el){RC.el.hidden=true;RC.in.blur()}RC.n++;clearTimeout(RC.t)}
+async function rcPoll(n){clearTimeout(RC.t);RC.due=0;if(n!==RC.n||!RC.el||RC.el.hidden||document.hidden)return;if(!$('lock').hidden)return RC.img.removeAttribute('src');let d;// locked: no picture until unlocked
+ try{RC.busy=1;d=await(rcBrowse()?api(RC.url,{frame:true}):api(RC.url));RC.errs=0}catch(e){RC.busy=0;if(n!==RC.n)return;RC.live.hidden=false;RC.idle.hidden=true;RC.msg.textContent=e.reason||'Aiva didn\'t answer. Trying again…';RC.t=setTimeout(()=>rcPoll(n),rcDelay(++RC.errs));return}
+ RC.busy=0;if(n!==RC.n)return;RC.live.hidden=!d.active;RC.idle.hidden=!!d.active;if(rcBrowse()&&typeof d.site=='string'&&d.site)RC.h.textContent='Take control: '+d.site;
  if(!d.active){RC.ttl.textContent=d.wait?'Aiva is on it':'Nothing to do';RC.why.textContent=d.reason||'';RC.img.removeAttribute('src');if(d.wait)RC.t=setTimeout(()=>rcPoll(n),2e3);return}// Aiva busy (wait): look again in 2 s; stopped: Check again, or coming back to the page, looks once more
  RC.msg.textContent=typeof d.reason=='string'?d.reason:'';if(typeof d.frame=='string'&&/^[A-Za-z0-9+/]+=*$/.test(d.frame))RC.img.src='data:image/jpeg;base64,'+d.frame;
- RC.t=setTimeout(()=>rcPoll(n),rcDelay(0))}
-async function rcSend(b){try{const r=await api(RC.url,b);if(r&&r.ok===false)toast(r.reason||'That didn\'t reach the page.')}catch(e){toast(e.reason||'That didn\'t work.')}rcPoll(++RC.n)}
+ const w=RC.again?150:rcDelay(0);RC.again=0;RC.due=Date.now()+w;RC.t=setTimeout(()=>rcPoll(n),w)}
+function rcSoon(){if(RC.busy)return RC.again=1;if(RC.due&&RC.due-Date.now()<=150)return;clearTimeout(RC.t);RC.due=Date.now()+150;RC.t=setTimeout(()=>rcPoll(RC.n),150)}// a look 150 ms after an input, never later than one already due
+const rcPost=b=>{const u=RC.url;RC.q=RC.q.then(async()=>{try{const r=await api(u,b);if(r&&r.ok===false)toast(r.reason||'That didn\'t reach the page.')}catch(e){toast(e.reason||'That didn\'t work.')}rcSoon()})};
+function rcFlush(){clearTimeout(RC.ft);RC.ft=0;const a=[...RC.tx],c=v=>Math.round(Math.min(5,Math.max(-5,v))*1e4)/1e4,s=[c(RC.sx),c(RC.sy)];RC.tx='';RC.sx=RC.sy=0;
+ for(let i=0;i<a.length;i+=200)rcPost({text:a.slice(i,i+200).join('')});if(s[0]||s[1])rcPost({scroll:s})}
+function rcSend(b){rcFlush();rcPost(b)}// what's waiting goes first
+function rcText(v){v=v.replace(/[\p{Cc}\p{Cf}]/gu,'');if(v){RC.tx+=v;RC.ft||(RC.ft=setTimeout(rcFlush,150))}}
+function rcScroll(dx,dy){const r=RC.img.getBoundingClientRect();if(!rcBrowse()||!RC.img.src||!r.width||!r.height)return;RC.sx+=dx/r.width;RC.sy+=dy/r.height;RC.ft||(RC.ft=setTimeout(rcFlush,100))}
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&RC.el&&!RC.el.hidden)rcPoll(++RC.n)});
 // qbo-signin:end
 const avDevice=()=>/Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent)||(innerWidth<700&&(navigator.maxTouchPoints||0)>0)?'phone':'laptop';
