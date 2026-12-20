@@ -179,6 +179,13 @@ class Btw(unittest.TestCase):
         self.assertEqual(server.side_last([" ❯ still thinking about it", "", " ● Read(Sources/AppUI/EventEditor.swift)"]), {"q": "still thinking about it", "a": "", "more": False})
         self.assertIsNone(server.side_last(["", "  nothing asked yet"]))
 
+    def test_an_answer_whose_question_has_scrolled_off_is_still_read(self):  # a long answer: the panel shows only its end
+        body = ["     and event types (Focus time, Out of", "     office).", "   - Then:", "     a. The full check on final main.", "",
+                "   Your decisions still open", "   - Whether plain http:// images should", "     load.", "", " ↑ 86 more"]
+        self.assertEqual(server.side_last(body), {"q": "", "cut": True, "more": False,
+            "a": "and event types (Focus time, Out of office).\n- Then:\n  a. The full check on final main.\n\nYour decisions still open\n"
+                 "- Whether plain http:// images should load."})
+
     def test_a_first_question_opens_a_side_chat_and_hands_the_keyboard_back(self):
         t = self.use(BtwTerm())
         self.assertIsNone(server.btw_ask("t.1", "where is\nthe onboarding built?"))

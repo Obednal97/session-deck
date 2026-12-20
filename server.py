@@ -484,24 +484,27 @@ def side_wait(pane, done, secs=SIDE_WAIT):
 
 def side_last(body):
     """The newest question and answer drawn in the side panel's body lines, {q, a, more} (more: the panel cuts the answer short), or None.
+    With the question scrolled off the top, q is "" and cut is True: a is then the end of the answer, as far as the panel shows it.
     Claude Code saves a side chat to the transcript only when the chat itself next writes a prompt, ends its turn or compacts (2.1.353),
     so while the chat works the screen is the only copy of the answer. Wrapped lines are joined back into paragraphs and list items."""
     more = any(re.search(r"↓ \d+ more", l) for l in body)
     L = [l for l in body if not re.fullmatch(r"\s*(?:↑ \d+ more)?(?: · )?(?:↓ \d+ more)?\s*", l) or not l.strip()]
     i = next((k for k in range(len(L) - 1, -1, -1) if L[k].lstrip().startswith("❯ ")), None)
-    if i is None: return None
-    j = next((k for k in range(i + 1, len(L)) if not L[k].strip()), len(L))
-    q = " ".join(l.strip() for l in L[i:j]).lstrip("❯").strip()
+    cut = i is None  # a long answer scrolls its question off the top ("↑ 86 more"): its end is still worth showing
+    if cut and not any(re.search(r"↑ \d+ more", l) for l in body): return None
+    j = 0 if cut else next((k for k in range(i + 1, len(L)) if not L[k].strip()), len(L))
+    q = "" if cut else " ".join(l.strip() for l in L[i:j]).lstrip("❯").strip()
     k = next((k for k in range(j, len(L)) if re.match(r"\s*[⏺●]\s+(?!\w+\()", L[k])), None)  # a tool call reads "● Bash(...)"
-    if k is None: return {"q": q, "a": "", "more": more}
-    ind = len(re.match(r"\s*[⏺●]\s+", L[k]).group())
+    if k is None and not cut: return {"q": q, "a": "", "more": more}
+    if k is None: ind, rows = min((len(l) - len(l.lstrip()) for l in L if l.strip()), default=0), L
+    else: ind = len(re.match(r"\s*[⏺●]\s+", L[k]).group()); rows = [" " * ind + L[k][ind:]] + L[k + 1:]
     out = []
-    for l in [" " * ind + L[k][ind:]] + L[k + 1:]:
+    for l in rows:
         t = l[ind:] if l[:ind].strip() == "" else l.strip()
         if not t.strip(): out.append("")
-        elif out and out[-1].strip() and not re.match(r"\s*(?:\d+\.|[-*•])\s", t): out[-1] += " " + t.strip()
+        elif out and out[-1].strip() and not re.match(r"\s*(?:\d+\.|[a-z]\.|[-*•])\s", t): out[-1] += " " + t.strip()
         else: out.append(t.rstrip())
-    return {"q": q, "a": "\n".join(out).strip(), "more": more}
+    return dict(q=q, a="\n".join(out).strip(), more=more, **({"cut": True} if cut else {}))
 
 def focus_chat(pane):
     """Gives the keyboard back to the chat's own input box when a side question panel holds it; the panel stays open. Text typed
