@@ -2071,14 +2071,14 @@ def chat_procs(t, k, c, det=()):
 
 _psum = [0, {}]
 def proc_summary():
-    """pane -> {procs, longest, cpu} for the chat list: one ps and one tmux list per socket, every 5 s at most."""
+    """pane -> {procs, longest, cpu, cores} for the chat list (cpu as ps gives it: % of one core, so 4 busy cores are 400): one ps and one tmux list per socket, every 5 s at most."""
     if time.time() - _psum[0] >= 5:
         t, out = ps_table(), {}; k = kids_of(t)
         cs = {pane: c for pane, root in pane_roots().items() if (c := chat_pid(t, k, root))}
         det = detached(t, k, set(cs.values()))
         for pane, c in cs.items():
             sh = chat_procs(t, k, c, det.get(c, []))[0]
-            if sh: out[pane] = {"procs": len(sh), "longest": sh[0]["secs"], "cpu": round(sum(r["cpu"] for r in sh))}
+            if sh: out[pane] = {"procs": len(sh), "longest": sh[0]["secs"], "cpu": round(sum(r["cpu"] for r in sh)), "cores": os.cpu_count() or 1}
         _psum[:] = [time.time(), out]
     return _psum[1]
 
@@ -2089,7 +2089,7 @@ def procs_view(pane):
     s = next((x for x in live_sessions() if x["pane"] == pane), {}); f = s.get("session") and find_file(s["session"])
     foot = cap(pane).split("─" * 20)[-1]  # below the input box: "· 2 shells"
     n = re.search(r"(\d+) shells?\b", foot)
-    return {"pid": c, "procs": sh, "helpers": hl, "shells": int(n.group(1)) if n else 0, "state": s.get("state"),
+    return {"pid": c, "procs": sh, "helpers": hl, "cores": os.cpu_count() or 1, "shells": int(n.group(1)) if n else 0, "state": s.get("state"),
             "agents": [{"id": a["id"], "desc": a["desc"], "first": a["first"]} for a in (agents(f) if f else []) if a["running"] and not a.get("group")]}
 
 def stop_proc(pane, pid):

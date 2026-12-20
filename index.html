@@ -1513,12 +1513,15 @@ async function poll(){if(!cur||document.hidden)return;if(cur.agent)return agentP
  renderMenu(s.menu);renderLogin(s.login);sendBtn();const b=$('sug');b.hidden=!s.suggestion||!!$('ta').value||s.working;if(s.suggestion)b.innerHTML='<i>Suggested</i>'+esc(s.suggestion);b.dataset.t=s.suggestion||'';
  const d=s.device||{};put($('stats'),`<h4>This chat</h4><dt>Model</dt><dd>${esc(s.model||'unknown')}</dd>${s.plan?`<dt>Plan</dt><dd>${esc(s.plan)}${s.pinned?'<span class=ttag>pinned</span>':''}</dd>`:''}<dt>Context</dt><dd>${s.ctx?bar(s.ctx.split(' ')[0])+' '+esc(s.ctx.split(' ').slice(1).join(' ')):'unknown'}</dd>${s.perm?`<dt>Permissions</dt><dd>${esc(s.perm)} <button class=cyc id=cyc>Change</button></dd>`:''}`+
   ((s.accounts||[]).length?'<h4>Plans (rclaude)</h4>'+s.accounts.map(a=>`<dt${a.name==s.plan?' class=cur':''}>${esc(a.name)}</dt><dd>5h ${bar(a.h5)} · week ${bar(a.week)}${a.status!='available'?' · '+esc(a.status)+(a.until?' until '+esc(a.until):''):''}${a.name==s.plan?'<span class=ttag>this chat</span>':''}</dd>`).join(''):'')+
-  `<h4>Mac Mini</h4><dt>CPU</dt><dd>${bar(d.cpu+'%')} · load ${esc(d.load)} (${d.cores} cores)</dd><dt>Memory</dt><dd>${bar(d.mem+'%')}</dd><dt>Disk</dt><dd>${bar(d.disk+'%')}</dd>`)}
+  `<h4>Mac Mini</h4><dt>CPU</dt><dd>${bar(d.cpu+'%')} of all ${d.cores} cores · load ${esc(d.load)}</dd><dt>Memory</dt><dd>${bar(d.mem+'%')}</dd><dt>Disk</dt><dd>${bar(d.disk+'%')}</dd>`)}
 setInterval(()=>tick(poll),1000);
 /* background processes and running subagents of a live chat: info sheet section, status line count, chat list marker */
 const secs=s=>s<60?s+'s':s<3600?Math.floor(s/60)+'m':s<86400?Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m':Math.floor(s/86400)+'d '+Math.floor(s%86400/3600)+'h';
 const rss=k=>k>=1048576?(k/1048576).toFixed(1)+' GB':k>=1024?Math.round(k/1024)+' MB':k+' KB';
-const bgMark=s=>{const p=s.procs;return p&&(p.longest>=1800||p.cpu>=50)?`<span class=bgm>⧗ ${p.procs} running ${secs(p.longest).split(' ')[0]}${p.cpu>=50?' · '+p.cpu+'% CPU':''}</span> · `:''};
+/* ps gives CPU as % of one core (4 busy cores = 400%), so it is shown as cores busy, out of the Mac's n */
+const cores=(p,n)=>(p<5?'<0.1':(p/100).toFixed(1))+(n?' of '+n:'')+' cores';
+const coresT=(p,n)=>`title="${(p/100).toFixed(1)} CPU cores busy${n?', '+Math.round(p/n)+'% of the Mac’s '+n:''} (100% CPU in ps is one core)"`;
+const bgMark=s=>{const p=s.procs;return p&&(p.longest>=1800||p.cpu>=50)?`<span class=bgm ${p.cpu>=50?coresT(p.cpu,p.cores):''}>⧗ ${p.procs} running ${secs(p.longest).split(' ')[0]}${p.cpu>=50?' · '+cores(p.cpu)+' busy':''}</span> · `:''};
 const poll0=poll;poll=async()=>{await poll0();const st=$('status'),s=cur&&cur.pane&&!cur.ro&&live.find(x=>x.pane==cur.pane),n=s&&s.procs?s.procs.procs:0;let b=st.querySelector('.bgs');
  if(!n)return b&&b.remove();if(!b){st.insertAdjacentHTML('beforeend','<span class=bgs></span>');b=st.lastChild}b.textContent=n+' background'};
 let bgD=null,bgArm='',bgAT;const bgOpen=new Set();
@@ -1526,10 +1529,10 @@ async function procsUI(){if(!cur||!cur.pane||cur.ro||RH(cur))return;/* a server'
  const me=cur;let d;try{d=await api('/api/procs/'+cur.pane)}catch(e){return}if(cur!==me||!el.isConnected)return;bgD=d;bgDraw()}
 function bgDraw(){const d=bgD,el=$('bgp');if(!d||!el)return;const n=d.procs.length,hc=d.helpers.reduce((s,h)=>s+h.cpu,0),hm=d.helpers.reduce((s,h)=>s+h.mem,0);
  put(el,`<div class=lbl>Background · ${n?n+' process'+(n==1?'':'es'):'nothing running'}</div>`+(d.shells&&d.shells!=d.procs.filter(p=>!p.detached).length?`<small class=sub2>Claude Code counts ${d.shells} background shell${d.shells>1?'s':''}.</small>`:'')+
-  d.procs.map(p=>{const k=String(p.pid),c=p.kids.length;return`<div class=bgr><div class=bgh><button data-x=${k}><code>${esc(p.cmd.split('\n')[0])}</code><small>${p.detached?'<span class=dtg>detached</span> ':''}<span class=${p.secs>=3600?'lng':''}>${secs(p.secs)}</span> · ${p.cpu}% CPU · ${rss(p.mem)}${c?' · '+c+(c>1?' processes':' process')+' under it':''}</small></button><button class="kill${bgArm==k?' arm':''}" data-k=${k}>${bgArm==k?'Tap to stop':'Stop'}</button></div>`+
-   (bgOpen.has(k)?`<div class=bgx><pre>${esc(p.cmd)}</pre>${p.kids.map(x=>`<div>${x.pid} · ${secs(x.secs)} · ${x.cpu}% · ${esc(x.cmd)}</div>`).join('')}<button data-ask=${k}>Ask Claude to stop it</button></div>`:'')+'</div>'}).join('')+
-  (d.helpers.length?`<div class=bgr><div class=bgh><button data-x=h><small>${d.helpers.length} helper${d.helpers.length>1?'s':''} Claude runs itself (MCP servers, tools) · ${Math.round(hc*10)/10}% CPU · ${rss(hm)}</small></button></div>`+
-   (bgOpen.has('h')?`<div class=bgx>${d.helpers.map(h=>`<div>${h.pid} · ${secs(h.secs)} · ${h.cpu}% · ${rss(h.mem)} · ${esc(h.cmd)}</div>`).join('')}</div>`:'')+'</div>':''))}
+  d.procs.map(p=>{const k=String(p.pid),c=p.kids.length;return`<div class=bgr><div class=bgh><button data-x=${k}><code>${esc(p.cmd.split('\n')[0])}</code><small>${p.detached?'<span class=dtg>detached</span> ':''}<span class=${p.secs>=3600?'lng':''}>${secs(p.secs)}</span> · <span ${coresT(p.cpu,d.cores)}>${cores(p.cpu,d.cores)}</span> · ${rss(p.mem)}${c?' · '+c+(c>1?' processes':' process')+' under it':''}</small></button><button class="kill${bgArm==k?' arm':''}" data-k=${k}>${bgArm==k?'Tap to stop':'Stop'}</button></div>`+
+   (bgOpen.has(k)?`<div class=bgx><pre>${esc(p.cmd)}</pre>${p.kids.map(x=>`<div>${x.pid} · ${secs(x.secs)} · ${cores(x.cpu)} · ${esc(x.cmd)}</div>`).join('')}<button data-ask=${k}>Ask Claude to stop it</button></div>`:'')+'</div>'}).join('')+
+  (d.helpers.length?`<div class=bgr><div class=bgh><button data-x=h><small>${d.helpers.length} helper${d.helpers.length>1?'s':''} Claude runs itself (MCP servers, tools) · <span ${coresT(hc,d.cores)}>${cores(hc,d.cores)}</span> · ${rss(hm)}</small></button></div>`+
+   (bgOpen.has('h')?`<div class=bgx>${d.helpers.map(h=>`<div>${h.pid} · ${secs(h.secs)} · ${cores(h.cpu)} · ${rss(h.mem)} · ${esc(h.cmd)}</div>`).join('')}</div>`:'')+'</div>':''))}
 sb.addEventListener('click',async e=>{const b=e.target.closest('#bgp button');if(!b)return;const D=b.dataset;
  if(D.x){bgOpen.has(D.x)?bgOpen.delete(D.x):bgOpen.add(D.x);return bgDraw()}
  if(D.ask){const p=bgD.procs.find(x=>x.pid==D.ask),c=p?p.cmd.split('\n')[0]:'';hideSheet();const t=$('ta');t.value=(t.value.trim()?t.value.trimEnd()+'\n':'')+`Please stop the background task running \`${c.length>200?c.slice(0,200)+'…':c}\` (pid ${D.ask}).`;t.dispatchEvent(new Event('input'));return t.focus()}
