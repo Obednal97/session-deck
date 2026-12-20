@@ -186,6 +186,18 @@ class Btw(unittest.TestCase):
             "a": "and event types (Focus time, Out of office).\n- Then:\n  a. The full check on final main.\n\nYour decisions still open\n"
                  "- Whether plain http:// images should load."})
 
+    def test_the_scrollbar_drawn_under_the_mouse_is_not_read_as_text(self):  # as captured from 2.1.353 with the mouse over the panel
+        g, bar = "\x1b[38;5;153m\x1b[48;5;235m│\x1b[39m", "\x1b[38;5;248m"
+        panel = [" " * 60 + bar + "✕\x1b[39m", " ❯ how many lakes?" + " " * 42 + bar + " ↑", " " * 60 + bar + "│\x1b[39m", " ⏺ Three, and one of them" + " " * 35 + bar + "│\x1b[39m",
+                 "   is a reservoir." + " " * 43 + "┃", "" + " " * 60 + "┃", "   │ a │ table │" + " " * 44 + bar + "│\x1b[39m",
+                 "   The end." + " " * 48 + bar + " ↓", " " + bar + "↑ 3 more · ↓ 20 more\x1b[39m", "─" * 61, " ❯ Ask a side question ⏎", "─" * 61, FOCUSED]
+        chat = ["  a reply │ with a bar"] + [""] * (len(panel) - 1)
+        server.tm = lambda *a, **k: "\n".join(l.ljust(W) + g + p for l, p in zip(chat, panel)) + "\n" + "─" * 150 + "\n❯ \n" + "─" * 150
+        p = server.side_panel("t.1")
+        self.assertEqual(bare(p), {"focused": True, "answering": False, "tabs": [], "sel": None, "box": ""})
+        self.assertEqual(server.side_last(p["body"]), {"q": "how many lakes?", "a": "Three, and one of them is a reservoir.\n\n│ a │ table │ The end.", "more": True})
+        self.assertNotIn("┃", server.chat_side(server.tm()))
+
     def test_a_first_question_opens_a_side_chat_and_hands_the_keyboard_back(self):
         t = self.use(BtwTerm())
         self.assertIsNone(server.btw_ask("t.1", "where is\nthe onboarding built?"))

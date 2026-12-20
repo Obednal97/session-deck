@@ -433,8 +433,8 @@ def side_panel(pane):
     (none drawn while there is one), which one is selected (drawn reverse-bold, only while it has the keyboard) and what is
     typed in its box. Found by its key hints right under its own input box (❯ between two rules), so a reply quoting them
     doesn't count."""
-    R = [l.split("│")[-1] for l in cap(pane, "-e").splitlines()]
-    L = [ANSI.sub("", r).rstrip() for r in R]
+    R = [a if p is None else p for a, p in side_split(cap(pane, "-e"))]
+    L = unbar([ANSI.sub("", r).rstrip() for r in R])
     bar = lambda s: len(s.strip()) >= 20 and set(s.strip()) == {"─"}  # stricter than rule(): the panel's own rules only
     titles = lambda s: [x for x in re.split(r"\s{2,}", s.strip()) if x]
     for i, l in enumerate(L):
@@ -450,27 +450,43 @@ def side_panel(pane):
     return None
 
 TOKEN = re.compile(f"(?:{ANSI.pattern})|.", re.S)
-def chat_side(scr):
-    """The screen without the /btw side panel. Claude Code draws the panel beside the chat, behind a │ at one column on each row it
-    takes, so a permission prompt asked while it showed read the panel's lines into its question, its options ("Yes |────",
-    "No | ❯ Ask a side question") and its command. The column is the │ just before the panel's key hints; rows with a │ there are cut
-    at it, counting a wide character (👤) as two columns and escape codes as none."""
+def side_split(scr):
+    """Each row of the screen as (chat, panel). Claude Code draws the /btw side panel beside the chat, behind a │ at one column on
+    each row it takes: the │ just before the panel's key hints, counting a wide character (👤) as two columns and escape codes as
+    none. panel is None on a row without that │, and on every row when no panel shows. Split there, not at a row's last │: the
+    panel's own text (a table) and its scrollbar have │ too."""
     w = lambda t: sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in t)
     rows = scr.split("\n"); c = None
     for r in rows:
         p = ANSI.sub("", r)
         if "│" in p and SIDE_HINT.search(p.rsplit("│", 1)[1]): c = w(p[:p.rindex("│")]); break
-    if c is None: return scr
     def cut(r):
         n = 0
         for t in TOKEN.finditer(r):
             ch = t.group()
             if len(ch) > 1: continue
-            if n == c and ch == "│": return r[:t.start()]
+            if n == c and ch == "│": return r[:t.start()], r[t.end():]
             n += w(ch)
             if n > c: break
-        return r
-    return "\n".join(cut(r) for r in rows)
+        return r, None
+    return [cut(r) if c is not None else (r, None) for r in rows]
+
+def chat_side(scr):
+    """The screen without the /btw side panel, so a permission prompt asked while it showed doesn't read the panel's lines into its
+    question, its options ("Yes |────", "No | ❯ Ask a side question") and its command."""
+    return "\n".join(a for a, _ in side_split(scr))
+
+def unbar(L):
+    """The panel's body lines without the scrollbar Claude Code draws down its right edge while the mouse is over it: ↑, then │ and ┃
+    (the thumb), then ↓, each the last character of its row. Read as text, it put "↑" in the question and broke the answer up."""
+    end = lambda s: s.rstrip()[-1:]
+    for i in range(len(L)):
+        if end(L[i]) != "↑": continue
+        j = i + 1
+        while j < len(L) and end(L[j]) in ("│", "┃"): j += 1
+        if j > i + 1 and j < len(L) and end(L[j]) == "↓":
+            return L[:i] + [l.rstrip()[:-1].rstrip() for l in L[i:j + 1]] + L[j + 1:]
+    return L
 
 SIDE_WAIT = 6
 def side_wait(pane, done, secs=SIDE_WAIT):
