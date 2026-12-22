@@ -616,6 +616,8 @@ def btw_act(pane, what, idx, n):
     sent = lambda p: not (input_box(p, typed=True) or "").startswith("From a side chat")  # a stashed draft may come back into the box
     return None if enter(pane, lambda p: not sent(p)) else "The answer is in the chat's message box but didn't send. Check the terminal."
 
+def btw_num(k): n = k.rsplit("-", 1)[-1]; return int(n) if n.isdigit() else 0  # btw-2 before btw-10
+def btw_items(v): return [{"q": str(x.get("question") or ""), "a": x.get("answer") if isinstance(x.get("answer"), str) else None} for x in v if isinstance(x, dict)] if isinstance(v, list) else []
 def btw_chats(f):
     """The side chats (/btw) open in a chat, oldest first, each [{q, a}]: Claude Code writes a chat's whole state when an answer
     finishes, and null once it is closed. Read on from where the last call stopped."""
@@ -628,9 +630,39 @@ def btw_chats(f):
             if r.get("plugin") == "cc-plugin-btw" and d.get("key") == "chat" and isinstance(d.get("id"), str): st["chats"][d["id"]] = d.get("value")
     with st["lock"]:
         grown(f, st, take, chats={})
-        n = lambda k: int(k.rsplit("-", 1)[-1]) if k.rsplit("-", 1)[-1].isdigit() else 0
-        return [{"id": k, "items": [{"q": str(x.get("question") or ""), "a": x.get("answer") if isinstance(x.get("answer"), str) else None} for x in v if isinstance(x, dict)]}
-                for k, v in sorted(st["chats"].items(), key=lambda kv: n(kv[0])) if isinstance(v, list)]
+        return [{"id": k, "items": btw_items(st["chats"][k])} for k in sorted(st["chats"], key=btw_num) if isinstance(st["chats"][k], list)]
+
+SIDE_DIR = HOME / "Library/Caches/session-deck/side"
+SIDE_MOD = Path(__file__).resolve().parent / "bin/side-mod"
+def side_env():
+    """tmux -e flags that load bin/side-mod into a Claude chat the deck starts: it copies the chat's side questions to SIDE_DIR as they are
+    asked and answered, each answer with its own question. Without it the terminal's panel is the only copy until the chat's turn ends."""
+    if not SIDE_MOD.is_dir(): return []
+    SIDE_DIR.mkdir(parents=True, exist_ok=True, mode=0o700)
+    for f in SIDE_DIR.iterdir():
+        if time.time() - f.stat().st_mtime > 30 * 86400: f.unlink(missing_ok=True)
+    dirs = os.pathsep.join(filter(None, [os.environ.get("CLAUDE_CODE_PLUGIN_DIRS"), str(SIDE_MOD)]))
+    return ["-e", f"CLAUDE_CODE_PLUGIN_DIRS={dirs}", "-e", f"DECK_SIDE_DIR={SIDE_DIR}"]
+
+def btw_live(sid):
+    """What bin/side-mod last wrote for a running chat, {chats, waiting}; None when the chat runs without it. The mod writes as its Claude
+    starts, so a file older than that is from an earlier run of the chat."""
+    f = SIDE_DIR / f"{sid}.json"
+    try: at = f.stat().st_mtime
+    except OSError: return None
+    if not any(d["sessionId"] == sid and isinstance(d.get("startedAt"), (int, float)) and d["startedAt"] / 1000 <= at for d in pid_sessions().values()): return None
+    d = jget(f); return d if isinstance(d.get("chats"), dict) and isinstance(d.get("waiting"), dict) else None
+
+def btw_view(sid, f):
+    """(the side chats of a chat, oldest first; whether they are live). Live, they come from bin/side-mod: every answer as soon as it is
+    done, and each question still to be answered as {q, a: None, waiting: True}. Otherwise only what the transcript has."""
+    saved, live = btw_chats(f) if f else [], btw_live(sid)
+    if live is None: return saved, False
+    by = {c["id"]: c["items"] for c in saved}
+    for k, v in live["chats"].items(): by[k] = btw_items(v)
+    for k, v in live["waiting"].items():
+        by[k] = (by.get(k) or []) + [{"q": q, "a": None, "waiting": True} for q in (v if isinstance(v, list) else []) if isinstance(q, str)]
+    return [{"id": k, "items": by[k]} for k in sorted(by, key=btw_num) if by[k]], True
 
 PASTED = re.compile(r"\[(?:Pasted text #\d+(?: \+(\d+) lines)?|(Image) #\d+)\]")
 
@@ -1547,6 +1579,7 @@ def start(cwd, engine, resume, fork=False, perm="bypass", model=None, effort=Non
     if account and (engine != "rotate" or account not in {a["name"] for a in accounts()}): return None
     if engine == "codex" and (resume or system): return None  # past chats are Claude's transcripts
     env = [x for k in CHAT_ENV if os.environ.get(k) for x in ("-e", f"{k}={os.environ[k]}")]  # also into a tmux server started without them
+    if engine != "codex": env += side_env()
     cmd = [exe] + (CODEX_PERMS[perm] + cx if engine == "codex" else (["--account", account] if account else []) + a)
     if worktree and not resume and is_git(cwd): cmd.append("--worktree")
     if system: cmd += ["--append-system-prompt", system]
@@ -2082,11 +2115,39 @@ def proc_summary():
         _psum[:] = [time.time(), out]
     return _psum[1]
 
+NAMED_LOG = re.compile(r"/[^\s\"';|&<>()$`]+\.(?:output|log)\b")
+TASK_OUT = re.compile(r"/claude-\d+/.+/tasks/\w+\.output$")
+def proc_output(procs):
+    """pid -> the end of what each background command has printed, {text, ago}. Claude Code sends a command's output to a file; a command
+    that redirects its own (tests > log) leaves that empty, and then the file a process under it writes to is read instead. One that only
+    waits for another ("until grep -q done x.log; do sleep 9; done") prints nothing: then the log it names is, with its name as "file"."""
+    own = {x: p["pid"] for p in procs for x in [p["pid"]] + [k["pid"] for k in p["kids"]]}
+    if not own: return {}
+    pid, typ, files = 0, "", {}
+    for l in run("lsof", "-w", "-a", "-d", "1", "-Fptn", "-p", ",".join(map(str, own))).split("\n"):
+        if l[:1] == "p": pid = int(l[1:])
+        elif l[:1] == "t": typ = l[1:]
+        elif l[:1] == "n" and typ == "REG" and pid in own and l[1:] not in files.setdefault(own[pid], []): files[own[pid]].append(l[1:])
+    out = {}
+    for r in procs:
+        p = r["pid"]; mine = files.get(p, [])
+        for f in sorted(mine, key=lambda f: not TASK_OUT.search(f)) + NAMED_LOG.findall(r.get("cmd", ""))[::-1]:
+            try:
+                st = os.stat(f)
+                if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid(): continue
+                txt, at = tail(Path(f), 24000), st.st_mtime
+            except OSError: continue
+            L = [cut(ANSI.sub("", l.rstrip("\r").rsplit("\r", 1)[-1]).rstrip(), 400) for l in txt.split("\n")]  # a progress bar redraws its line after \r
+            if txt := "\n".join("\n".join(L).strip("\n").split("\n")[-60:]): out[p] = {"text": txt, "ago": max(0, int(time.time() - at)), **({} if f in mine else {"file": os.path.basename(f)})}; break
+    return out
+
 def procs_view(pane):
     t = ps_table(1); k = kids_of(t); root = tm(pane, "display", "-p", "-t", "{P}", "#{pane_pid}").strip()
     c = chat_pid(t, k, int(root)) if root.isdigit() else None
     sh, hl = chat_procs(t, k, c, detached(t, k, {c}).get(c, [])) if c else ([], [])
     s = next((x for x in live_sessions() if x["pane"] == pane), {}); f = s.get("session") and find_file(s["session"])
+    out = proc_output(sh)
+    for r in sh: r["out"] = out.get(r["pid"])
     foot = cap(pane).split("─" * 20)[-1]  # below the input box: "· 2 shells"
     n = re.search(r"(\d+) shells?\b", foot)
     return {"pid": c, "procs": sh, "helpers": hl, "cores": os.cpu_count() or 1, "shells": int(n.group(1)) if n else 0, "state": s.get("state"),
@@ -4229,7 +4290,8 @@ class H(BaseHTTPRequestHandler):
         if m:  # a chat's side questions, and whether its terminal shows the panel
             f, q = chat_file(m.group(1), hq), arg(self, "pane")
             p = side_panel(q) if re.fullmatch(PANE_RE, q) and valid_pane(q) else None
-            return self.send(200, {"chats": btw_chats(f) if f else [], "panel": bool(p), "term": p and dict(side_last(p["body"]) or {}, answering=p["answering"])})
+            chats, live = btw_view(m.group(1), f)
+            return self.send(200, {"chats": chats, "live": live, "panel": bool(p), "term": p and dict(side_last(p["body"]) or {}, answering=p["answering"])})
         m = re.fullmatch(rf"/api/catchup/({SID_RE})", path)
         if m: return self.send(200, catchup(m.group(1)) or {})
         m = re.fullmatch(rf"/api/info/({SID_RE})", path)

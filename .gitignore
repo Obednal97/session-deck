@@ -6,3 +6,6 @@ __pycache__/
 multiuser.conf
 .claude/
 .playwright-mcp/
+# editor types Claude Code writes into a mod it loads from a writable folder
+bin/side-mod/tsconfig.json
+bin/side-mod/.claude-plugin/types/

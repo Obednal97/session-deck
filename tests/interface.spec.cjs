@@ -384,3 +384,74 @@ test('a Workflow run groups its agents, counts only agents, and opens them read-
   await expect(page.locator('#title')).toHaveText('Subagent: Reconcile plan');
   await expect(page.locator('#foot')).toBeHidden();
 });
+
+// Side questions: `side` is what /api/btw answers for chat b, changed as the test goes; chat c has none.
+const openChatB = async page => { await page.waitForFunction(() => live.length); await page.evaluate(() => open_(live.find(s => s.session === 'b'))); };
+async function openSide(page, side) {
+  const asked = [];
+  await page.setViewportSize({width: 800, height: 900});  // one chat, not the desktop's columns
+  await openDeck(page);
+  await page.route(/\/api\/btw/, async route => {
+    const {pathname} = new URL(route.request().url());
+    if (route.request().method() === 'POST') { asked.push(route.request().postDataJSON()); return route.fulfill({json: {ok: true}}); }
+    return route.fulfill({json: pathname.endsWith('/b') ? side : {chats: [], live: false, panel: false, term: null}});
+  });
+  await openChatB(page);
+  await page.locator('#btb').click();
+  return asked;
+}
+const ask = async (page, text) => { await page.locator('#bpa').fill(text); await page.locator('#bpa').press('Enter'); await expect(page.locator('#bpl')).toContainText(text); };
+const QA = 'C1-5 filter and calendar retest';
+
+test('an answer still on the terminal is never put under a later side question', async ({page}) => {
+  const side = {chats: [], live: false, panel: true, term: null};
+  await openSide(page, side);
+  await ask(page, 'What changed in 986?');
+  side.term = {q: 'What changed in 986?', a: QA, more: true, answering: true};
+  await expect(page.locator('#bpl')).toContainText(QA);
+  await ask(page, 'Is the inbox safe?');
+  side.term = {q: '', cut: true, a: 'C1-11 calendar fragment', more: true, answering: false};  // scrolled: no question in view
+  await expect(page.locator('#bpl details.bpc')).toBeAttached();
+  const text = await page.locator('#bpl').innerText();
+  expect(text.indexOf(QA)).toBeGreaterThan(text.indexOf('What changed in 986?'));  // the first keeps its answer
+  expect(text.indexOf(QA)).toBeLessThan(text.indexOf('Is the inbox safe?'));
+  expect(text.slice(text.indexOf('Is the inbox safe?'))).not.toContain('C1-11');
+  await expect(page.locator('#bpl')).not.toContainText('Check the terminal');
+});
+
+test('live side answers show under their own questions, whatever the terminal shows', async ({page}) => {
+  const side = {chats: [], live: true, panel: true, term: {q: '', cut: true, a: 'C1-11 calendar fragment', more: true, answering: true}};
+  await openSide(page, side);
+  await ask(page, 'What changed in 986?');
+  await ask(page, 'Is the inbox safe?');
+  side.chats = [{id: 'btw-1', items: [{q: 'What changed in 986?', a: QA}, {q: 'Is the inbox safe?', a: null, waiting: true}]}];
+  await expect(page.locator('#bpl .u')).toHaveText(['What changed in 986?', 'Is the inbox safe?']);
+  await expect(page.locator('#bpl .a')).toHaveText([QA, 'Answering…']);
+  side.chats = [{id: 'btw-1', items: [{q: 'What changed in 986?', a: QA}, {q: 'Is the inbox safe?', a: 'Yes, it is.'}]}];
+  await expect(page.locator('#bpl .a')).toHaveText([QA, 'Yes, it is.']);
+  await expect(page.locator('#bpl')).not.toContainText('C1-11');
+});
+
+test('opening another chat takes the side questions away at once, and they come back with their chat', async ({page}) => {
+  await openSide(page, {chats: [], live: false, panel: true, term: null});
+  await ask(page, 'What changed in 986?');
+  const now = await page.evaluate(() => { open_(live.find(s => s.session === 'c')); return [cur.session, bOpen, document.getElementById('bp').classList.contains('on')]; });
+  expect(now).toEqual(['c', false, false]);
+  await page.locator('#btb').click();
+  await expect(page.locator('#bpl')).not.toContainText('986');
+  await page.evaluate(() => open_(live.find(s => s.session === 'b')));
+  await page.locator('#btb').click();
+  await expect(page.locator('#bpl')).toContainText('What changed in 986?');
+});
+
+test('a background command shows what it has printed', async ({page}) => {
+  await page.setViewportSize({width: 800, height: 900});
+  await openDeck(page);
+  await page.route(/\/api\/procs\//, route => route.fulfill({json: {procs: [{pid: 9, secs: 60, cpu: 5, mem: 100, cmd: 'scripts/test.sh', kids: [], out: {text: 'Suite A passed\n<b>12</b> of 40 passed', ago: 3}}], helpers: [], agents: [], shells: 1, cores: 8}}));
+  await page.route(/\/api\/info\//, route => route.fulfill({json: {agents: [], cwd: '/Users/demo/projects/notes', session: 'b'}}));
+  await openChatB(page);
+  await page.locator('#title').click();
+  await expect(page.locator('.bgo')).toHaveText('<b>12</b> of 40 passed');
+  await page.locator('#bgp [data-x="9"]').click();
+  await expect(page.locator('.bgt')).toContainText('Suite A passed');
+});

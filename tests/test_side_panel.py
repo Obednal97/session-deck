@@ -2,12 +2,12 @@
 while it was open went into the panel as another side question: never saved to the transcript, so the deck showed the
 message as queued for good while Claude answered it in the panel. The deck now hands the keyboard back to the main prompt
 first (ctrl+x tab), leaving the panel and its answers open."""
-import json, re, sys, tempfile, unicodedata, unittest
+import json, os, re, subprocess, sys, tempfile, time, unicodedata, unittest
 from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from helpers import boot
+from helpers import boot, until
 TMP = tempfile.mkdtemp()
 server = boot(TMP, "decksidetest")
 from test_edit_resend import Term
@@ -312,5 +312,62 @@ class PromptBeside(unittest.TestCase):
         m = menu("\n".join(pad(c) + "│" + p for c, p in zip(chat, panel)))
         self.assertEqual((m["question"], [o["label"] for o in m["options"]]), ("Do you want to proceed?", ["Yes", "No"]))
         self.assertEqual(m, menu("\n".join(chat)))  # read as it is without the panel, command and all
+
+class SideLive(unittest.TestCase):
+    """bin/side-mod copies a chat's side questions to SIDE_DIR as they are asked and answered (Claude Code saves them to the transcript
+    only when the chat's turn ends): each answer is read with its own question, not guessed from what the panel happens to show."""
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(dir=TMP)); self.f = self.dir / "s1.json"; self.log = self.dir / "log.jsonl"; self.log.write_text("")
+        for p in (mock.patch.object(server, "SIDE_DIR", self.dir), mock.patch.object(server, "pid_sessions", lambda: {7: {"pid": 7, "sessionId": "s1", "startedAt": self.started}})):
+            p.start(); self.addCleanup(p.stop)
+        self.started = (time.time() - 60) * 1000
+    def write(self, **kw): self.f.write_text(json.dumps({"chats": {}, "waiting": {}, **kw}))
+    def saved(self, id, value): self.log.write_text(self.log.read_text() + json.dumps({"pluginRow": {"plugin": "cc-plugin-btw", "data": {"key": "chat", "id": id, "value": value}}, "x": "state:kept"}) + "\n")
+    view = lambda self: server.btw_view("s1", self.log)
+
+    def test_each_answer_comes_with_its_question_while_the_next_waits(self):
+        self.write(chats={"btw-1": [{"question": "986 or 928?", "answer": "A long QA table.", "calls": []}]}, waiting={"btw-1": ["safe to add an inbox?", "and then?"]})
+        self.assertEqual(self.view(), ([{"id": "btw-1", "items": [{"q": "986 or 928?", "a": "A long QA table."}, {"q": "safe to add an inbox?", "a": None, "waiting": True},
+                                                                  {"q": "and then?", "a": None, "waiting": True}]}], True))
+
+    def test_a_new_side_chat_shows_before_its_first_answer(self):
+        self.write(chats={"btw-10": [{"question": "a", "answer": "b"}]}, waiting={"btw-10": [], "btw-2": ["first"]})
+        self.assertEqual([(c["id"], len(c["items"])) for c in self.view()[0]], [("btw-2", 1), ("btw-10", 1)])
+
+    def test_the_mods_copy_wins_over_the_transcript_and_a_closed_chat_goes(self):
+        self.saved("btw-1", [{"question": "old", "answer": "x"}]); self.saved("btw-2", [{"question": "kept", "answer": "y"}])
+        self.write(chats={"btw-1": None}, waiting={"btw-1": []})
+        self.assertEqual(self.view(), ([{"id": "btw-2", "items": [{"q": "kept", "a": "y"}]}], True))
+
+    def test_a_copy_from_an_earlier_run_is_not_live(self):  # resumed without the mod: the transcript is newer
+        self.saved("btw-1", [{"question": "new", "answer": "z"}]); self.write(chats={"btw-1": [{"question": "old", "answer": "x"}]})
+        self.started = (time.time() + 60) * 1000
+        self.assertEqual(self.view(), ([{"id": "btw-1", "items": [{"q": "new", "a": "z"}]}], False))
+        self.f.unlink(); self.assertFalse(self.view()[1])
+
+    def test_a_chat_the_deck_starts_loads_the_mod(self):
+        with mock.patch.dict(os.environ, {"CLAUDE_CODE_PLUGIN_DIRS": "/mine"}): e = server.side_env()
+        self.assertIn(f"CLAUDE_CODE_PLUGIN_DIRS=/mine:{server.SIDE_MOD}", e); self.assertIn(f"DECK_SIDE_DIR={self.dir}", e)
+
+class Output(unittest.TestCase):
+    """What a background command has printed shows on its row, so following a test run needs no terminal."""
+    def run_(self, cmd, log):
+        with open(log, "w") as h: p = subprocess.Popen(["/bin/sh", "-c", cmd], stdout=h)
+        self.addCleanup(p.wait); self.addCleanup(p.kill); return p
+    def out(self, p, want):
+        def look():
+            kids = [int(x) for x in subprocess.run(["pgrep", "-P", str(p.pid)], capture_output=True, text=True).stdout.split()]
+            o = server.proc_output([{"pid": p.pid, "kids": [{"pid": k} for k in kids]}]).get(p.pid); return o if o and want in o["text"] else None
+        return until(look, 10)
+    def test_the_end_of_its_output_without_colours_or_redrawn_lines(self):
+        d = Path(tempfile.mkdtemp(dir=TMP)); p = self.run_(r"printf 'one\n10%%\r90%%\n\033[32mpassed\033[0m 3\n'; sleep 20 & wait", d / "a.output"); self.addCleanup(subprocess.run, ["pkill", "-P", str(p.pid)])
+        o = self.out(p, "passed"); self.assertEqual(o["text"], "one\n90%\npassed 3"); self.assertLess(o["ago"], 15)
+    def test_a_command_that_writes_its_own_log(self):
+        d = Path(tempfile.mkdtemp(dir=TMP)); p = self.run_(f"(echo from the log; exec sleep 20) > {d}/own.log & wait", d / "b.output"); self.addCleanup(subprocess.run, ["pkill", "-P", str(p.pid)])
+        self.assertEqual((self.out(p, "log") or {}).get("text"), "from the log")
+    def test_a_command_waiting_on_a_log_shows_that_log(self):
+        d = Path(tempfile.mkdtemp(dir=TMP)); (d / "run.log").write_text("[66/68] built\n"); os.symlink("/dev/zero", d / "z.log")
+        o = server.proc_output([{"pid": os.getpid(), "kids": [], "cmd": f"until grep -q done {d}/run.log; do sleep 9; done; cat {d}/z.log {d}/gone.log"}])[os.getpid()]
+        self.assertEqual((o["text"], o["file"]), ("[66/68] built", "run.log"))
 
 if __name__ == "__main__": unittest.main()

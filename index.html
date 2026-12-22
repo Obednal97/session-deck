@@ -447,7 +447,7 @@ body.drop::after{content:'Drop to attach';position:fixed;inset:8px;z-index:60;di
 .kill{flex:none;color:var(--red);padding:4px 12px;font-size:12.5px}.kill.arm{background:#e5484d;border-color:#e5484d;color:#fff}
 .bgx{border-top:1px solid var(--l);padding:8px 10px;display:flex;flex-direction:column;gap:6px;font:11.5px/1.4 ui-monospace,monospace;color:var(--m);overflow-wrap:anywhere}
 .bgx pre{margin:0;white-space:pre-wrap;color:var(--fg);max-height:30vh;overflow:auto}.bgx button{align-self:flex-start;color:var(--c);padding:3px 10px;font:12.5px system-ui,sans-serif}
-.bgs{flex:none;color:var(--o)}.bgm{color:var(--o)}
+.bgs{flex:none;color:var(--o);cursor:pointer}.bgo{display:block;font-family:ui-monospace,monospace;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.bgm{color:var(--o)}
 .dtg,.ttag{font:600 10.5px ui-monospace,monospace;border-radius:99px;padding:0 6px;border:1px solid var(--o);color:var(--o)}.ttag{border-color:var(--c);color:var(--c);margin-left:4px}.stats dt.cur{color:var(--c);font-weight:600}
 /* motion: iOS timing; only transform and opacity move. Sheets and the drawer are CSS states, see showSheet() and drag() */
 :root{--ez:cubic-bezier(.32,.72,0,1)}html{-webkit-tap-highlight-color:transparent}body{overflow:hidden}
@@ -714,43 +714,49 @@ function closeMenu(){dOpen=$('mb').ariaExpanded=false;$('drawer').classList.remo
 $('mb').onclick=openMenu;$('scrim').onclick=()=>bOpen?bpHide():rOpen?closeRP():closeMenu();document.addEventListener('keydown',e=>{if(e.key=='Escape'){if(bOpen)bpHide();else if(rOpen)closeRP();else if(dOpen)closeMenu()}});
 /* side questions (/btw) in the open chat: a right-hand panel, docked beside the chat on a wide screen. Asked and closed in the chat's
    terminal, so the terminal's side panel shows them too; answers come from the transcript once each finishes */
-let bOpen=false;const BT={s:null,chats:[],pend:[],view:null,t:0,busy:0};
+let bOpen=false;const BT={s:null,chats:[],pend:[],view:null,t:0,busy:0},BP={};// BP: each chat's pending questions, kept while another chat is open
 const btOk=()=>!!(cur&&cur.session&&cur.pane&&!cur.agent&&!cur.aiva&&!cur.ro&&!cur.ssh&&cur.engine!='codex');
 const sq=t=>t.replace(/\s+/g,' ').trim();
 function bpDraw(){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1],last=v===C[C.length-1];
- // Claude Code saves a side answer only when the chat next sends a prompt or ends its turn: until then the terminal's panel (T) has it
- // a long answer scrolls its question off the panel (T.cut): then it belongs to the newest question the deck asked, if any
- const T=BT.term,ns=s=>s.replace(/\s/g,''),lp=BT.pend.filter(p=>!p.id).pop(),onT=p=>!p.id&&T&&(T.q?ns(T.q)==ns(p.q):!!T.cut&&p===lp);
- BT.pend=BT.pend.filter(p=>(Date.now()-p.at<18e5||onT(p))&&!C.some(c=>c.items.some(i=>sq(i.q)==p.q)));// shown until its answer is in the transcript
+ // A chat the deck started has every question and answer in chats as it happens (BT.live). In any other, Claude Code saves an answer only
+ // when the chat next sends a prompt or ends its turn: until then the terminal's panel (T) shows it, matched by the question drawn above it.
+ // With no question in view (T.cut) it can be any earlier answer, as the panel can be scrolled anywhere: never put under a question.
+ const T=BT.live?null:BT.term,ns=s=>s.replace(/\s/g,''),onT=p=>!p.id&&!!T&&!!T.q&&ns(T.q)==ns(p.q);
+ for(const p of BT.pend)if(onT(p)&&T.a)p.got={a:T.a,more:T.more};// kept: the next question takes this one's place on the screen
+ BT.pend=BT.pend.filter(p=>Date.now()-p.at<(p.id?18e5:BT.live?3e4:864e5)&&!C.some(c=>c.items.some(i=>sq(i.q)==p.q)));// shown until its answer is in the transcript
  // one asked in the terminal itself shows only there until it is saved: shown from the screen, matched to the transcript by its letters
  const al=s=>(s||'').replace(/[^\p{L}\p{N}]/gu,''),tk=T&&al(T.a).slice(-80),tOnly=!!(T&&(T.q||T.a))&&!BT.pend.some(onT)&&!C.some(c=>c.items.some(i=>T.q?al(i.q)==al(T.q):tk&&al(i.a).includes(tk)));
  put($('bpt'),C.length>1?C.map(c=>`<button type=button class="chip${c===v?' on':''}" data-b="${esc(c.id)}">${esc(c.items[0]?.q||'Side chat')}</button>`).join(''):'');
  const qa=(q,a)=>`<div class=u>${esc(q)}</div>`+a;
- const h=(v?v.items.map(i=>qa(i.q,`<div class=a>${i.a?md(i.a,1):'<span class=bpw>No answer. Ask again, or look in the terminal.</span>'}</div>`)).join(''):'')+
-  BT.pend.filter(p=>p.id?p.id==v?.id:last).map(p=>qa(p.q,onT(p)&&T.a?`<div class=a>${md(T.a)}</div><div class=bpw>${T.answering?'Still answering in the terminal…':(T.more?'The terminal shows more of this answer. ':'')+'The saved answer shows here once Claude finishes what it\'s doing.'}</div>`:onT(p)?'<div class="a bpw">Answering in the terminal…</div>':`<div class="a bpw">${Date.now()-p.at>(p.id?9e5:18e4)?'No answer yet. Check the terminal.':p.id?'Working in the background… Subagents shows its progress.':'Answering…'}</div>`)).join('')+
-  (tOnly&&last?(T.q?`<div class=u>${esc(T.q)}</div>`:'<div class=bpw>Asked in the terminal. Its side panel has scrolled past the question, so this is the end of the answer.</div>')+(T.a?`<div class=a>${md(T.a)}</div>`:'')+
-   `<div class=bpw>${T.answering?'Still answering in the terminal…':!T.a?'Answering in the terminal…':(T.more?'The terminal shows more of this answer. ':'')+'The whole answer shows here once Claude finishes what it\'s doing.'}</div>`:'');
- const L=v&&v.items[v.items.length-1],act=L&&L.a&&!(tOnly&&last)&&!BT.pend.some(p=>p.id?p.id==v.id:last)?`<div class=bpx><button type=button class=chip data-x=copy title="Copy this answer to this device">Copy</button><button type=button class=chip data-x=send title="Send this question and answer to the chat">Send to chat</button><button type=button class=chip data-x=fork title="A background agent follows this up, with full tools">Fork</button></div>`:'';
+ const h=(v?v.items.map(i=>qa(i.q,`<div class=a>${i.a?md(i.a,1):`<span class=bpw>${i.waiting?'Answering…':'No answer. Ask again.'}</span>`}</div>`)).join(''):'')+
+  BT.pend.filter(p=>p.id?p.id==v?.id:last).map(p=>qa(p.q,p.got?`<div class=a>${md(p.got.a)}</div><div class=bpw>${onT(p)&&T.answering?'Still answering…':(p.got.more?'This is part of the answer. ':'')+'The saved answer shows here once Claude finishes what it\'s doing.'}</div>`:
+   `<div class="a bpw">${p.id?(Date.now()-p.at>9e5?'No answer yet.':'Working in the background… Subagents shows its progress.'):onT(p)||Date.now()-p.at<18e4?'Answering…':'No answer to show yet. It shows here once Claude finishes what it\'s doing.'}</div>`)).join('')+
+  (tOnly&&last?(T.q?`<div class=u>${esc(T.q)}</div>`+(T.a?`<div class=a>${md(T.a)}</div>`:'')+`<div class=bpw>${T.answering?'Still answering…':'The whole answer shows here once Claude finishes what it\'s doing.'}</div>`:
+   `<details class=bpc${BT.cutOpen?' open':''}><summary>Part of an answer in the terminal</summary><div class=bpw>Its question isn't in view there, so it may belong to any question above.</div><div class=a>${md(T.a)}</div></details>`):'')+
+  (!BT.live&&BT.pend.some(p=>!p.id)?'<div class=bpw>This chat started before the deck could follow side answers live. End and resume it to see each one as it arrives.</div>':'');
+ const L=v&&v.items[v.items.length-1],act=L&&L.a&&!(tOnly&&T.q&&last)&&!BT.pend.some(p=>p.id?p.id==v.id:last)?`<div class=bpx><button type=button class=chip data-x=copy title="Copy this answer to this device">Copy</button><button type=button class=chip data-x=send title="Send this question and answer to the chat">Send to chat</button><button type=button class=chip data-x=fork title="A background agent follows this up, with full tools">Fork</button></div>`:'';
  const l=$('bpl'),end=l.scrollHeight-l.scrollTop-l.clientHeight<40;if(put(l,h?h+act:'<div class=none>Ask about this chat. Claude carries on with its work, and the question shows in the terminal\'s side panel too.</div>')&&end)l.scrollTop=l.scrollHeight}
-async function bpLoad(){if(!bOpen||!btOk())return;const me=cur;BT.t=Date.now();let d;try{d=await api('/api/btw/'+me.session+'?pane='+encodeURIComponent(me.pane)+hq('&'))}catch(e){return}if(cur!==me||!bOpen)return;BT.chats=d.chats||[];BT.panel=d.panel;BT.term=d.term;bpDraw()}
-function bpShow(){if(!btOk())return;if(BT.s!==cur.session)Object.assign(BT,{s:cur.session,chats:[],pend:[],view:null,term:null});if(rOpen)closeRP();bOpen=$('btb').ariaExpanded=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');bpLoad();bpIn();setTimeout(()=>$('bpa').focus(),50)}
+async function bpLoad(){if(!bOpen||!btOk())return;const me=cur;BT.t=Date.now();let d;try{d=await api('/api/btw/'+me.session+'?pane='+encodeURIComponent(me.pane)+hq('&'))}catch(e){return}if(cur!==me||!bOpen)return;BT.chats=d.chats||[];BT.live=!!d.live;BT.panel=d.panel;BT.term=d.term;bpDraw()}
+function bpShow(){if(!btOk())return;if(BT.s!==cur.session){if(BT.s)BP[BT.s]=BT.pend;Object.assign(BT,{s:cur.session,chats:[],pend:BP[cur.session]||[],view:null,term:null,live:false})}if(rOpen)closeRP();bOpen=$('btb').ariaExpanded=true;bpDraw();$('bp').classList.add('on');document.body.classList.add('bpo');bpLoad();bpIn();setTimeout(()=>$('bpa').focus(),50)}
 const bpIn=()=>{fit($('bpa'));$('bpg').disabled=!sq($('bpa').value)||!!BT.busy};
+const bpSwap=()=>{if(bOpen&&(!btOk()||cur.session!==BT.s))bpHide()};// the moment another chat opens: this one's questions never sit beside it, nor act on it
 function bpHide(){bOpen=$('btb').ariaExpanded=false;$('bp').classList.remove('on');document.body.classList.remove('bpo')}
 async function bpAsk(nw){const a=$('bpa'),t=a.value,me=cur;if(!sq(t)||BT.busy||!btOk())return;BT.busy=1;a.value='';bpIn();
  try{await api('/api/btw',{pane:cur.pane,text:t,new:!!nw},3e4);if(cur!==me)return;BT.pend.push({q:sq(t),at:Date.now()});BT.view=null;bpDraw();setTimeout(bpLoad,1500)}
- catch(e){if(!a.value.trim())a.value=t;toast(e.reason||'The side question wasn\'t sent.')}finally{BT.busy=0;bpIn()}}
-async function bpClose(){if(!btOk())return bpHide();if(!BT.chats.length&&!BT.panel&&!BT.pend.length)return bpHide();$('bpx').disabled=true;
- try{await api('/api/btw/close',{pane:cur.pane,hidden:BT.chats.length>0&&!BT.panel},3e4);Object.assign(BT,{chats:[],pend:[],view:null});bpHide()}
+ catch(e){if(cur===me&&!a.value.trim())a.value=t;toast(e.reason||'The side question wasn\'t sent.')}finally{BT.busy=0;bpIn()}}
+async function bpClose(){if(!btOk())return bpHide();if(!BT.chats.length&&!BT.panel&&!BT.pend.length)return bpHide();$('bpx').disabled=true;const me=cur;
+ try{await api('/api/btw/close',{pane:cur.pane,hidden:BT.chats.length>0&&!BT.panel},3e4);delete BP[me.session];if(cur!==me)return;Object.assign(BT,{chats:[],pend:[],view:null});bpHide()}
  catch(e){toast(e.reason||'Couldn\'t close the side questions.')}finally{$('bpx').disabled=false}}
 $('btb').onclick=()=>bOpen?bpHide():bpShow();$('bpx').onclick=bpClose;$('bpn').onclick=()=>sq($('bpa').value)?bpAsk(1):($('bpa').focus(),toast('Type the question, then tap + to start a new side chat.'));
 $('bpf').onsubmit=e=>{e.preventDefault();bpAsk()};$('bpa').oninput=bpIn;$('bpa').onkeydown=e=>{if(e.key=='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();bpAsk()}};
-async function bpAct(x,b){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1];if(v&&x=='copy')return copyText(v.items[v.items.length-1].a||'');if(!v||!btOk()||BT.busy)return;BT.busy=1;b.disabled=true;
- try{await api('/api/btw/act',{pane:cur.pane,action:x,idx:C.indexOf(v),n:C.length},3e4);
+async function bpAct(x,b){const C=BT.chats,v=C.find(c=>c.id==BT.view)||C[C.length-1];if(v&&x=='copy')return copyText(v.items[v.items.length-1].a||'');if(!v||!btOk()||BT.busy)return;BT.busy=1;b.disabled=true;const me=cur;
+ try{await api('/api/btw/act',{pane:cur.pane,action:x,idx:C.indexOf(v),n:C.length},3e4);if(cur!==me)return;
   if(x=='fork')BT.pend.push({q:'Fork: '+sq(v.items[v.items.length-1].q),at:Date.now(),id:v.id});toast(x=='fork'?'Forked into a background agent':'Sent to the chat');bpDraw()}
  catch(e){toast(e.reason||'That didn\'t work.');b.disabled=false}finally{BT.busy=0}}
+$('bpl').addEventListener('toggle',e=>{if(e.target.matches('.bpc'))BT.cutOpen=e.target.open},true);
 $('bpl').onclick=e=>{const b=e.target.closest('[data-x]');if(b)bpAct(b.dataset.x,b)};
 $('bpt').onclick=e=>{const b=e.target.closest('[data-b]');if(b){BT.view=b.dataset.b;bpDraw()}};
-setInterval(()=>{const ok=btOk();$('btb').hidden=!ok;if(bOpen&&(!ok||cur.session!==BT.s))return bpHide();if(bOpen&&Date.now()-BT.t>2500)tick(bpLoad)},1e3);
+setInterval(()=>{const ok=btOk();$('btb').hidden=!ok;bpSwap();if(bOpen&&Date.now()-BT.t>2500)tick(bpLoad)},1e3);
 /* subagents of the open chat: a right-hand panel (swipe in from the right edge, or the header button), running first */
 let rOpen=false,rpAll=[],rpT=0,rpS=null;
 function rpDraw(){const top=kidsOf(rpAll,null),R=top.filter(a=>a.running),F=top.filter(a=>!a.running);const A=rpAll.filter(a=>!a.group);$('rps').textContent=A.length?`${A.filter(a=>a.running).length} running of ${A.length}`:'';
@@ -988,7 +994,7 @@ const deckArt=`<svg class=deckArt aria-hidden=true viewBox="0 0 200 126" fill="n
  <path stroke="var(--on)" stroke-width="4" stroke-linecap="round" d="m86 40 17 1-2 9m8 4 13-6"/>
  <path d="M24 23h10m-5-5v10m136 67h10m-5-5v10m-11-77h6m-3-3v6" stroke-width="1.5" stroke-linecap="round"/>
 </svg>`;
-function home(){termSet(false);cur=null;prUI();AV.cf=null;document.body.classList.remove('aiva','sshv');$('sshb').hidden=true;$('back').hidden=true;$('mb').hidden=false;['foot','tv','status','stats','menu','login'].forEach(i=>$(i).hidden=true);$('title').textContent='Session Deck';
+function home(){termSet(false);cur=null;bpSwap();prUI();AV.cf=null;document.body.classList.remove('aiva','sshv');$('sshb').hidden=true;$('back').hidden=true;$('mb').hidden=false;['foot','tv','status','stats','menu','login'].forEach(i=>$(i).hidden=true);$('title').textContent='Session Deck';
  $('title').tabIndex=-1;$('title').removeAttribute('role');$('title').removeAttribute('title');
  $('jump').hidden=true;$('sab').hidden=true;
  $('main').innerHTML=`<div class=hub>
@@ -1145,7 +1151,7 @@ function chatOpts(r){return sel('op','Permissions',PERMO.map(([v,t])=>[v,v=='byp
  sel('oe','Effort',[['','Default'],['low','Low'],['medium','Medium'],['high','High'],['xhigh','Extra high'],['max','Max']])+
  `<div><label class=lbl for=on>Name</label><input id=on type=text maxlength=60 autocomplete=off placeholder="Optional"></div></div>${r?'':'<label class=ck style="margin-top:8px"><input type=checkbox id=ow disabled> New git worktree (fresh chats only)</label>'}</details>`}
 const optVals=()=>({perm:$('op').value,model:$('om').value,effort:$('oe').value,name:$('on').value.trim(),worktree:!!$('ow')&&$('ow').checked});
-function open_(s){const was=rank(s);termSet(false);s.login=null;if(!s.aiva)AV.cf=null;cur=s;prUI();$('title').tabIndex=0;$('title').setAttribute('role','button');$('title').title='Chat details';waitingUI();$('back').hidden=!stack.length&&!s.aiva;$('mb').hidden=!!stack.length||!!s.aiva;document.body.classList.toggle('aiva',!!s.aiva);document.body.classList.toggle('sshv',!!s.ssh);sshUI();agT=0;if(s.pane)LS('last',s.pane);$('title').textContent=s.title||s.name;$('foot').hidden=!!s.ro;$('tv').hidden=!!s.ro||!!s.agent;busy=!!s.working;$('sug').hidden=true;if(s.aiva)$('ta').placeholder='Message Aiva';$('main').dataset.s='';FOL=true;cur.key='';menuKey=loginKey='';$('menu').hidden=$('login').hidden=true;const ro=!!s.ro&&!s.agent;$('stats').hidden=ro||!statsOpen;$('status').hidden=ro;loadDraft();poll();$('main').innerHTML='<div class=h>Loading…</div>';catchUp(s,was);if(s.ssh)return termSet(true);if(!s.aiva)return draw();requestAnimationFrame(()=>requestAnimationFrame(()=>cur===s&&draw()));tick(avLoad)}// Aiva's is painted after the layout settles, or the resize keeping the bottom line in place scrolls it back up
+function open_(s){const was=rank(s);termSet(false);s.login=null;if(!s.aiva)AV.cf=null;cur=s;bpSwap();prUI();$('title').tabIndex=0;$('title').setAttribute('role','button');$('title').title='Chat details';waitingUI();$('back').hidden=!stack.length&&!s.aiva;$('mb').hidden=!!stack.length||!!s.aiva;document.body.classList.toggle('aiva',!!s.aiva);document.body.classList.toggle('sshv',!!s.ssh);sshUI();agT=0;if(s.pane)LS('last',s.pane);$('title').textContent=s.title||s.name;$('foot').hidden=!!s.ro;$('tv').hidden=!!s.ro||!!s.agent;busy=!!s.working;$('sug').hidden=true;if(s.aiva)$('ta').placeholder='Message Aiva';$('main').dataset.s='';FOL=true;cur.key='';menuKey=loginKey='';$('menu').hidden=$('login').hidden=true;const ro=!!s.ro&&!s.agent;$('stats').hidden=ro||!statsOpen;$('status').hidden=ro;loadDraft();poll();$('main').innerHTML='<div class=h>Loading…</div>';catchUp(s,was);if(s.ssh)return termSet(true);if(!s.aiva)return draw();requestAnimationFrame(()=>requestAnimationFrame(()=>cur===s&&draw()));tick(avLoad)}// Aiva's is painted after the layout settles, or the resize keeping the bottom line in place scrolls it back up
 let stack=[];$('back').onclick=()=>{if(cur&&cur.aiva&&!stack.length){home();return COL||openMenu()}$('menu').hidden=$('login').hidden=true;menuKey=loginKey='';const p=stack.pop();if(p)open_(p)};
 const tok=n=>(n=n||0)>=1e6?(n/1e6).toFixed(1)+'M':n>=1e4?Math.round(n/1e3)+'k':n>=1e3?(n/1e3).toFixed(1)+'k':String(n);
 const dur=(a,b)=>{const s=Math.max(0,Math.round(((b?new Date(b):Date.now())-new Date(a))/1000));return s<60?s+'s':s<3600?Math.floor(s/60)+'m '+s%60+'s':s<172800?Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m':Math.round(s/86400)+' days'};
@@ -1505,7 +1511,7 @@ async function changeFile(p){const me=cur;sb.innerHTML=bk('Changes',()=>changesS
  if($('cask'))$('cask').onclick=()=>{hideSheet();const t=$('ta');t.value=(t.value.trim()?t.value.trimEnd()+'\n':'')+'In '+p+': ';t.dispatchEvent(new Event('input'));t.focus();t.setSelectionRange(t.value.length,t.value.length)}}
 sb.addEventListener('click',e=>{const b=e.target.closest('.chf');if(b)changeFile(b.dataset.f)});
 let statsOpen=false;$('stats').addEventListener('click',async e=>{if(agTap(e,()=>{agT=0;agentPoll()}))return;if(e.target.id=='cyc'){await api('/api/key',{pane:cur.pane,key:'BTab'});setTimeout(poll,400)}});
-$('status').onclick=()=>{statsOpen=!statsOpen;$('status').setAttribute('aria-expanded',statsOpen);$('stats').hidden=!statsOpen;$('status').classList.toggle('open',statsOpen)};
+$('status').onclick=e=>{if(e.target.closest('.bgs'))return showInfo();/* N background: what they are printing is in Chat details */statsOpen=!statsOpen;$('status').setAttribute('aria-expanded',statsOpen);$('stats').hidden=!statsOpen;$('status').classList.toggle('open',statsOpen)};
 async function poll(){if(!cur||document.hidden)return;if(cur.agent)return agentPoll();if(cur.ro||cur.aiva||cur.ssh)return;const me=cur;let s;try{s=await api('/api/status/'+cur.pane+'?d='+DEV+'&f='+(!document.hidden&&(window.top||window).document.hasFocus()?1:0))}catch(e){return}if(cur!==me||term)return;
  busy=s.working;cur.ctx=s.ctx;cur.model=s.model;cur.plan=s.plan;cur.pinned=s.pinned;const st=$('status');st.hidden=!!s.menu||!!s.login;st.classList.toggle('on',s.working);put(st,'<span class=stx>'+esc(s.working?(s.status||'Working…'):'Idle')+'</span>'+
   (s.model?'<span class=stmodel>'+esc(s.model)+'</span>':'')+
@@ -1527,12 +1533,13 @@ const poll0=poll;poll=async()=>{await poll0();const st=$('status'),s=cur&&cur.pa
 let bgD=null,bgArm='',bgAT;const bgOpen=new Set();
 async function procsUI(){if(!cur||!cur.pane||cur.ro||RH(cur))return;/* a server's processes aren't the Mac's to list */let el=$('bgp');if(!el){el=document.createElement('div');el.id='bgp';el.className='bgp';const a=$('agl')||$('chg');a?a[a.id=='agl'?'after':'before'](el):sb.append(el)}
  const me=cur;let d;try{d=await api('/api/procs/'+cur.pane)}catch(e){return}if(cur!==me||!el.isConnected)return;bgD=d;bgDraw()}
-function bgDraw(){const d=bgD,el=$('bgp');if(!d||!el)return;const n=d.procs.length,hc=d.helpers.reduce((s,h)=>s+h.cpu,0),hm=d.helpers.reduce((s,h)=>s+h.mem,0);
+function bgDraw(){const d=bgD,el=$('bgp');if(!d||!el)return;const at={};el.querySelectorAll('.bgt').forEach(x=>{if(x.scrollHeight-x.scrollTop-x.clientHeight>30)at[x.dataset.p]=x.scrollTop});/* new output keeps the end in view, unless scrolled up to read */const n=d.procs.length,hc=d.helpers.reduce((s,h)=>s+h.cpu,0),hm=d.helpers.reduce((s,h)=>s+h.mem,0);
  put(el,`<div class=lbl>Background · ${n?n+' process'+(n==1?'':'es'):'nothing running'}</div>`+(d.shells&&d.shells!=d.procs.filter(p=>!p.detached).length?`<small class=sub2>Claude Code counts ${d.shells} background shell${d.shells>1?'s':''}.</small>`:'')+
-  d.procs.map(p=>{const k=String(p.pid),c=p.kids.length;return`<div class=bgr><div class=bgh><button data-x=${k}><code>${esc(p.cmd.split('\n')[0])}</code><small>${p.detached?'<span class=dtg>detached</span> ':''}<span class=${p.secs>=3600?'lng':''}>${secs(p.secs)}</span> · <span ${coresT(p.cpu,d.cores)}>${cores(p.cpu,d.cores)}</span> · ${rss(p.mem)}${c?' · '+c+(c>1?' processes':' process')+' under it':''}</small></button><button class="kill${bgArm==k?' arm':''}" data-k=${k}>${bgArm==k?'Tap to stop':'Stop'}</button></div>`+
-   (bgOpen.has(k)?`<div class=bgx><pre>${esc(p.cmd)}</pre>${p.kids.map(x=>`<div>${x.pid} · ${secs(x.secs)} · ${cores(x.cpu)} · ${esc(x.cmd)}</div>`).join('')}<button data-ask=${k}>Ask Claude to stop it</button></div>`:'')+'</div>'}).join('')+
+  d.procs.map(p=>{const k=String(p.pid),c=p.kids.length;return`<div class=bgr><div class=bgh><button data-x=${k}><code>${esc(p.cmd.split('\n')[0])}</code><small>${p.detached?'<span class=dtg>detached</span> ':''}<span class=${p.secs>=3600?'lng':''}>${secs(p.secs)}</span> · <span ${coresT(p.cpu,d.cores)}>${cores(p.cpu,d.cores)}</span> · ${rss(p.mem)}${c?' · '+c+(c>1?' processes':' process')+' under it':''}</small>${p.out?`<small class=bgo>${esc(p.out.text.split('\n').pop())}</small>`:''}</button><button class="kill${bgArm==k?' arm':''}" data-k=${k}>${bgArm==k?'Tap to stop':'Stop'}</button></div>`+
+   (bgOpen.has(k)?`<div class=bgx><pre>${esc(p.cmd)}</pre><div>${p.out?`${p.out.file?`Prints nothing itself. From ${esc(p.out.file)}, which it names`:'Output'}, last written ${secs(p.out.ago)} ago`:'No output yet'}</div>${p.out?`<pre class=bgt data-p=${k}>${esc(p.out.text)}</pre>`:''}${p.kids.map(x=>`<div>${x.pid} · ${secs(x.secs)} · ${cores(x.cpu)} · ${esc(x.cmd)}</div>`).join('')}<button data-ask=${k}>Ask Claude to stop it</button></div>`:'')+'</div>'}).join('')+
   (d.helpers.length?`<div class=bgr><div class=bgh><button data-x=h><small>${d.helpers.length} helper${d.helpers.length>1?'s':''} Claude runs itself (MCP servers, tools) · <span ${coresT(hc,d.cores)}>${cores(hc,d.cores)}</span> · ${rss(hm)}</small></button></div>`+
-   (bgOpen.has('h')?`<div class=bgx>${d.helpers.map(h=>`<div>${h.pid} · ${secs(h.secs)} · ${cores(h.cpu)} · ${rss(h.mem)} · ${esc(h.cmd)}</div>`).join('')}</div>`:'')+'</div>':''))}
+   (bgOpen.has('h')?`<div class=bgx>${d.helpers.map(h=>`<div>${h.pid} · ${secs(h.secs)} · ${cores(h.cpu)} · ${rss(h.mem)} · ${esc(h.cmd)}</div>`).join('')}</div>`:'')+'</div>':''));
+ el.querySelectorAll('.bgt').forEach(x=>x.scrollTop=at[x.dataset.p]??x.scrollHeight)}
 sb.addEventListener('click',async e=>{const b=e.target.closest('#bgp button');if(!b)return;const D=b.dataset;
  if(D.x){bgOpen.has(D.x)?bgOpen.delete(D.x):bgOpen.add(D.x);return bgDraw()}
  if(D.ask){const p=bgD.procs.find(x=>x.pid==D.ask),c=p?p.cmd.split('\n')[0]:'';hideSheet();const t=$('ta');t.value=(t.value.trim()?t.value.trimEnd()+'\n':'')+`Please stop the background task running \`${c.length>200?c.slice(0,200)+'…':c}\` (pid ${D.ask}).`;t.dispatchEvent(new Event('input'));return t.focus()}
